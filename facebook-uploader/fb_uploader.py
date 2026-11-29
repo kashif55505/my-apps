@@ -8475,9 +8475,18 @@ def fetch_tiktok(src, log=print, stop=None):
           f"[Source] {page}: fetch shuru — creator ki video list parh rahe hain..."))
     t0 = time.time()
 
+    def _imp(o):
+        """TikTok asli Chrome jaisa request maangta hai (curl_cffi impersonate) — warna 'Unexpected response'."""
+        try:
+            from yt_dlp.networking.impersonate import ImpersonateTarget
+            o["impersonate"] = ImpersonateTarget("chrome")
+        except Exception:
+            pass
+        return o
+
     def list_ids_ytdlp(limit):
-        o = {"extract_flat": "in_playlist", "playlistend": limit, "quiet": True, "no_warnings": True,
-             "ignoreerrors": True, "skip_download": True, "socket_timeout": 25, "extractor_retries": 3}
+        o = _imp({"extract_flat": "in_playlist", "playlistend": limit, "quiet": True, "no_warnings": True,
+                  "ignoreerrors": True, "skip_download": True, "socket_timeout": 25, "extractor_retries": 3})
         with yt_dlp.YoutubeDL(o) as y:
             inf = y.extract_info(url, download=False) or {}
         ents = inf.get("entries") or ([inf] if inf.get("id") else [])
@@ -8550,8 +8559,9 @@ def fetch_tiktok(src, log=print, stop=None):
 
     def run_dl(todo, top_new):
         seq = st["seq"]; n_new = 0
-        dl_opts = {"format": "best[vcodec^=h264][ext=mp4]/best[ext=mp4]/best", "quiet": True, "no_warnings": True, "noprogress": True,
-                   "retries": 3, "ignoreerrors": False}
+        dl_opts = _imp({"format": "best[vcodec^=h264][ext=mp4]/best[ext=mp4]/best", "quiet": True, "no_warnings": True,
+                        "noprogress": True, "retries": 3, "ignoreerrors": False, "extractor_retries": 3})
+        failed = []
         for k, (vid, vurl) in enumerate(todo, 1):
             if stop and stop():
                 break
@@ -8569,6 +8579,17 @@ def fetch_tiktok(src, log=print, stop=None):
                 raw = info.get("description") or ""
                 if raw.strip().lower() in ("", (info.get("title") or "").strip().lower()) and not raw.strip():
                     raw = ""
+                n_new += save_one(vid, fn, raw, top_new, k, len(todo))
+            except Exception as e:
+                log(f"[Source] {page}: {k}/{len(todo)} downloader refused ({vid}): {str(e)[:90]} — will try via browser")
+                failed.append((k, vid, vurl))
+        if failed and not (stop and stop()):
+            n_new += browser_dl(failed, top_new, len(todo))
+        st["seq"] = seq; st["n"] += n_new
+
+    def save_one(vid, fn, raw, top_new, k, total):
+        if True:
+            if True:
                 cap = clean_caption(raw, max_tags)          # hashtags na hon to koi nahi lagenge
                 body = _safe_fname(cap) if _safe_fname(cap) != "video" else ""
                 if not body:                                  # naam hi nahi -> page ka naam
@@ -8580,13 +8601,83 @@ def fetch_tiktok(src, log=print, stop=None):
                     final = os.path.join(folder, f"{body} ({k2}){ext}"); k2 += 1
                 os.replace(fn, final)
                 captions_add(folder, os.path.basename(final), cap, front=vid in top_new)
-                done.append(vid); done_set.add(vid); n_new += 1
-                src["seq"] = seq
-                log(T(f"[Source] {page}: {k}/{len(todo)} downloaded — {os.path.basename(final)}",
-                      f"[Source] {page}: {k}/{len(todo)} download — {os.path.basename(final)}"))
-            except Exception as e:
-                log(f"[Source] {page}: {k}/{len(todo)} skip ({vid}): {str(e)[:120]}")
-        st["seq"] = seq; st["n"] += n_new
+                done.append(vid); done_set.add(vid)
+                src["seq"] = int(src.get("seq", 0) or 0) + 1
+                log(T(f"[Source] {page}: {k}/{total} downloaded — {os.path.basename(final)}",
+                      f"[Source] {page}: {k}/{total} download — {os.path.basename(final)}"))
+                return 1
+
+    def browser_dl(failed, top_new, total):
+        """Downloader ko TikTok mana kare -> chhupe Chrome mein video page khol kar wahin se video file lo."""
+        if not PLAYWRIGHT_OK:
+            return 0
+        got = 0
+        try:
+            with sync_playwright() as pw:
+                br = None
+                for ch in ("chrome", "msedge", None):
+                    try:
+                        kw = {"headless": False, "args": ["--window-position=-3000,0", "--window-size=1100,900",
+                                                          "--mute-audio", "--autoplay-policy=no-user-gesture-required",
+                                                          "--disable-blink-features=AutomationControlled"]}
+                        if ch:
+                            kw["channel"] = ch
+                        br = pw.chromium.launch(**kw); break
+                    except Exception:
+                        continue
+                if not br:
+                    return 0
+                ctx = br.new_context()
+                pg = ctx.new_page()
+                for k, vid, vurl in failed:
+                    if stop and stop():
+                        break
+                    try:
+                        urls = []
+
+                        def on_resp(r, urls=urls):
+                            try:
+                                ct = (r.headers or {}).get("content-type", "")
+                                if ("video/mp4" in ct or "/video/tos/" in r.url) and r.request.resource_type in ("media", "fetch", "xhr", "other"):
+                                    urls.append(r.url)
+                            except Exception:
+                                pass
+                        pg.on("response", on_resp)
+                        pg.goto(vurl, wait_until="domcontentloaded", timeout=45000)
+                        time.sleep(6)
+                        src_ = pg.evaluate("""() => { const v = document.querySelector('video');
+                            if (!v) return ''; return v.currentSrc || (v.querySelector('source') || {}).src || ''; }""") or ""
+                        desc = pg.evaluate("""() => { const e = document.querySelector('[data-e2e="browse-video-desc"], [data-e2e="video-desc"]');
+                            if (e) return e.innerText;
+                            const m = document.querySelector('meta[property="og:description"], meta[name="description"]');
+                            return m ? m.content : ''; }""") or ""
+                        try:
+                            pg.remove_listener("response", on_resp)
+                        except Exception:
+                            pass
+                        cands = [u for u in ([src_] + urls) if u and u.startswith("http")]
+                        data = b""
+                        for cu in cands:
+                            try:
+                                r = ctx.request.get(cu, headers={"Referer": "https://www.tiktok.com/"}, timeout=90000)
+                                if r.ok:
+                                    data = r.body()
+                                    if len(data) > 50000:
+                                        break
+                            except Exception:
+                                continue
+                        if len(data) <= 50000:
+                            raise RuntimeError("video file not reachable in browser")
+                        fn = os.path.join(folder, f"_dl_{vid}.mp4")
+                        with open(fn, "wb") as fh:
+                            fh.write(data)
+                        got += save_one(vid, fn, desc, top_new, k, total)
+                    except Exception as e:
+                        log(f"[Source] {page}: {k}/{total} skip ({vid}): {str(e)[:120]}")
+                br.close()
+        except Exception as e:
+            log(f"[Source] {page}: browser download: {str(e)[:120]}")
+        return got
 
     pending_cut = src.get("last_link") and not src.get("cut_applied")
     cut_id = _tt_id(src.get("last_link", "")) if pending_cut else ""          # aakhri (sab se purani) lagi hui
