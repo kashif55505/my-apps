@@ -87,12 +87,15 @@ def _latest_release_version():
     """Releases me se Facebook Uploader ka newest tag (fbu-v...) ka version."""
     import urllib.request
     listing = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases"
-    req = urllib.request.Request(listing, headers={"User-Agent": "fbuploader"})
-    rels = json.loads(urllib.request.urlopen(req, timeout=20).read().decode())
-    for rel in rels:   # newest first
-        tag = rel.get("tag_name", "")
-        if tag.startswith("fbu-v"):
-            return tag[len("fbu-v"):]
+    try:
+        req = urllib.request.Request(listing, headers={"User-Agent": "fbuploader"})
+        rels = json.loads(urllib.request.urlopen(req, timeout=20).read().decode())
+        for rel in rels:   # newest first
+            tag = rel.get("tag_name", "")
+            if tag.startswith("fbu-v"):
+                return tag[len("fbu-v"):]
+    except Exception:
+        pass               # GitHub API ki had (60/ghanta, VPN par jaldi) — version.txt se
     return ""
 
 
@@ -103,7 +106,7 @@ def check_update():
         if not latest:
             # fallback: version.txt
             import urllib.request
-            req = urllib.request.Request(VERSION_URL, headers={"User-Agent": "fbuploader"})
+            req = urllib.request.Request(VERSION_URL + f"?t={int(time.time())}", headers={"User-Agent": "fbuploader"})
             latest = urllib.request.urlopen(req, timeout=15).read().decode().strip().split()[0]
         has = _ver_tuple(latest) > _ver_tuple(APP_VERSION)
         return has, latest, ""
@@ -184,8 +187,27 @@ def _do_update(log=print):
         if getattr(sys, "frozen", False):
             # .exe mode -> releases me se Facebook Uploader ka .exe dhoondo
             listing = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases"
-            req = urllib.request.Request(listing, headers={"User-Agent": "fbuploader"})
-            rels = json.loads(urllib.request.urlopen(req, timeout=20).read().decode())
+            try:
+                req = urllib.request.Request(listing, headers={"User-Agent": "fbuploader"})
+                rels = json.loads(urllib.request.urlopen(req, timeout=20).read().decode())
+            except Exception:
+                rels = []
+            if not rels:
+                # API band (had poori) -> version.txt + seedha download link
+                try:
+                    req = urllib.request.Request(VERSION_URL + f"?t={int(time.time())}", headers={"User-Agent": "fbuploader"})
+                    v_ = urllib.request.urlopen(req, timeout=15).read().decode().strip().split()[0]
+                    u_ = (f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/fbu-v{v_}/"
+                          f"Facebook_Uploader-v{v_}.exe")
+                    sz = 0
+                    try:
+                        hr = urllib.request.Request(u_, method="HEAD", headers={"User-Agent": "fbuploader"})
+                        sz = int(urllib.request.urlopen(hr, timeout=30).headers.get("Content-Length") or 0)
+                    except Exception:
+                        pass
+                    rels = [{"assets": [{"name": f"Facebook_Uploader-v{v_}.exe", "browser_download_url": u_, "size": sz}]}]
+                except Exception:
+                    rels = []
             url = None
             want_size = 0
             for rel in rels:   # newest first
