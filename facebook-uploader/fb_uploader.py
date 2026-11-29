@@ -760,7 +760,27 @@ _BR_HIDDEN = {"on": False}
 _BR_HWNDS = set()
 
 
-def _my_child_pids():
+def kill_my_browsers():
+    """STOP: is app ke khole hue SAARE browser foran band (aap ka apna Chrome nahi — woh is app ka bachcha nahi)."""
+    n = 0
+    try:
+        import ctypes
+        names = _my_child_pids(with_names=True)
+        k32 = ctypes.windll.kernel32
+        for pid, nm in names.items():
+            if (nm or "").lower() in ("chrome.exe", "msedge.exe", "chromium.exe", "headless_shell.exe", "chrome-headless-shell.exe"):
+                h = k32.OpenProcess(0x0001, False, pid)          # PROCESS_TERMINATE
+                if h:
+                    if k32.TerminateProcess(h, 1):
+                        n += 1
+                    k32.CloseHandle(h)
+    except Exception:
+        pass
+    _BR_HWNDS.clear()
+    return n
+
+
+def _my_child_pids(with_names=False):
     """Is app ke saare descendant processes (Windows Toolhelp snapshot)."""
     try:
         import ctypes
@@ -775,10 +795,11 @@ def _my_child_pids():
         k32 = ctypes.windll.kernel32
         snap = k32.CreateToolhelp32Snapshot(0x2, 0)
         pe = PE(); pe.dwSize = ctypes.sizeof(PE)
-        kids = {}
+        kids = {}; exe = {}
         ok = k32.Process32FirstW(snap, ctypes.byref(pe))
         while ok:
             kids.setdefault(pe.th32ParentProcessID, []).append(pe.th32ProcessID)
+            exe[pe.th32ProcessID] = pe.szExeFile
             ok = k32.Process32NextW(snap, ctypes.byref(pe))
         k32.CloseHandle(snap)
         out, todo = set(), [os.getpid()]
@@ -787,9 +808,9 @@ def _my_child_pids():
             for c in kids.get(pid, []):
                 if c not in out and c != pid:
                     out.add(c); todo.append(c)
-        return out
+        return {p_: exe.get(p_, "") for p_ in out} if with_names else out
     except Exception:
-        return set()
+        return {} if with_names else set()
 
 
 def _my_browser_windows(visible_only=True):
@@ -12055,8 +12076,16 @@ downloads and replaces itself, then restarts. No manual download needed.
             return 0
 
     def _stop_all(self):
+        """STOP = FORAN: kaam ruk jaye aur bot ke saare browser band (intezaar nahi)."""
         self.stop_flag.set()
-        self.log_q.put(T("STOP pressed — running work will stop after the current post.", "STOP dabaya — chalta kaam abhi wali post ke baad ruk jayega."))
+        self.log_q.put(T("STOP pressed — stopping now and closing all bot browsers...",
+                         "STOP dabaya — sab foran ruk raha hai, bot ke saare browser band ho rahe hain..."))
+
+        def kill():
+            time.sleep(1.0)
+            n = kill_my_browsers()
+            self.log_q.put(T(f"STOPPED — {n} browser process(es) closed.", f"RUK GAYA — {n} browser band kiye."))
+        threading.Thread(target=kill, daemon=True).start()
 
     # ---------- System tray (wifi/clock ke paas) ----------
     def _setup_tray(self):
@@ -12328,6 +12357,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                     for i, (path, h) in enumerate(todo, 1):
                         if self.stop_flag.is_set():
                             break
+                        t_post = time.time()
                         log(T(f"[{account['name']}] {i}/{len(todo)}: {os.path.basename(path)}", f"[{account['name']}] {i}/{len(todo)}: {os.path.basename(path)}"))
                         try:
                             sc = sidecar_caption(path)
@@ -12341,6 +12371,8 @@ downloads and replaces itself, then restarts. No manual download needed.
                                 ok = bot.upload_video(path, cap)
                         except Exception as e:
                             ok = False; bot.last_error = str(e)
+                        if self.stop_flag.is_set() and not ok:
+                            break                                   # STOP — file ko Failed mein mat daalo
                         if ok:
                             if not allow_dup:
                                 mark_uploaded(page, h)
@@ -12377,16 +12409,19 @@ downloads and replaces itself, then restarts. No manual download needed.
                                           f"[{account['name']}] 'Failed' folder mein rakh di (delete nahi): {os.path.basename(path)}"))
                                 except Exception as e:
                                     log(f"move to Failed: {e}")
-                        if i < len(todo):
+                        if i < len(todo) and not self.stop_flag.is_set():
+                            # waqfa = ek post SHURU hone se agli post shuru hone tak (jo likha hai wahi).
+                            # upload mein jitna waqt laga woh isi mein se katega.
                             gap = random.randint(min(imn, imx), max(imn, imx)) if (imn or imx) else random.randint(40, 90)
-                            if cfg.get("scroll_between"):
-                                bot.warm_scroll(gap)
-                            elif gap > 120:
-                                bot.warm_scroll(gap)
+                            left = max(3, int(gap - (time.time() - t_post)))
+                            log(T(f"[{account['name']}] next video in {left}s (interval {gap}s, upload took {int(time.time() - t_post)}s)",
+                                  f"[{account['name']}] agli video {left}s mein (waqfa {gap}s, upload mein {int(time.time() - t_post)}s lage)"))
+                            if cfg.get("scroll_between") and left > 20:
+                                bot.warm_scroll(left)
                             else:
-                                time.sleep(gap)
-                    if lp < rotation:
-                        time.sleep(max(0, cfg.get("rot_gap", 0)))
+                                self.stop_flag.wait(left)
+                    if lp < rotation and not self.stop_flag.is_set():
+                        self.stop_flag.wait(max(0, cfg.get("rot_gap", 0)))
             log(T(f"[{account['name']}] Done.", f"[{account['name']}] Ho gaya."))
         except Exception as e:
             log(T(f"[{account['name']}] Error: {e}", f"[{account['name']}] Error: {e}"))
