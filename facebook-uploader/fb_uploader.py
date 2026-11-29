@@ -6042,46 +6042,131 @@ class Automation:
             pass
         return False
 
-    def _ensure_acting_as_page(self):
-        """PAKKA target page ki taraf se. Pehle se usi page par hon to foran (waqt bachao); warna switch."""
-        tgt = getattr(self, "target_page", None) or {}
-        name = tgt.get("name") or tgt.get("url") or ""
-        url = tgt.get("url") or ""
-        me = self._fb_uid() or ""
-        prev = self._acting_id()
-        if prev and tgt.get("_acting") == prev:
-            return True                               # isi page par pehle switch pakka ho chuka
-        ids = self._target_ids(exclude=(prev,))
-        if prev and prev in ids:
-            tgt["_acting"] = prev
-            return True
-        for attempt in range(2):
-            # target page kholo; 'Switch now' ho to dabao
-            self.page.goto(url, wait_until="domcontentloaded"); time.sleep(4)
-            had_btn = self._switch_button_visible()
-            if had_btn:
-                self._go_to_page()
-            cur = self._acting_id()
-            ok = False
-            if cur and cur != me:
-                if cur in ids:
-                    ok = True
-                elif had_btn and cur != prev:
-                    ok = True                         # isi page par 'Switch' dabaya aur pehchan badal gayi
-                elif not had_btn and not self._switch_button_visible() and cur == prev and \
-                        (self.page.url or "").split("?")[0].rstrip("/") == url.split("?")[0].rstrip("/"):
-                    ok = True                         # page par 'Switch' ka button hi nahi = pehle se isi page ki taraf se
-            if ok:
-                tgt["_acting"] = cur
-                self.log(T(f"Acting as page: {name} ✔ (id {cur})", f"Page ki taraf se: {name} ✔ (id {cur})"))
-                return True
-            prev = cur or prev
+    @staticmethod
+    def _norm_name(s):
+        import re as _re, unicodedata as _ud
+        s = _ud.normalize("NFKC", s or "").casefold()
+        return _re.sub(r"[^0-9a-z\u00c0-\uffff]+", "", s)
+
+    def _acting_info(self):
+        """(id, name) jis profile/page ki taraf se is waqt chal rahe hain — CurrentUserInitialData se."""
+        import re as _re, json as _json
+        aid, aname = "", ""
         try:
-            names = sorted({c.get("name") for c in self.page.context.cookies("https://www.facebook.com")})
-            self.log(f"    switch check: target ids={','.join(sorted(ids)) or '?'} acting={self._acting_id() or 'personal'} "
-                     f"cookies={','.join(names)[:160]}")
+            html = self.page.content()
+            for m in _re.finditer(r'"USER_ID":"(\d+)"', html):
+                chunk = html[m.end():m.end() + 400]
+                n = _re.search(r'"NAME":"((?:[^"\\]|\\.)*)"', chunk)
+                if n:
+                    aid = m.group(1)
+                    try:
+                        aname = _json.loads('"' + n.group(1) + '"')
+                    except Exception:
+                        aname = n.group(1)
+                    break
         except Exception:
             pass
+        if not aid:
+            aid = self._acting_id()
+        else:
+            try:
+                for c in self.page.context.cookies(["https://www.facebook.com"]):
+                    if c.get("name") == "i_user" and c.get("value") and c["value"] != aid:
+                        aname = ""            # cookie aur page alag keh rahe — naam par bharosa nahi
+                        aid = c["value"]
+            except Exception:
+                pass
+        return aid, aname
+
+    def _name_matches(self, a, b):
+        a, b = self._norm_name(a), self._norm_name(b)
+        if not a or not b:
+            return False
+        return a == b or (len(a) >= 5 and len(b) >= 5 and (a in b or b in a))
+
+    def _is_acting_as_target(self, ids, name):
+        aid, aname = self._acting_info()
+        me = self._fb_uid() or ""
+        if not aid or aid == me:
+            return False, aid, aname
+        if aname:
+            return self._name_matches(aname, name), aid, aname
+        return (aid in ids), aid, aname
+
+    def _switch_via_menu(self, name):
+        """Upar wale profile menu se page par switch: avatar -> See all profiles -> page ka naam."""
+        try:
+            self.page.goto(FB_HOME, wait_until="domcontentloaded"); time.sleep(4)
+            opened = False
+            for sel in ("[aria-label='Your profile']", "[aria-label='Account controls and settings']",
+                        "[aria-label='Your profile'][role='button']"):
+                try:
+                    el = self.page.query_selector(sel)
+                    if el and el.is_visible():
+                        el.click(); opened = True; time.sleep(2.5); break
+                except Exception:
+                    pass
+            if not opened:
+                return False
+            self._click_button(["See all profiles", "See all Profiles", "Switch profile"])
+            time.sleep(2.5)
+            clicked = False
+            try:
+                loc = self.page.get_by_text(name, exact=True)
+                for i in range(min(loc.count(), 6)):
+                    el = loc.nth(i)
+                    if el.is_visible():
+                        el.click(); clicked = True; break
+            except Exception:
+                pass
+            if not clicked:
+                return False
+            time.sleep(7)
+            return True
+        except Exception:
+            return False
+
+    def _ensure_acting_as_page(self):
+        """PAKKA target page ki taraf se — page ka NAAM (CurrentUserInitialData) target se milna chahiye."""
+        tgt = getattr(self, "target_page", None) or {}
+        name = tgt.get("name") or ""
+        url = tgt.get("url") or ""
+        ids = self._target_ids()
+        # 1) jo khula hai wahi check karo
+        ok, aid, aname = self._is_acting_as_target(ids, name)
+        if ok:
+            tgt["_acting"] = aid
+            self.log(T(f"Acting as page: {name} ✔ (now: {aname or '?'}, id {aid})",
+                       f"Page ki taraf se: {name} ✔ (abhi: {aname or '?'}, id {aid})"))
+            return True
+        self.log(T(f"Now acting as: {aname or 'personal'} (id {aid or '-'}) — switching to {name}…",
+                   f"Abhi: {aname or 'personal'} (id {aid or '-'}) — {name} par switch…"))
+        steps = []
+        if url:
+            steps.append("url")
+        steps.append("menu")
+        if url:
+            steps.append("url")
+        for how in steps:
+            if how == "url":
+                self.page.goto(url, wait_until="domcontentloaded"); time.sleep(4)
+                if self._click_button(["Switch now", "Switch Now", "Switch profile", f"Switch to {name}", "Switch"]):
+                    time.sleep(3)
+                    self._click_button(["Switch", "Switch now", "Continue"])
+                    time.sleep(6)
+                    self.page.goto(url, wait_until="domcontentloaded"); time.sleep(4)
+            else:
+                self._switch_via_menu(name)
+                if url:
+                    self.page.goto(url, wait_until="domcontentloaded"); time.sleep(4)
+            ok, aid, aname = self._is_acting_as_target(ids, name)
+            if ok:
+                tgt["_acting"] = aid
+                self.log(T(f"Acting as page: {name} ✔ (switched via {how}; now: {aname or '?'}, id {aid})",
+                           f"Page ki taraf se: {name} ✔ ({how} se switch; abhi: {aname or '?'}, id {aid})"))
+                return True
+        self.log(T(f"    switch FAILED: target={name} ids={','.join(sorted(ids)) or '?'} now={aname or 'personal'} (id {aid or '-'})",
+                   f"    switch NAKAAM: target={name} ids={','.join(sorted(ids)) or '?'} abhi={aname or 'personal'} (id {aid or '-'})"))
         return False
 
     # ---------- Navigation ----------
