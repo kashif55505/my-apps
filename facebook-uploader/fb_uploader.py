@@ -5978,78 +5978,86 @@ class Automation:
             pass
         return ""
 
-    def _target_page_id(self):
-        """Target page ki numeric ID (URL se, warna page ke andar se) — cache."""
+    def _target_ids(self, exclude=()):
+        """Target page ki IDs. URL wali (profile.php?id=) pakki; page ke andar se sirf page-wale khaane —
+        apni ID aur ABHI jis page ki taraf se chal rahe hain, us ki ID kabhi shamil nahi (ghalat match se bachao)."""
         import re as _re
         tgt = getattr(self, "target_page", None) or {}
-        if tgt.get("_pid"):
-            return tgt["_pid"]
         url = tgt.get("url") or ""
+        ids = set()
         m = _re.search(r"[?&]id=(\d+)", url) or _re.search(r"facebook\.com/(\d{6,})", url)
-        pid = m.group(1) if m else ""
-        ids = set([pid]) if pid else set()
-        if url:
+        if m:
+            ids.add(m.group(1))
+        if tgt.get("_acting"):
+            ids.add(tgt["_acting"])                 # pehle pakka ho chuka switch
+        if url and not m:
             try:
-                if not (self.page.url or "").split("?")[0].rstrip("/") == url.split("?")[0].rstrip("/"):
+                if (self.page.url or "").split("?")[0].rstrip("/") != url.split("?")[0].rstrip("/"):
                     self.page.goto(url, wait_until="domcontentloaded"); time.sleep(3)
                 html = self.page.content()
-                me = self._fb_uid()
-                # naye pages ki DO IDs hoti hain (page ID + profile ID) — dono jama karo
+                bad = {self._fb_uid() or ""} | set(x for x in exclude if x)
                 for pat in (r'"pageID":"(\d+)"', r'fb://page/(\d+)', r'fb://profile/(\d+)', r'"delegate_page_id":"(\d+)"',
-                            r'"profile_id":"?(\d+)', r'"userID":"(\d+)"', r'"page_id":"?(\d+)', r'"associated_page_id":"?(\d+)'):
-                    for m in _re.finditer(pat, html):
-                        v = m.group(1)
-                        if v and v != me and len(v) >= 8:
+                            r'"associated_page_id":"?(\d+)'):
+                    for mm in _re.finditer(pat, html):
+                        v = mm.group(1)
+                        if v and len(v) >= 8 and v not in bad:
                             ids.add(v)
-                        if len(ids) > 12:
-                            break
             except Exception:
                 pass
-        if ids:
-            tgt["_pids"] = ids
-            pid = pid or sorted(ids)[0]
-            tgt["_pid"] = pid
-        return pid
+        return ids
+
+    def _target_page_id(self):
+        ids = self._target_ids()
+        return sorted(ids)[0] if ids else ""
+
+    def _switch_button_visible(self):
+        try:
+            for lab in ("Switch now", "Switch Now", "Switch profile"):
+                for el in self.page.query_selector_all(f"[role='button']:has-text('{lab}'), button:has-text('{lab}')"):
+                    if el.is_visible():
+                        return True
+        except Exception:
+            pass
+        return False
 
     def _ensure_acting_as_page(self):
-        """Pakka karo ke bot TARGET PAGE ki taraf se kaam kar raha hai. Pehle se ho to kuch nahi (waqt bachao)."""
+        """PAKKA target page ki taraf se. Pehle se usi page par hon to foran (waqt bachao); warna switch."""
         tgt = getattr(self, "target_page", None) or {}
         name = tgt.get("name") or tgt.get("url") or ""
-        pid = self._target_page_id()
-
-        def match(cur):
-            if not cur:
-                return False
-            ids = tgt.get("_pids") or ({pid} if pid else set())
-            return (not ids) or (cur in ids)
-        cur = self._acting_id()
-        if match(cur):
+        url = tgt.get("url") or ""
+        me = self._fb_uid() or ""
+        prev = self._acting_id()
+        if prev and tgt.get("_acting") == prev:
+            return True                               # isi page par pehle switch pakka ho chuka
+        ids = self._target_ids(exclude=(prev,))
+        if prev and prev in ids:
+            tgt["_acting"] = prev
             return True
         for attempt in range(2):
-            self._go_to_page()
+            # target page kholo; 'Switch now' ho to dabao
+            self.page.goto(url, wait_until="domcontentloaded"); time.sleep(4)
+            had_btn = self._switch_button_visible()
+            if had_btn:
+                self._go_to_page()
             cur = self._acting_id()
-            if match(cur):
-                self.log(T(f"Switched to page: {name} ✔", f"Page par switch ho gaye: {name} ✔"))
+            ok = False
+            if cur and cur != me:
+                if cur in ids:
+                    ok = True
+                elif had_btn and cur != prev:
+                    ok = True                         # isi page par 'Switch' dabaya aur pehchan badal gayi
+                elif not had_btn and not self._switch_button_visible() and cur == prev and \
+                        (self.page.url or "").split("?")[0].rstrip("/") == url.split("?")[0].rstrip("/"):
+                    ok = True                         # page par 'Switch' ka button hi nahi = pehle se isi page ki taraf se
+            if ok:
+                tgt["_acting"] = cur
+                self.log(T(f"Acting as page: {name} ✔ (id {cur})", f"Page ki taraf se: {name} ✔ (id {cur})"))
                 return True
-            # profile menu se: 'Switch to <page>'
-            try:
-                self.page.goto(FB_HOME, wait_until="domcontentloaded"); time.sleep(3)
-                for sel in ("[aria-label='Your profile']", "[aria-label='Account controls and settings']",
-                            "div[role='navigation'] svg[aria-label='Your profile']"):
-                    el = self.page.query_selector(sel)
-                    if el and el.is_visible():
-                        el.click(); time.sleep(2); break
-                if tgt.get("name") and self._click_button([f"Switch to {tgt['name']}", tgt["name"]]):
-                    time.sleep(5)
-            except Exception:
-                pass
-            cur = self._acting_id()
-            if match(cur):
-                self.log(T(f"Switched to page: {name} ✔", f"Page par switch ho gaye: {name} ✔"))
-                return True
+            prev = cur or prev
         try:
             names = sorted({c.get("name") for c in self.page.context.cookies("https://www.facebook.com")})
-            self.log(f"    switch check: target id={pid or '?'} acting={cur or 'personal'} cookies={','.join(names)[:200]}")
+            self.log(f"    switch check: target ids={','.join(sorted(ids)) or '?'} acting={self._acting_id() or 'personal'} "
+                     f"cookies={','.join(names)[:160]}")
         except Exception:
             pass
         return False
