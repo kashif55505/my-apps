@@ -5987,19 +5987,27 @@ class Automation:
         url = tgt.get("url") or ""
         m = _re.search(r"[?&]id=(\d+)", url) or _re.search(r"facebook\.com/(\d{6,})", url)
         pid = m.group(1) if m else ""
-        if not pid and url:
+        ids = set([pid]) if pid else set()
+        if url:
             try:
                 if not (self.page.url or "").split("?")[0].rstrip("/") == url.split("?")[0].rstrip("/"):
                     self.page.goto(url, wait_until="domcontentloaded"); time.sleep(3)
                 html = self.page.content()
+                me = self._fb_uid()
+                # naye pages ki DO IDs hoti hain (page ID + profile ID) — dono jama karo
                 for pat in (r'"pageID":"(\d+)"', r'fb://page/(\d+)', r'fb://profile/(\d+)', r'"delegate_page_id":"(\d+)"',
-                            r'"userID":"(\d+)"'):
-                    m = _re.search(pat, html)
-                    if m and m.group(1) != self._fb_uid():
-                        pid = m.group(1); break
+                            r'"profile_id":"?(\d+)', r'"userID":"(\d+)"', r'"page_id":"?(\d+)', r'"associated_page_id":"?(\d+)'):
+                    for m in _re.finditer(pat, html):
+                        v = m.group(1)
+                        if v and v != me and len(v) >= 8:
+                            ids.add(v)
+                        if len(ids) > 12:
+                            break
             except Exception:
                 pass
-        if pid:
+        if ids:
+            tgt["_pids"] = ids
+            pid = pid or sorted(ids)[0]
             tgt["_pid"] = pid
         return pid
 
@@ -6008,13 +6016,19 @@ class Automation:
         tgt = getattr(self, "target_page", None) or {}
         name = tgt.get("name") or tgt.get("url") or ""
         pid = self._target_page_id()
+
+        def match(cur):
+            if not cur:
+                return False
+            ids = tgt.get("_pids") or ({pid} if pid else set())
+            return (not ids) or (cur in ids)
         cur = self._acting_id()
-        if cur and (not pid or cur == pid):
+        if match(cur):
             return True
         for attempt in range(2):
             self._go_to_page()
             cur = self._acting_id()
-            if cur and (not pid or cur == pid):
+            if match(cur):
                 self.log(T(f"Switched to page: {name} ✔", f"Page par switch ho gaye: {name} ✔"))
                 return True
             # profile menu se: 'Switch to <page>'
@@ -6030,7 +6044,7 @@ class Automation:
             except Exception:
                 pass
             cur = self._acting_id()
-            if cur and (not pid or cur == pid):
+            if match(cur):
                 self.log(T(f"Switched to page: {name} ✔", f"Page par switch ho gaye: {name} ✔"))
                 return True
         try:
@@ -10865,7 +10879,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         _sp.pack(side="left", padx=6); _no_wheel(_sp)
         ttk.Label(vpr, text=T("(0 = all videos in the folder)", "(0 = folder ki saari videos)"),
                   style="Muted.TLabel").pack(side="left")
-        self.p_interval = DurationRange(cfg, T("Interval between 2 posts:", "Interval between 2 posts:"), 40, 90, "sec")
+        _iv_saved = load_settings().get("post_interval") or [40, 90, "sec"]
+        self.p_interval = DurationRange(cfg, T("Interval between 2 posts:", "Interval between 2 posts:"),
+                                        _iv_saved[0], _iv_saved[1], _iv_saved[2] if len(_iv_saved) > 2 else "sec")
         self.p_scroll_between = tk.IntVar(value=0)
         ttk.Checkbutton(cfg, text=T("During the gap between posts, keep the ID active (scroll feed)",
                                     "Do posts ke beech gap me usi ID ko active rakhein (feed scroll)"),
@@ -10918,7 +10934,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             "delete_after": bool(self.p_delete_after.get()),
             "per_page": max(0, self._iv(self.p_per_page.get())),
         }
-        save_settings({"post_per_page": cfg["per_page"]})
+        save_settings({"post_per_page": cfg["per_page"],
+                       "post_interval": [self.p_interval.vmin.get(), self.p_interval.vmax.get(), self.p_interval.unit.get()]})
         jobs = []
         for a in accounts:
             files = list_media_in_folder(a.get("folder", ""), kind)
