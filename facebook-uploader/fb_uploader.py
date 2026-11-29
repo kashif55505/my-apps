@@ -6244,6 +6244,7 @@ class Automation:
         err_words = ("something went wrong", "couldn't upload", "couldn't post", "upload failed",
                      "couldn't publish", "can't upload", "try again later", "video couldn't be")
         t0 = time.time()
+        gone_since = 0
         while time.time() - t0 < timeout:
             try:
                 txt = self._page_text().lower()
@@ -6255,7 +6256,28 @@ class Automation:
                 return "failed"
             if any(w in txt for w in ok_words):
                 return "ok"
-            time.sleep(3)
+            # Facebook aksar koi message nahi dikhata — post hone par "Create reel" wala dabba hi band ho jata hai
+            # aur page reel / profile par chala jata hai. Ye bhi kamyabi hai.
+            try:
+                url = (self.page.url or "").lower()
+                composer = ("create reel" in txt or "reel settings" in txt or "post settings" in txt
+                            or "uploading" in txt or "describe your reel" in txt)
+                pub_btn = False
+                for el in self.page.query_selector_all("[role='button'][aria-label='Publish'], div[role='button']:text-is('Publish'), "
+                                                       "[role='button'][aria-label='Post'], div[role='button']:text-is('Post')"):
+                    if el.is_visible():
+                        pub_btn = True; break
+                if not composer and not pub_btn and time.time() - t0 > 6:
+                    gone_since = gone_since or time.time()
+                    if time.time() - gone_since > 5:
+                        self.log(T(f"Composer closed after Publish → posted ({url[:60]})",
+                                   f"Publish ke baad dabba band ho gaya → post ho gayi ({url[:60]})"))
+                        return "ok"
+                else:
+                    gone_since = 0
+            except Exception:
+                pass
+            time.sleep(2)
         return "unconfirmed"
 
     def _click_button(self, labels):
@@ -12408,10 +12430,14 @@ downloads and replaces itself, then restarts. No manual download needed.
                             add_page_history(page, path, "fail", bot.last_error or T("post did not happen", "post nahi hui"))
                             post_log_add(page, False, f"{n_ok_pg}|{len(todo)}",
                                          max(0, len(todo) - i), bot.last_error or "", account["id"], "Browser")
-                            # fail / confirm nahi -> delete NAHI, page folder ke andar 'Failed' folder mein
+                            # fail -> delete NAHI, page folder ke andar 'Failed' folder mein
+                            # ('confirm nahi hui' wali shayad lag chuki ho — usay 'Unconfirmed' folder mein, dobara na lage)
+                            if getattr(bot, "last_post_state", "") == "unconfirmed" and not allow_dup:
+                                mark_uploaded(page, h)
                             if tgt is targets[-1] and os.path.exists(path):
                                 try:
-                                    fdir = os.path.join(os.path.dirname(path), "Failed")
+                                    fdir = os.path.join(os.path.dirname(path),
+                                                        "Unconfirmed" if getattr(bot, "last_post_state", "") == "unconfirmed" else "Failed")
                                     os.makedirs(fdir, exist_ok=True)
                                     shutil.move(path, os.path.join(fdir, os.path.basename(path)))
                                     side = os.path.splitext(path)[0] + ".txt"
