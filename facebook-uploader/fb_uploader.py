@@ -6172,6 +6172,11 @@ class Automation:
                 self.log(f"    all profiles: {self._menu_text()}")
                 if self._click_name_in_menu(name):
                     time.sleep(8); return True
+            if self._click_button(["See all Pages", "See all pages"]):
+                time.sleep(6)
+                self.log(f"    all pages: {self.page.url} | {self._body_snip(160)}")
+                if self._click_name_in_menu(name):
+                    time.sleep(8); return True
             self.log(f"    switch: '{name}' not found in the profile menu")
             try:
                 self.page.keyboard.press("Escape")
@@ -6181,6 +6186,36 @@ class Automation:
         except Exception as e:
             self.log(f"    switch menu error: {e}")
             return False
+
+    def _body_snip(self, n=220):
+        try:
+            return (self.page.evaluate("() => document.body ? document.body.innerText : ''") or "").replace("\n", " | ")[:n]
+        except Exception:
+            return ""
+
+    def _switch_from_pages_list(self, name):
+        """facebook.com/pages (Your Pages) list mein page dhoond kar us ka 'Switch' dabao."""
+        js = """(nm)=>{
+          nm=nm.trim().toLowerCase();
+          const els=[...document.querySelectorAll('span,a,div,h2,h3,strong')].filter(e=>e.childElementCount===0 && (e.textContent||'').trim().toLowerCase()===nm && e.offsetParent!==null);
+          for(const e of els){ let p=e; for(let i=0;i<12&&p;i++){ p=p.parentElement; if(!p) break;
+            const b=[...p.querySelectorAll('[role=button],button,a')].find(x=>/switch/i.test((x.innerText||'')+' '+(x.getAttribute('aria-label')||'')));
+            if(b){ b.scrollIntoView(); b.click(); return 'clicked'; } } }
+          return els.length ? 'name-found-no-switch' : 'name-not-found'; }"""
+        for u in ("https://www.facebook.com/pages/?category=your_pages",
+                  "https://www.facebook.com/bookmarks/pages"):
+            try:
+                self.page.goto(u, wait_until="domcontentloaded"); time.sleep(7)
+                r = self.page.evaluate(js, name)
+                self.log(f"    pages list ({u.split('/')[3]}): {r} | {self._body_snip(160)}")
+                if r == "clicked":
+                    time.sleep(4)
+                    self._click_button(["Switch", "Switch now", "Continue"])
+                    time.sleep(7)
+                    return True
+            except Exception as e:
+                self.log(f"    pages list error: {e}")
+        return False
 
     def _ensure_acting_as_page(self):
         """PAKKA target page ki taraf se — page ka NAAM (CurrentUserInitialData) target se milna chahiye."""
@@ -6203,13 +6238,26 @@ class Automation:
         steps.append("menu")
         if url:
             steps.append("personal+url")
+        steps.append("pageslist")
         for how in steps:
+            if how == "pageslist":
+                self._switch_from_pages_list(name)
+                if url:
+                    self.page.goto(url, wait_until="domcontentloaded"); time.sleep(4)
+                ok, aid, aname = self._is_acting_as_target(ids, name)
+                if ok:
+                    tgt["_acting"] = aid
+                    self.log(T(f"Acting as page: {name} ✔ (switched via pages list; id {aid})",
+                               f"Page ki taraf se: {name} ✔ (pages list se; id {aid})"))
+                    return True
+                continue
             if how == "personal+url":
                 acc = getattr(self, "current_acc", None) or {}
                 pname = acc.get("fb_name") or acc.get("name") or ""
                 if pname and self._switch_via_menu(pname):
                     self.log(f"    back to personal ({pname}) — now opening the page")
                 self.page.goto(url, wait_until="domcontentloaded"); time.sleep(5)
+                self.log(f"    page as personal: {self._body_snip(200)}")
                 if self._click_button(["Switch now", "Switch Now", f"Switch to {name}", "Switch profile", "Switch"]):
                     time.sleep(3)
                     self._click_button(["Switch", "Switch now", "Continue"])
