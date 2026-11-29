@@ -6197,8 +6197,11 @@ class Automation:
         """facebook.com/pages (Your Pages) list mein page dhoond kar us ka 'Switch' dabao."""
         js = """(nm)=>{
           nm=nm.trim().toLowerCase();
+          const bt=(document.body.innerText||'').toLowerCase();
+          const di=bt.indexOf('deactivated');
+          if(di>=0 && bt.indexOf(nm, di)>=0 && bt.indexOf(nm, di) - di < 1500) return 'deactivated';
           const els=[...document.querySelectorAll('span,a,div,h2,h3,strong')].filter(e=>e.childElementCount===0 && (e.textContent||'').trim().toLowerCase()===nm && e.offsetParent!==null);
-          for(const e of els){ let p=e; for(let i=0;i<12&&p;i++){ p=p.parentElement; if(!p) break;
+          for(const e of els){ let p=e; for(let i=0;i<6&&p;i++){ p=p.parentElement; if(!p) break;
             const b=[...p.querySelectorAll('[role=button],button,a')].find(x=>/switch/i.test((x.innerText||'')+' '+(x.getAttribute('aria-label')||'')));
             if(b){ b.scrollIntoView(); b.click(); return 'clicked'; } } }
           return els.length ? 'name-found-no-switch' : 'name-not-found'; }"""
@@ -6208,6 +6211,8 @@ class Automation:
                 self.page.goto(u, wait_until="domcontentloaded"); time.sleep(7)
                 r = self.page.evaluate(js, name)
                 self.log(f"    pages list ({u.split('/')[3]}): {r} | {self._body_snip(160)}")
+                if r == "deactivated":
+                    return "deactivated"
                 if r == "clicked":
                     time.sleep(4)
                     self._click_button(["Switch", "Switch now", "Continue"])
@@ -6232,16 +6237,26 @@ class Automation:
             return True
         self.log(T(f"Now acting as: {aname or 'personal'} (id {aid or '-'}) — switching to {name}…",
                    f"Abhi: {aname or 'personal'} (id {aid or '-'}) — {name} par switch…"))
+        if tgt.get("_deactivated"):
+            self.log(T(f"⚠ Page '{name}' is DEACTIVATED on Facebook — skipped (reactivate it: Pages → Deactivated pages).",
+                       f"⚠ Page '{name}' Facebook par DEACTIVATED hai — skip (Pages → Deactivated pages se activate karein)."))
+            self.last_switch_reason = "deactivated"
+            return False
         steps = []
         if url:
             steps.append("url")
+        steps.append("pageslist")
         steps.append("menu")
         if url:
             steps.append("personal+url")
-        steps.append("pageslist")
         for how in steps:
             if how == "pageslist":
-                self._switch_from_pages_list(name)
+                if self._switch_from_pages_list(name) == "deactivated":
+                    tgt["_deactivated"] = True
+                    self.last_switch_reason = "deactivated"
+                    self.log(T(f"⚠ Page '{name}' is DEACTIVATED on Facebook — NOT posted. Reactivate it: facebook.com/pages → 'Deactivated pages' → Activate.",
+                               f"⚠ Page '{name}' Facebook par DEACTIVATED hai — post NAHI ki. facebook.com/pages → 'Deactivated pages' → Activate karein."))
+                    return False
                 if url:
                     self.page.goto(url, wait_until="domcontentloaded"); time.sleep(4)
                 ok, aid, aname = self._is_acting_as_target(ids, name)
@@ -6350,9 +6365,14 @@ class Automation:
         try:
             if getattr(self, "target_page", None):
                 # PAKKA page ki taraf se — switch na ho sake to post NAHI (warna ID ki wall par chali jati)
+                self.last_switch_reason = ""
                 if not self._ensure_acting_as_page():
-                    self.last_error = T("Could not switch to the page — NOT posted (would have gone to the ID's own profile)",
-                                        "Page par switch nahi ho saka — post NAHI ki (warna ID ki apni profile par jati)")
+                    if getattr(self, "last_switch_reason", "") == "deactivated":
+                        self.last_error = T("Page is DEACTIVATED on Facebook — NOT posted (reactivate it in facebook.com/pages)",
+                                            "Page Facebook par DEACTIVATED hai — post NAHI ki (facebook.com/pages se activate karein)")
+                    else:
+                        self.last_error = T("Could not switch to the page — NOT posted (would have gone to the wrong page/profile)",
+                                            "Page par switch nahi ho saka — post NAHI ki (warna ghalat page/profile par jati)")
                     self.last_post_state = "noswitch"
                     self.log(f"[{acc['name']}] {self.last_error}")
                     return False
