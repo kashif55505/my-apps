@@ -157,8 +157,15 @@ def _download_resume(url, dest, log=print, tries=8):
 _UPDATE_LOCK = threading.Lock()
 
 
+_UPDATE_STAGED = {"done": False}
+
+
 def do_update(log=print):
     """Ek waqt mein sirf ek update (manual + auto dono ek saath chalen to exe kharab hoti thi)."""
+    if _UPDATE_STAGED["done"]:
+        # nayi version pehle hi tayyar rakhi hai (sirf restart baaqi) — dobara download KABHI nahi
+        log(T("Update already downloaded — just restart the app.", "Update pehle hi download ho chuka — bas app restart karein."))
+        return "restart_exe" if getattr(sys, "frozen", False) else False
     if not _UPDATE_LOCK.acquire(blocking=False):
         log("Update: pehle se update chal raha hai — intezaar karein.")
         return False
@@ -194,24 +201,32 @@ def _do_update(log=print):
                 return False
             cur = sys.executable
             new = cur + ".new"
+            part = cur + ".download"          # download pehle yahan; poori + check ke baad hi .new
             log("Update: naya version download ho raha hai...")
             try:
-                if os.path.exists(new):
-                    os.remove(new)          # purani adhuri/doosri version ki file — fresh shuru
+                if os.path.exists(part):
+                    os.remove(part)
             except Exception:
                 pass
-            _download_resume(url, new, log)
+            _download_resume(url, part, log)
             # poori aur sahi file? (size + exe header) — warna install mat karo
-            got = os.path.getsize(new) if os.path.exists(new) else 0
-            with open(new, "rb") as _f:
+            got = os.path.getsize(part) if os.path.exists(part) else 0
+            with open(part, "rb") as _f:
                 head = _f.read(2)
             if head != b"MZ" or (want_size and got != want_size):
                 log(f"Update: download kharab ({got}/{want_size} bytes) — install nahi kiya, baad mein dobara.")
                 try:
-                    os.remove(new)
+                    os.remove(part)
                 except Exception:
                     pass
                 return False
+            try:
+                if os.path.exists(new):
+                    os.remove(new)
+            except Exception:
+                pass
+            os.replace(part, new)             # ek jhatke mein — adhoori .new kabhi nahi
+            _UPDATE_STAGED["done"] = True
             # helper bat: app band hone ka intezaar, swap, relaunch
             bat = os.path.join(os.path.dirname(cur), "_update.bat")
             with open(bat, "w", encoding="utf-8") as f:
