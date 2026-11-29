@@ -9812,7 +9812,6 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
         hb = ttk.Frame(left); hb.pack(fill="x", pady=6)
         ttk.Button(hb, text=T("IP check (selected)", "IP check (selected)"), command=self._check_ip_selected).pack(side="left")
-        ttk.Button(hb, text=T("Page History", "Page History"), command=self._show_page_history).pack(side="left", padx=4)
         ttk.Button(hb, text=T("ID History", "ID History"), command=self._show_id_history).pack(side="left")
 
         self.acc_table = AccountPanel(f, self, on_start=None, show_delete=True, on_pick=self._load_account_into_form,
