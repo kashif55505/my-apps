@@ -283,6 +283,7 @@ func (s *Server) routes() http.Handler {
 			}
 			q.Action = strings.TrimSuffix(q.Action, "all")
 		}
+		actionErr := ""
 		for _, id := range q.IDs {
 			t := s.m.Get(id)
 			if t == nil {
@@ -302,11 +303,16 @@ func (s *Server) routes() http.Handler {
 			case "deletefile":
 				s.m.Remove(id, true)
 			case "open":
-				if p := t.FullPath(); p != "" {
-					openFile(p)
+				p := t.ResolvePath()
+				if p == "" || !exists(p) {
+					actionErr = "The downloaded file was not found. It may have been moved, renamed or deleted:\n" + p
+				} else if err := openFile(p); err != nil {
+					actionErr = "Could not open the file: " + err.Error() + "\n" + p
+				} else {
+					s.m.Save()
 				}
 			case "folder":
-				if p := t.FullPath(); p != "" {
+				if p := t.ResolvePath(); p != "" && exists(p) {
 					showInFolder(p)
 				} else {
 					openFolder(t.Dir)
@@ -320,6 +326,10 @@ func (s *Server) routes() http.Handler {
 				nt := s.m.Add(u, "", h, k, d, f, true)
 				go s.openProgress(nt.ID)
 			}
+		}
+		if actionErr != "" {
+			writeJSON(w, 400, map[string]string{"error": actionErr})
+			return
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})

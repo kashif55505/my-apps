@@ -599,12 +599,14 @@ func (t *Task) runVideo(ctx context.Context, m *Manager) error {
 		}
 		return fmt.Errorf("yt-dlp fail: %v", err)
 	}
+	// make sure the remembered name is the real final file (merge / conversion can change it)
+	final := t.ResolvePath()
 	t.mu.Lock()
 	if t.Size > 0 {
 		t.Done = t.Size
 	}
-	if p := filepath.Join(t.Dir, t.Filename); t.Filename != "" && exists(p) {
-		if st, e := os.Stat(p); e == nil {
+	if final != "" && exists(final) {
+		if st, e := os.Stat(final); e == nil {
 			t.Size, t.Done = st.Size(), st.Size()
 		}
 	}

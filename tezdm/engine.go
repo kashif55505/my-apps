@@ -4,6 +4,8 @@ package main
 // pause/resume (even after restart), auto-retry.
 
 import (
+	"unicode"
+
 	"compress/flate"
 	"compress/gzip"
 	"context"
@@ -1206,4 +1208,76 @@ func (m *Manager) WaitStopped(d time.Duration) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+var mediaExt = map[string]bool{".mp4": true, ".mkv": true, ".webm": true, ".mov": true, ".m4a": true,
+	".mp3": true, ".opus": true, ".ogg": true, ".flac": true, ".wav": true, ".avi": true, ".flv": true}
+
+// letters and digits only, lower case: compares names across the different ways
+// yt-dlp and TezDM replace characters that Windows does not allow
+func nameKey(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// ResolvePath returns the downloaded file. For videos the final name can differ
+// from the remembered one (merging, audio conversion, character replacement):
+// then the newest matching media file in the folder is used and remembered.
+func (t *Task) ResolvePath() string {
+	p := t.FullPath()
+	if p != "" && exists(p) {
+		return p
+	}
+	t.mu.Lock()
+	kind, dir, fname, title, since := t.Kind, t.Dir, t.Filename, t.Title, t.LastTry
+	t.mu.Unlock()
+	if kind != "video" {
+		return p
+	}
+	var keys []string
+	for _, n := range []string{strings.TrimSuffix(fname, filepath.Ext(fname)), title} {
+		if k := []rune(nameKey(n)); len(k) >= 3 {
+			if len(k) > 16 {
+				k = k[:16]
+			}
+			keys = append(keys, string(k))
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(keys) == 0 {
+		return p
+	}
+	best, bestTime := "", time.Time{}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !mediaExt[strings.ToLower(filepath.Ext(name))] {
+			continue
+		}
+		k := nameKey(strings.TrimSuffix(name, filepath.Ext(name)))
+		match := false
+		for _, key := range keys {
+			if strings.HasPrefix(k, key) {
+				match = true
+			}
+		}
+		info, err := e.Info()
+		if !match || err != nil || (since > 0 && info.ModTime().Before(time.UnixMilli(since).Add(-time.Minute))) {
+			continue
+		}
+		if info.ModTime().After(bestTime) {
+			best, bestTime = name, info.ModTime()
+		}
+	}
+	if best == "" {
+		return p
+	}
+	t.mu.Lock()
+	t.Filename = best
+	t.mu.Unlock()
+	return filepath.Join(dir, best)
 }

@@ -28,7 +28,7 @@ func defaultDownloadDir() string {
 func openAppWindow(url string, w, h int) { openURL(url) }
 func openInChrome(url string)            { openURL(url) }
 func openURL(u string)                   { exec.Command("xdg-open", u).Start() }
-func openFile(p string)                  { openURL(p) }
+func openFile(p string) error            { openURL(p); return nil }
 func showInFolder(p string)              { openURL(filepath.Dir(p)) }
 func openFolder(p string)                { os.MkdirAll(p, 0o755); openURL(p) }
 func getAutostart() bool                 { return false }

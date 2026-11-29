@@ -3,11 +3,15 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
+	"unsafe"
 )
 
 const createNoWindow = 0x08000000
@@ -73,16 +77,65 @@ func openInChrome(url string) {
 	openURL(url)
 }
 
-func openURL(u string) { run("rundll32", "url.dll,FileProtocolHandler", u) }
+var (
+	shell32            = syscall.NewLazyDLL("shell32.dll")
+	ole32              = syscall.NewLazyDLL("ole32.dll")
+	procShellExecuteW  = shell32.NewProc("ShellExecuteW")
+	procCoInitializeEx = ole32.NewProc("CoInitializeEx")
+)
 
-func openFile(p string) { run("rundll32", "url.dll,FileProtocolHandler", p) }
+// shellOpen opens a file or link with its default program, like a double-click.
+// It uses the Unicode Windows API, so names in any language (Urdu, emoji, ...) work;
+// the old "rundll32 url.dll" way silently failed on such names.
+func shellOpen(target string) error {
+	done := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		procCoInitializeEx.Call(0, 0x2|0x4) // apartment threaded, no OLE1 DDE
+		verb, _ := syscall.UTF16PtrFromString("open")
+		file, err := syscall.UTF16PtrFromString(target)
+		if err != nil {
+			done <- err
+			return
+		}
+		var dir *uint16
+		if exists(target) {
+			dir, _ = syscall.UTF16PtrFromString(filepath.Dir(target))
+		}
+		r, _, _ := procShellExecuteW.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)),
+			0, uintptr(unsafe.Pointer(dir)), 1 /* SW_SHOWNORMAL */)
+		switch {
+		case r > 32:
+			done <- nil
+		case r == 31: // SE_ERR_NOASSOC
+			done <- errors.New("Windows has no program to open this kind of file")
+		case r == 2 || r == 3:
+			done <- errors.New("the file was not found")
+		default:
+			done <- fmt.Errorf("Windows could not open it (code %d)", r)
+		}
+	}()
+	return <-done
+}
 
-func showInFolder(p string) {
-	if exists(p) {
-		exec.Command("explorer", "/select,", p).Start()
-	} else {
-		exec.Command("explorer", filepath.Dir(p)).Start()
+func openURL(u string) {
+	if shellOpen(u) != nil {
+		run("rundll32", "url.dll,FileProtocolHandler", u)
 	}
+}
+
+func openFile(p string) error { return shellOpen(p) }
+
+// Explorer needs the exact text /select,"path" (Go's own quoting breaks it for some names)
+func showInFolder(p string) {
+	cmd := exec.Command("explorer.exe")
+	if exists(p) {
+		cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `explorer.exe /select,"` + p + `"`}
+	} else {
+		cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `explorer.exe "` + filepath.Dir(p) + `"`}
+	}
+	cmd.Start()
 }
 
 func openFolder(p string) {

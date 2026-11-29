@@ -144,8 +144,14 @@
     await api("/api/action", { ids: [id], action: "pause" }).catch(() => {});
     window.close();
   };
-  $("#open").onclick = async () => { await api("/api/action", { ids: [id], action: "open" }); window.close(); };
-  $("#folder").onclick = async () => { await api("/api/action", { ids: [id], action: "folder" }); window.close(); };
+  $("#open").onclick = async () => {
+    try { await api("/api/action", { ids: [id], action: "open" }); window.close(); }
+    catch (e) { alert(e.message); }
+  };
+  $("#folder").onclick = async () => {
+    try { await api("/api/action", { ids: [id], action: "folder" }); window.close(); }
+    catch (e) { alert(e.message); }
+  };
   $("#close").onclick = () => window.close();
   document.addEventListener("keydown", e => { if (e.key === "Escape") window.close(); });
 </script>
