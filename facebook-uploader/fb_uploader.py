@@ -131,12 +131,21 @@ def _download_resume(url, dest, log=print, tries=8):
                 cl = r.headers.get("Content-Length")
                 if cl:
                     total = have + int(cl)
+                t_start = time.time(); last_pct = -1; got0 = have
                 with open(dest, mode) as f:
                     while True:
                         ch = r.read(1024 * 256)
                         if not ch:
                             break
                         f.write(ch)
+                        if total:
+                            cur_sz = f.tell()
+                            pct = int(cur_sz * 100 / total) // 10 * 10
+                            if pct != last_pct and pct > 0:
+                                last_pct = pct
+                                spd = (cur_sz - got0) / max(1.0, time.time() - t_start) / 1048576
+                                left = (total - cur_sz) / max(1.0, spd * 1048576)
+                                log(f"Update: {pct}% ({cur_sz // 1048576}/{total // 1048576} MB, {spd:.1f} MB/s, ~{int(left // 60)}m{int(left % 60)}s left)")
             if total is None or os.path.getsize(dest) >= total:
                 return dest
         except Exception as e:
