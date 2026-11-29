@@ -6093,37 +6093,93 @@ class Automation:
             return self._name_matches(aname, name), aid, aname
         return (aid in ids), aid, aname
 
-    def _switch_via_menu(self, name):
-        """Upar wale profile menu se page par switch: avatar -> See all profiles -> page ka naam."""
+    def _menu_text(self):
         try:
-            self.page.goto(FB_HOME, wait_until="domcontentloaded"); time.sleep(4)
-            opened = False
-            for sel in ("[aria-label='Your profile']", "[aria-label='Account controls and settings']",
-                        "[aria-label='Your profile'][role='button']"):
-                try:
-                    el = self.page.query_selector(sel)
-                    if el and el.is_visible():
-                        el.click(); opened = True; time.sleep(2.5); break
-                except Exception:
-                    pass
-            if not opened:
-                return False
-            self._click_button(["See all profiles", "See all Profiles", "Switch profile"])
-            time.sleep(2.5)
-            clicked = False
+            return (self.page.evaluate("""() => {
+                const ds=[...document.querySelectorAll('[role=dialog],[role=menu]')].filter(d=>d.offsetParent!==null);
+                const d=ds[ds.length-1]; return d? d.innerText : '';
+            }""") or "").replace("\n", " | ")[:260]
+        except Exception:
+            return ""
+
+    def _click_name_in_menu(self, name):
+        import re as _re
+        rx = _re.compile(_re.escape(name.strip()), _re.I)
+        scope = self.page
+        try:
+            dl = self.page.locator("[role='dialog']:visible, [role='menu']:visible")
+            if dl.count():
+                scope = dl.last
+        except Exception:
+            pass
+        cands = []
+        for role in ("radio", "menuitemradio", "button", "menuitem", "option", "link", "listitem"):
             try:
-                loc = self.page.get_by_text(name, exact=True)
+                loc = scope.get_by_role(role, name=rx)
                 for i in range(min(loc.count(), 6)):
                     el = loc.nth(i)
                     if el.is_visible():
-                        el.click(); clicked = True; break
+                        cands.append(el)
             except Exception:
                 pass
-            if not clicked:
+        if not cands:
+            try:
+                loc = scope.get_by_text(rx)
+                for i in range(min(loc.count(), 6)):
+                    el = loc.nth(i)
+                    if el.is_visible():
+                        cands.append(el)
+            except Exception:
+                pass
+        for el in cands[:2]:
+            try:
+                el.click(timeout=4000)
+                return True
+            except Exception:
+                try:
+                    el.click(force=True, timeout=3000)
+                    return True
+                except Exception:
+                    pass
+        return False
+
+    def _open_profile_menu(self):
+        self.page.goto(FB_HOME, wait_until="domcontentloaded"); time.sleep(5)
+        for sel in ("[aria-label='Your profile'][role='button']", "[aria-label='Your profile']",
+                    "[aria-label='Account controls and settings']", "[aria-label='Account Controls and Settings']"):
+            try:
+                loc = self.page.locator(sel)
+                for i in range(min(loc.count(), 3)):
+                    el = loc.nth(i)
+                    if el.is_visible():
+                        el.click(); time.sleep(3)
+                        return True
+            except Exception:
+                pass
+        return False
+
+    def _switch_via_menu(self, name):
+        """Upar wale profile menu se: avatar -> (See all profiles) -> naam par click."""
+        try:
+            if not self._open_profile_menu():
+                self.log("    switch: profile menu button not found")
                 return False
-            time.sleep(7)
-            return True
-        except Exception:
+            self.log(f"    menu: {self._menu_text()}")
+            if self._click_name_in_menu(name):
+                time.sleep(8); return True
+            if self._click_button(["See all profiles", "See all Profiles", "See all profiles and Pages"]):
+                time.sleep(3)
+                self.log(f"    all profiles: {self._menu_text()}")
+                if self._click_name_in_menu(name):
+                    time.sleep(8); return True
+            self.log(f"    switch: '{name}' not found in the profile menu")
+            try:
+                self.page.keyboard.press("Escape")
+            except Exception:
+                pass
+            return False
+        except Exception as e:
+            self.log(f"    switch menu error: {e}")
             return False
 
     def _ensure_acting_as_page(self):
@@ -6146,9 +6202,20 @@ class Automation:
             steps.append("url")
         steps.append("menu")
         if url:
-            steps.append("url")
+            steps.append("personal+url")
         for how in steps:
-            if how == "url":
+            if how == "personal+url":
+                acc = getattr(self, "current_acc", None) or {}
+                pname = acc.get("fb_name") or acc.get("name") or ""
+                if pname and self._switch_via_menu(pname):
+                    self.log(f"    back to personal ({pname}) — now opening the page")
+                self.page.goto(url, wait_until="domcontentloaded"); time.sleep(5)
+                if self._click_button(["Switch now", "Switch Now", f"Switch to {name}", "Switch profile", "Switch"]):
+                    time.sleep(3)
+                    self._click_button(["Switch", "Switch now", "Continue"])
+                    time.sleep(7)
+                    self.page.goto(url, wait_until="domcontentloaded"); time.sleep(4)
+            elif how == "url":
                 self.page.goto(url, wait_until="domcontentloaded"); time.sleep(4)
                 if self._click_button(["Switch now", "Switch Now", "Switch profile", f"Switch to {name}", "Switch"]):
                     time.sleep(3)
