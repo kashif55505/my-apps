@@ -731,6 +731,102 @@ def _tile_rect(slot, n):
     return X + c * w, Y + r * h, max(w, 420), max(h, 360)
 
 
+# ============================================================
+# BROWSERS SHOW / HIDE — bot ke browser peeche chalte rahein, screen + taskbar se gayab
+# Sirf ISI app ke khole hue Chrome (is process ke bachche) — aap ka apna Chrome kabhi nahi.
+# ============================================================
+_BR_HIDDEN = {"on": False}
+_BR_HWNDS = set()
+
+
+def _my_child_pids():
+    """Is app ke saare descendant processes (Windows Toolhelp snapshot)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class PE(ctypes.Structure):
+            _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                        ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                        ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                        ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+                        ("szExeFile", ctypes.c_wchar * 260)]
+        k32 = ctypes.windll.kernel32
+        snap = k32.CreateToolhelp32Snapshot(0x2, 0)
+        pe = PE(); pe.dwSize = ctypes.sizeof(PE)
+        kids = {}
+        ok = k32.Process32FirstW(snap, ctypes.byref(pe))
+        while ok:
+            kids.setdefault(pe.th32ParentProcessID, []).append(pe.th32ProcessID)
+            ok = k32.Process32NextW(snap, ctypes.byref(pe))
+        k32.CloseHandle(snap)
+        out, todo = set(), [os.getpid()]
+        while todo:
+            pid = todo.pop()
+            for c in kids.get(pid, []):
+                if c not in out and c != pid:
+                    out.add(c); todo.append(c)
+        return out
+    except Exception:
+        return set()
+
+
+def _my_browser_windows(visible_only=True):
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        pids = _my_child_pids()
+        if not pids:
+            return []
+        res = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def cb(h, lp):
+            pid = wintypes.DWORD()
+            u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            if pid.value in pids and (not visible_only or u32.IsWindowVisible(h)):
+                buf = ctypes.create_unicode_buffer(64)
+                u32.GetClassNameW(h, buf, 64)
+                if buf.value.startswith("Chrome_WidgetWin") and u32.GetWindowTextLengthW(h) > 0:
+                    res.append(h)
+            return True
+        u32.EnumWindows(cb, 0)
+        return res
+    except Exception:
+        return []
+
+
+def browsers_set_hidden(hide):
+    """ON = browser nazar aayen, OFF = chhup jayen (kaam chalta rahe)."""
+    _BR_HIDDEN["on"] = bool(hide)
+    try:
+        import ctypes
+        u32 = ctypes.windll.user32
+        if hide:
+            for h in _my_browser_windows(True):
+                u32.ShowWindow(h, 0)            # SW_HIDE — screen + taskbar se gayab
+                _BR_HWNDS.add(h)
+        else:
+            for h in list(_BR_HWNDS):
+                if u32.IsWindow(h):
+                    u32.ShowWindow(h, 4)        # SW_SHOWNOACTIVATE
+            _BR_HWNDS.clear()
+    except Exception:
+        pass
+
+
+def _browsers_hide_loop():
+    """Chhupane ka switch OFF ho to naye khulne wale browser bhi khud chhupte rahein."""
+    while True:
+        try:
+            if _BR_HIDDEN["on"]:
+                browsers_set_hidden(True)
+        except Exception:
+            pass
+        time.sleep(1.5)
+
+
 _MEDIA_LOCK = threading.Lock()
 _MEDIA_TAKEN = set()          # is run mein jo photo/video kisi ID ne le li (doosri ID ko alag mile)
 _GRID_LOCK = threading.Lock()
@@ -8379,9 +8475,9 @@ def fetch_tiktok(src, log=print, stop=None):
           f"[Source] {page}: fetch shuru — creator ki video list parh rahe hain..."))
     t0 = time.time()
 
-    def list_ids(limit):
+    def list_ids_ytdlp(limit):
         o = {"extract_flat": "in_playlist", "playlistend": limit, "quiet": True, "no_warnings": True,
-             "ignoreerrors": True, "skip_download": True}
+             "ignoreerrors": True, "skip_download": True, "socket_timeout": 25, "extractor_retries": 3}
         with yt_dlp.YoutubeDL(o) as y:
             inf = y.extract_info(url, download=False) or {}
         ents = inf.get("entries") or ([inf] if inf.get("id") else [])
@@ -8392,59 +8488,178 @@ def fetch_tiktok(src, log=print, stop=None):
                             f"https://www.tiktok.com/@{(inf.get('uploader_id') or inf.get('uploader') or 'x')}/video/{e['id']}"))
         return out
 
-    # kitni list chahiye: done + max se thora zyada (purani jagah tak pohanchne ke liye)
-    limit = max(30, len(done_set) + max_n * 2)
+    def list_ids_browser(limit):
+        """yt-dlp list na de (TikTok rok de) -> asli Chrome mein profile khol kar videos ke links."""
+        if not PLAYWRIGHT_OK:
+            return []
+        out, seen = [], set()
+        log(T(f"[Source] {page}: TikTok refused the quick list — reading it in a browser instead...",
+              f"[Source] {page}: TikTok ne list nahi di — browser se list parh rahe hain..."))
+        try:
+            with sync_playwright() as pw:
+                br = None
+                for ch in ("chrome", "msedge", None):
+                    try:
+                        kw = {"headless": False, "args": ["--window-position=-3000,0", "--window-size=1100,900",
+                                                          "--mute-audio", "--disable-blink-features=AutomationControlled"]}
+                        if ch:
+                            kw["channel"] = ch
+                        br = pw.chromium.launch(**kw); break
+                    except Exception:
+                        continue
+                if not br:
+                    return []
+                pg = br.new_page()
+                pg.goto(url, wait_until="domcontentloaded", timeout=45000)
+                time.sleep(5)
+                still = 0
+                for _ in range(max(3, limit // 12 + 2)):
+                    hrefs = pg.evaluate("""() => Array.from(document.querySelectorAll('a[href*="/video/"]'))
+                                              .map(a => a.href)""") or []
+                    n0 = len(out)
+                    for h in hrefs:
+                        vid = _tt_id(h)
+                        if vid and vid not in seen:
+                            seen.add(vid); out.append((vid, h.split("?")[0]))
+                    if len(out) >= limit:
+                        break
+                    still = still + 1 if len(out) == n0 else 0
+                    if still >= 3:
+                        break
+                    pg.mouse.wheel(0, 2500); time.sleep(2.2)
+                br.close()
+        except Exception as e:
+            log(f"[Source] {page}: browser list: {str(e)[:120]}")
+        return out[:limit]
+
+    def list_ids(limit):
+        """List — 2 koshishen yt-dlp, phir browser. Kabhi lamba atakna nahi."""
+        for k in range(2):
+            try:
+                r = list_ids_ytdlp(limit)
+                if r:
+                    return r
+            except Exception as e:
+                log(f"[Source] {page}: list try {k + 1}: {str(e)[:120]}")
+            if stop and stop():
+                return []
+            time.sleep(4 + k * 4)
+        return list_ids_browser(limit)
+
+    st = {"seq": int(src.get("seq", 0) or 0), "n": 0}
+
+    def run_dl(todo, top_new):
+        seq = st["seq"]; n_new = 0
+        dl_opts = {"format": "best[vcodec^=h264][ext=mp4]/best[ext=mp4]/best", "quiet": True, "no_warnings": True, "noprogress": True,
+                   "retries": 3, "ignoreerrors": False}
+        for k, (vid, vurl) in enumerate(todo, 1):
+            if stop and stop():
+                break
+            try:
+                seq += 1
+                tmpl = os.path.join(folder, f"_dl_{vid}.%(ext)s")
+                with yt_dlp.YoutubeDL(dict(dl_opts, outtmpl=tmpl)) as y:
+                    info = y.extract_info(vurl, download=True) or {}
+                    fn = (info.get("requested_downloads") or [{}])[0].get("filepath") or y.prepare_filename(info)
+                if not fn or not os.path.isfile(fn):
+                    cand = [os.path.join(folder, f) for f in os.listdir(folder) if f.startswith(f"_dl_{vid}.")]
+                    fn = cand[0] if cand else ""
+                if not fn:
+                    raise RuntimeError("file not saved")
+                raw = info.get("description") or ""
+                if raw.strip().lower() in ("", (info.get("title") or "").strip().lower()) and not raw.strip():
+                    raw = ""
+                cap = clean_caption(raw, max_tags)          # hashtags na hon to koi nahi lagenge
+                body = _safe_fname(cap) if _safe_fname(cap) != "video" else ""
+                if not body:                                  # naam hi nahi -> page ka naam
+                    cap = cap or page
+                    body = _safe_fname(page, 60) or "video"
+                ext = os.path.splitext(fn)[1]
+                final = os.path.join(folder, body + ext); k2 = 2
+                while os.path.exists(final):
+                    final = os.path.join(folder, f"{body} ({k2}){ext}"); k2 += 1
+                os.replace(fn, final)
+                captions_add(folder, os.path.basename(final), cap, front=vid in top_new)
+                done.append(vid); done_set.add(vid); n_new += 1
+                src["seq"] = seq
+                log(T(f"[Source] {page}: {k}/{len(todo)} downloaded — {os.path.basename(final)}",
+                      f"[Source] {page}: {k}/{len(todo)} download — {os.path.basename(final)}"))
+            except Exception as e:
+                log(f"[Source] {page}: {k}/{len(todo)} skip ({vid}): {str(e)[:120]}")
+        st["seq"] = seq; st["n"] += n_new
+
     pending_cut = src.get("last_link") and not src.get("cut_applied")
     cut_id = _tt_id(src.get("last_link", "")) if pending_cut else ""          # aakhri (sab se purani) lagi hui
     first_id = _tt_id(src.get("first_link", "")) if pending_cut else ""       # pehli (sab se nayi) lagi hui
-    ids = []
-    try:
-        ids = list_ids(limit)
-        need = [x for x in (cut_id, first_id) if x]
-        if need and not all(x in [i for i, _ in ids] for x in need):
-            for lim in (200, 600, 1500):              # dono videos tak list barhao
-                ids = list_ids(lim)
-                if all(x in [i for i, _ in ids] for x in need) or len(ids) < lim:
-                    break
-    except Exception as e:
-        log(f"[Source] {page}: list error: {e}")
+    # 1) JALDI: pehle sirf thodi si (sab se nayi) list — foran download shuru
+    quick_n = max(30, max_n * 3) if pending_cut else max(30, len(done_set) + max_n * 2)
+    ids = list_ids(min(quick_n, 400) if pending_cut else quick_n)
     if not ids:
-        log(T(f"[Source] {page}: no videos found (check the link).", f"[Source] {page}: koi video nahi mili (link check karein)."))
+        log(T(f"[Source] {page}: no videos found — the link may be wrong/private, or TikTok is blocking for a while "
+              f"(try again in 15 min).",
+              f"[Source] {page}: koi video nahi mili — link ghalat/private ho sakta hai, ya TikTok thodi der rok raha hai "
+              f"(15 min baad dobara)."))
         src["last"] = time.strftime("%Y-%m-%d %H:%M"); src["last_new"] = 0
         return 0
-    if cut_id:
-        lst_ids = [i for i, _ in ids]
+    quick_ids = [i for i, _ in ids]
+    newer = []
+    if pending_cut and first_id:
+        # First (pehli lagi hui) se upar wali = creator ki NAYI -> sab se pehle
+        top = quick_ids.index(first_id) if first_id in quick_ids else len(quick_ids)
+        newer = [(i, u) for i, u in ids[:top] if i not in done_set]
+        if first_id in quick_ids:
+            log(T(f"[Source] {page}: {top} new video(s) above 'First' — downloading these first.",
+                  f"[Source] {page}: 'First' se upar {top} nayi video(s) — pehle yehi download."))
+    deep_needed = pending_cut and (len(newer) < max_n)
+    if newer and deep_needed and cut_id:
+        # nayi wali FORAN (lambi list ka intezaar nahi)
+        log(T(f"[Source] {page}: downloading {len(newer)} newest video(s) first...",
+              f"[Source] {page}: pehle {len(newer)} sab se nayi video(s) download..."))
+        run_dl(newer[:max_n], {i for i, _ in newer})
+        newer = []
+    if deep_needed and cut_id:
+        # 2) zaroorat ho tab hi lambi list (First→Last skip karne ke liye) — pehle nayi download ho chuki hongi
+        lst_ids = quick_ids
+        if cut_id not in lst_ids:
+            log(T(f"[Source] {page}: looking further back for the 'Last' video (may take a minute)...",
+                  f"[Source] {page}: 'Last' video ke liye list peeche tak dekh rahe hain (ek minute lag sakta hai)..."))
+            for lim in (150, 400, 900, 1500):
+                if stop and stop():
+                    break
+                more = list_ids(lim)
+                if more:
+                    ids = more; lst_ids = [i for i, _ in ids]
+                if cut_id in lst_ids or len(lst_ids) < lim:
+                    break
         if cut_id in lst_ids:
             ci = lst_ids.index(cut_id)
-            if first_id and first_id in lst_ids and lst_ids.index(first_id) <= ci:
-                fi = lst_ids.index(first_id)
-                rng = lst_ids[fi:ci + 1]                # First se Last tak = lag chuki (beech wali)
-                n_above = fi
-                log(T(f"[Source] {page}: First→Last = {len(rng)} video(s) already uploaded (skipped). "
-                      f"{n_above} newer video(s) above First will go first, then older ones below Last.",
-                      f"[Source] {page}: First→Last = {len(rng)} video(s) pehle lag chuki (skip). "
-                      f"First se upar {n_above} nayi pehle jayengi, phir Last se neeche wali purani."))
+            fi = lst_ids.index(first_id) if (first_id and first_id in lst_ids and lst_ids.index(first_id) <= ci) else -1
+            rng = lst_ids[fi:ci + 1] if fi >= 0 else lst_ids[:ci + 1]
+            if fi >= 0:
+                log(T(f"[Source] {page}: First→Last = {len(rng)} video(s) already uploaded (skipped); newer ones first, "
+                      f"then older ones below Last.",
+                      f"[Source] {page}: First→Last = {len(rng)} video(s) pehle lag chuki (skip); pehle nayi, phir Last se neeche purani."))
             else:
-                if first_id:
-                    log(T(f"[Source] {page}: 'First' video not found in the list — using only 'Last'.",
-                          f"[Source] {page}: 'First' video list mein nahi mili — sirf 'Last' use."))
-                rng = lst_ids[:ci + 1]                  # upar se cutoff tak = ho chuki (purana tareeqa)
                 log(T(f"[Source] {page}: marked {len(rng)} already-uploaded video(s) as done.",
                       f"[Source] {page}: {len(rng)} pehle se lagi videos 'done' kar di."))
             for i in rng:
                 if i not in done_set:
                     done.append(i); done_set.add(i)
             src["cut_applied"] = True
-            # Last se neeche purani videos tak pohanchne ke liye list kaafi lambi ho
-            if len(ids) >= limit and len(ids) < ci + 1 + max_n:
-                try:
-                    ids = list_ids(ci + 1 + max_n * 2)
-                except Exception:
-                    pass
+            if len(lst_ids) < ci + 1 + max_n and len(lst_ids) >= 30:
+                more = list_ids(ci + 1 + max_n * 2)
+                if more:
+                    ids = more
         else:
-            log(T(f"[Source] {page}: 'last uploaded' video not found in the list — starting from newest.",
-                  f"[Source] {page}: 'last uploaded' video list mein nahi mili — sab se nayi se shuru."))
-    todo = [(i, u) for i, u in ids if i not in done_set][:max_n]
+            log(T(f"[Source] {page}: 'Last' video not found in the list — continuing with newest.",
+                  f"[Source] {page}: 'Last' video list mein nahi mili — nayi se jaari."))
+    elif pending_cut and not cut_id:
+        src["cut_applied"] = True
+    left = max(0, max_n - st["n"])
+    if pending_cut and first_id and not src.get("cut_applied"):
+        todo = newer[:left]                               # sirf First se upar wali (purani abhi nahi)
+    else:
+        todo = [(i, u) for i, u in ids if i not in done_set][:left]
     # creator ne naye daale (pichhli sab se upar wali se upar) -> post mein sab se aage
     prev_top = src.get("top_id", "")
     lst_all = [i for i, _ in ids]
@@ -8453,44 +8668,8 @@ def fetch_tiktok(src, log=print, stop=None):
         src["top_id"] = lst_all[0]
     log(T(f"[Source] {page}: list ready ({len(ids)} videos, {int(time.time() - t0)}s). Downloading {len(todo)} new...",
           f"[Source] {page}: list tayyar ({len(ids)} videos, {int(time.time() - t0)}s). {len(todo)} nayi download..."))
-    seq = int(src.get("seq", 0) or 0)
-    n_new = 0
-    dl_opts = {"format": "best[vcodec^=h264][ext=mp4]/best[ext=mp4]/best", "quiet": True, "no_warnings": True, "noprogress": True,
-               "retries": 3, "ignoreerrors": False}
-    for k, (vid, vurl) in enumerate(todo, 1):
-        if stop and stop():
-            break
-        try:
-            seq += 1
-            tmpl = os.path.join(folder, f"_dl_{vid}.%(ext)s")
-            with yt_dlp.YoutubeDL(dict(dl_opts, outtmpl=tmpl)) as y:
-                info = y.extract_info(vurl, download=True) or {}
-                fn = (info.get("requested_downloads") or [{}])[0].get("filepath") or y.prepare_filename(info)
-            if not fn or not os.path.isfile(fn):
-                cand = [os.path.join(folder, f) for f in os.listdir(folder) if f.startswith(f"_dl_{vid}.")]
-                fn = cand[0] if cand else ""
-            if not fn:
-                raise RuntimeError("file not saved")
-            raw = info.get("description") or ""
-            if raw.strip().lower() in ("", (info.get("title") or "").strip().lower()) and not raw.strip():
-                raw = ""
-            cap = clean_caption(raw, max_tags)          # hashtags na hon to koi nahi lagenge
-            body = _safe_fname(cap) if _safe_fname(cap) != "video" else ""
-            if not body:                                  # naam hi nahi -> page ka naam
-                cap = cap or page
-                body = _safe_fname(page, 60) or "video"
-            ext = os.path.splitext(fn)[1]
-            final = os.path.join(folder, body + ext); k2 = 2
-            while os.path.exists(final):
-                final = os.path.join(folder, f"{body} ({k2}){ext}"); k2 += 1
-            os.replace(fn, final)
-            captions_add(folder, os.path.basename(final), cap, front=vid in top_new)
-            done.append(vid); done_set.add(vid); n_new += 1
-            src["seq"] = seq
-            log(T(f"[Source] {page}: {k}/{len(todo)} downloaded — {os.path.basename(final)}",
-                  f"[Source] {page}: {k}/{len(todo)} download — {os.path.basename(final)}"))
-        except Exception as e:
-            log(f"[Source] {page}: {k}/{len(todo)} skip ({vid}): {str(e)[:120]}")
+    run_dl(todo, top_new)
+    n_new = st["n"]
     src["done"] = done[-5000:]
     src["last"] = time.strftime("%Y-%m-%d %H:%M"); src["last_new"] = n_new; src["folder"] = folder
     log(T(f"[Source] {page}: finished — {n_new} new video(s) → {folder}",
@@ -8538,6 +8717,7 @@ class SourcesMixin:
             self.src_map.heading(c, text=t_, anchor="w"); self.src_map.column(c, width=w, anchor="w")
         self.src_map.pack(fill="x", padx=6, pady=4)
         self.src_map.bind("<<TreeviewSelect>>", lambda e: self._src_map_pick(), add="+")
+
         mb = ttk.Frame(top); mb.pack(fill="x", padx=6, pady=(0, 4))
         ttk.Button(mb, text=T("Set folder for selected page", "Selected page ka folder chuno"),
                    command=self._src_set_folder).pack(side="left")
@@ -8585,6 +8765,8 @@ class SourcesMixin:
         self.src_tree.heading("tick", text="☐", command=self._src_tick_all)
         self.src_tree.tag_configure("ticked", foreground="#3ee07a")
         self.src_tree.bind("<Button-1>", self._src_tree_click, add="+")
+        self.src_tree.bind("<Double-1>", self._src_edit_row, add="+")
+        self.src_page_cb.bind("<<ComboboxSelected>>", lambda e: self._src_pick_page(self.src_page.get()), add="+")
         self._src_ticked = set()
         self.src_tree.pack(fill="both", expand=True, padx=6, pady=4)
         b = ttk.Frame(tk_); b.pack(fill="x", padx=6, pady=4)
@@ -8611,28 +8793,43 @@ class SourcesMixin:
         self._src_stop = threading.Event()
         threading.Thread(target=sources_auto_loop, args=(lambda m: self.log_q.put(m), self._src_stop), daemon=True).start()
 
-    def _all_page_names(self):
-        names = []
+    def _all_page_names(self, only_ticked=True):
+        """Content Sources ke pages: sirf ✔ wale pages (Accounts / Posting mein page ka tick) —
+        IDs tick hon to sirf unhi IDs ke. Koi page ✔ na ho to sab (khaali na rahe)."""
         try:
             ticked = set(self.acc_table.checked) if hasattr(self, "acc_table") else set()
         except Exception:
             ticked = set()
-        for a in load_accounts():
-            if ticked and a["id"] not in ticked:
-                continue
-            for p in a.get("pages") or []:
+        accs = load_accounts()
+        api_pages = list(api_load().get("pages", {}).values())
+
+        def collect(only_on):
+            names = []
+            for a in accs:
+                if ticked and a["id"] not in ticked:
+                    continue
+                for p in a.get("pages") or []:
+                    if only_on and not p.get("enabled"):
+                        continue
+                    if p.get("name") and p["name"] not in names:
+                        names.append(p["name"])
+                if not only_on and a.get("page_name") and a["page_name"] not in names:
+                    names.append(a["page_name"])
+            for p in api_pages:
+                if ticked and (not p.get("owner") or p["owner"] not in ticked):
+                    continue
+                if only_on and not p.get("enabled"):
+                    continue
                 if p.get("name") and p["name"] not in names:
                     names.append(p["name"])
-            if a.get("page_name") and a["page_name"] not in names:
-                names.append(a["page_name"])
-        for p in api_load().get("pages", {}).values():
-            if ticked and p.get("owner") and p["owner"] not in ticked:
-                continue
-            if ticked and not p.get("owner"):
-                continue
-            if p.get("name") and p["name"] not in names:
-                names.append(p["name"])
-        return names
+            return names
+        if only_ticked:
+            on = collect(True)
+            if on:
+                self._src_showing_ticked = True
+                return on
+        self._src_showing_ticked = False
+        return collect(False)
 
     def _page_owner_map(self):
         """Page naam -> '15 · Kashif Iqbal' (kis ID mein page para hai)."""
@@ -8709,7 +8906,36 @@ class SourcesMixin:
         sel = self.src_map.selection()
         if not sel:
             return
-        page = self.src_map.set(sel[0], "page")
+        self._src_pick_page(self.src_map.set(sel[0], "page"))
+
+    def _src_edit_row(self, ev):
+        """TikTok row par double-click: Max (aur link) badlo."""
+        from tkinter import simpledialog
+        iid = self.src_tree.identify_row(ev.y)
+        if not iid or self.src_tree.identify_column(ev.x) == "#1":
+            return
+        lst = sources_list(); i = int(iid)
+        if i >= len(lst):
+            return
+        s_ = lst[i]
+        v = simpledialog.askinteger(T("Edit", "Badlo"),
+                                    T(f"{s_.get('page')}: how many videos per Fetch (Max)?",
+                                      f"{s_.get('page')}: har Fetch par kitni videos (Max)?"),
+                                    initialvalue=int(s_.get("max", 10) or 10), minvalue=1, maxvalue=500, parent=self)
+        if v is None:
+            return
+        u = simpledialog.askstring(T("Edit", "Badlo"), T("TikTok link (leave as is to keep):", "TikTok link (waisa hi rehne dein to wahi):"),
+                                   initialvalue=s_.get("url", ""), parent=self)
+        lst = sources_list()
+        lst[i]["max"] = v
+        if u and u.strip() and u.strip() != lst[i].get("url"):
+            lst[i]["url"] = u.strip(); lst[i]["done"] = []; lst[i].pop("top_id", None)
+        sources_save(lst); self._src_refresh()
+        self.log_q.put(T(f"[Source] {s_.get('page')}: Max = {v}", f"[Source] {s_.get('page')}: Max = {v}"))
+
+    def _src_pick_page(self, page):
+        if not page:
+            return
         self.src_page.set(page)
         lst = sources_list()
         mine = [str(i) for i, s_ in enumerate(lst) if s_.get("page") == page]
@@ -9202,6 +9428,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         ttk.Button(lb, text=T("LOGIN selected IDs", "LOGIN selected IDs"), command=self._login_selected).pack(side="left")
         ttk.Button(lb, text="STOP", command=self._stop_all).pack(side="left", padx=4)
         self._build_ipf_controls(lb)
+        self._build_show_browser_controls(lb)
         ttk.Button(lb, text="Pages", style="Green.TButton", command=self._page_manager).pack(side="left", padx=(8, 0))
         lm = ttk.Frame(lg); lm.pack(fill="x", padx=8, pady=3)
         ttk.Button(lm, text=T("Check status + monetization", "Status + monetization check"),
@@ -9924,6 +10151,39 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         draw()
 
     # ---------- BLOCK IP (Bob Prime jaisa) ----------
+    def _build_show_browser_controls(self, parent):
+        """Browsers: ON = nazar aayen, OFF = chhup kar peeche chalte rahein."""
+        if not hasattr(self, "_show_br_var"):
+            self._show_br_var = tk.IntVar(value=0 if load_settings().get("browsers_hidden") else 1)
+            self._show_br_btns = []
+            browsers_set_hidden(not self._show_br_var.get())
+            if not getattr(self, "_hide_loop_started", False):
+                self._hide_loop_started = True
+                threading.Thread(target=_browsers_hide_loop, daemon=True).start()
+
+        def paint():
+            on = bool(self._show_br_var.get())
+            for b in self._show_br_btns:
+                try:
+                    b.config(text=("👁  Browsers: ON" if on else "🙈  Browsers: OFF"),
+                             bg=("#1f8f4e" if on else "#5b6472"))
+                except Exception:
+                    pass
+
+        def toggle():
+            self._show_br_var.set(0 if self._show_br_var.get() else 1)
+            on = bool(self._show_br_var.get())
+            save_settings({"browsers_hidden": not on})
+            threading.Thread(target=browsers_set_hidden, args=(not on,), daemon=True).start()
+            self.log_q.put(T("Browsers shown." if on else "Browsers hidden — they keep working in the background.",
+                             "Browsers nazar aa rahe hain." if on else "Browsers chhup gaye — peeche kaam chalta rahega."))
+            paint()
+        b = tk.Button(parent, relief="flat", bd=0, fg="white", activeforeground="white", cursor="hand2",
+                      font=("Segoe UI", 10, "bold"), padx=10, pady=3, command=toggle)
+        b.pack(side="left", padx=(8, 0))
+        self._show_br_btns.append(b)
+        paint()
+
     def _build_ipf_controls(self, parent):
         st = load_settings()
         var = tk.IntVar(value=1 if st.get("ipf_on", True) else 0)
@@ -10023,6 +10283,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     def _open_browser_manual2(self, acc):
         """Is ID ka FB Browser (apni profile + proxy/VPN + fingerprint) kholo, bot login NAHI karega.
         Aap khud login karein; login hote hi bot UID save karke ID 'Live' kar dega."""
+        if getattr(self, "_show_br_var", None) is not None and not self._show_br_var.get():
+            # haath se kholne wala browser nazar aana chahiye — Browsers ON
+            for b in self._show_br_btns[:1]:
+                b.invoke()
         def work():
             log = lambda m: self.log_q.put(m)
             if not ensure_runtime(log=log):
@@ -10225,6 +10489,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._select_post_kind("reel")
 
         cfg = ttk.LabelFrame(f, text=T("CONFIGURE POST", "CONFIGURE POST")); cfg.pack(side="left", fill="y", padx=8, pady=8)
+        brow = ttk.Frame(cfg); brow.pack(fill="x", padx=8, pady=(4, 2))
+        ttk.Label(brow, text=T("Show browsers while working:", "Kaam ke waqt browser dikhayein:")).pack(side="left")
+        self._build_show_browser_controls(brow)
         self.p_threads = self._spin_row(cfg, T("Concurrent threads (IDs at once):", "Concurrent threads (aik waqt IDs):"), 5, 1, 100)
         self.p_interval = DurationRange(cfg, T("Interval between 2 posts:", "Interval between 2 posts:"), 40, 90, "sec")
         self.p_scroll_between = tk.IntVar(value=0)
@@ -11159,6 +11426,7 @@ downloads and replaces itself, then restarts. No manual download needed.
         ttk.Entry(fr, textvariable=self.set_fbb_lang, width=7).pack(side="left", padx=2)
         ipr = ttk.Frame(fr); ipr.pack(side="left", padx=(12, 0))
         self._build_ipf_controls(ipr)
+        self._build_show_browser_controls(ipr)
 
         lr = ttk.Frame(box); lr.pack(fill="x", padx=12, pady=4)
         self.set_ix_limit_on = tk.IntVar(value=1 if s.get("ix_limit_on") else 0)
