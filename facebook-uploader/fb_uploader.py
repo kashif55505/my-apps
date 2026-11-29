@@ -6280,6 +6280,13 @@ class Automation:
                     self.page.goto(url, wait_until="domcontentloaded"); time.sleep(4)
             elif how == "url":
                 self.page.goto(url, wait_until="domcontentloaded"); time.sleep(4)
+                bt = self._body_snip(3000).lower()
+                if "reactivate page" in bt or "deactivated a facebook page" in bt:
+                    tgt["_deactivated"] = True
+                    self.last_switch_reason = "deactivated"
+                    self.log(T(f"⚠ Page '{name}' is DEACTIVATED on Facebook — NOT posted. Reactivate it: open the page → 'Reactivate Page'.",
+                               f"⚠ Page '{name}' Facebook par DEACTIVATED hai — post NAHI ki. Page khol kar 'Reactivate Page' dabayein."))
+                    return False
                 if self._click_button(["Switch now", "Switch Now", "Switch profile", f"Switch to {name}", "Switch"]):
                     time.sleep(3)
                     self._click_button(["Switch", "Switch now", "Continue"])
