@@ -1334,6 +1334,7 @@ def export_accounts(path, accs, mode="full"):
 
 
 IMPORT_SLOTS = ["Email", "Pass", "2FA", "UID", "Email2", "Name", "Skip"]
+IMPORT_SLOTS_UI = ["Email", "UID", "Pass", "2FA"]       # form mein sirf ye (UID pehle khaane mein bhi chal jata hai)
 
 
 def parse_with_format(line, fmt):
@@ -1412,7 +1413,11 @@ def list_media_in_folder(folder, kind):
     exts = IMAGE_EXT if kind == "photo" else VIDEO_EXT
     out = []
     for fn in sorted(os.listdir(folder)):
-        if fn.lower().endswith(exts):
+        low = fn.lower()
+        # adhoori / download ho rahi file kabhi post na ho
+        if low.startswith("_dl_") or low.endswith((".part", ".ytdl", ".tmp")) or ".part-frag" in low:
+            continue
+        if low.endswith(exts):
             out.append(os.path.join(folder, fn))
     return out
 
@@ -6341,7 +6346,7 @@ class AccountPanel:
         m.add_command(label=T("Open browser (this ID)", "Browser kholo (is ID ka)"), command=lambda: self.app._open_browser_for(a))
         m.add_command(label=T("Open browser — I'll log in myself (manual)", "Browser kholo — main khud login karunga (manual)"),
                       command=lambda: self.app._open_browser_manual(a))
-        m.add_command(label=T("Edit", "Edit"), command=lambda: self.on_pick and self.on_pick(a))
+        m.add_command(label=T("✎ Edit (popup)", "✎ Edit (popup)"), command=lambda: self.app._edit_popup(a))
         m.add_separator()
         m.add_command(label=T("Select", "Select"), command=lambda: (self.checked.add(row), self.refresh()))
         m.add_command(label=T("Unselect", "Unselect"), command=lambda: (self.checked.discard(row), self.refresh()))
@@ -8552,17 +8557,15 @@ def fetch_tiktok(src, log=print, stop=None):
 
     def list_ids(limit):
         """List — 2 koshishen yt-dlp, phir browser. Kabhi lamba atakna nahi."""
-        for k in range(2):
-            try:
-                r = list_ids_ytdlp(limit)
-                if r:
-                    return r
-            except Exception as e:
-                log(f"[Source] {page}: list try {k + 1}: {str(e)[:120]}")
-            if stop and stop():
-                return []
-            time.sleep(4 + k * 4)
-        return list_ids_browser(limit)
+        try:
+            r = list_ids_ytdlp(limit)
+            if r:
+                return r
+        except Exception as e:
+            log(f"[Source] {page}: list: {str(e)[:120]}")
+        if stop and stop():
+            return []
+        return list_ids_browser(limit)      # foran browser (intezaar nahi)
 
     st = {"seq": int(src.get("seq", 0) or 0), "n": 0}
 
@@ -8571,27 +8574,43 @@ def fetch_tiktok(src, log=print, stop=None):
         dl_opts = _imp({"format": "best[vcodec^=h264][ext=mp4]/best[ext=mp4]/best", "quiet": True, "no_warnings": True,
                         "noprogress": True, "retries": 3, "ignoreerrors": False, "extractor_retries": 3})
         failed = []
-        for k, (vid, vurl) in enumerate(todo, 1):
-            if stop and stop():
-                break
+        def one_dl(k, vid, vurl):
+            tmpl = os.path.join(folder, f"_dl_{vid}.%(ext)s")
+            with yt_dlp.YoutubeDL(dict(dl_opts, outtmpl=tmpl)) as y:
+                info = y.extract_info(vurl, download=True) or {}
+                fn = (info.get("requested_downloads") or [{}])[0].get("filepath") or y.prepare_filename(info)
+            if not fn or not os.path.isfile(fn):
+                cand = [os.path.join(folder, f) for f in os.listdir(folder)
+                        if f.startswith(f"_dl_{vid}.") and not f.endswith(".part")]
+                fn = cand[0] if cand else ""
+            if not fn:
+                raise RuntimeError("file not saved")
+            raw = info.get("description") or ""
+            if raw.strip().lower() in ("", (info.get("title") or "").strip().lower()) and not raw.strip():
+                raw = ""
+            return fn, raw
+        # ek saath 4 downloads (tez) — magar folder / caption mein tarteeb wahi (nayi pehle)
+        from concurrent.futures import ThreadPoolExecutor
+        results = {}
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            futs = {}
+            for k, (vid, vurl) in enumerate(todo, 1):
+                if stop and stop():
+                    break
+                futs[ex.submit(one_dl, k, vid, vurl)] = (k, vid, vurl)
+            for fu, (k, vid, vurl) in futs.items():
+                try:
+                    results[k] = (vid, fu.result())
+                except Exception as e:
+                    log(f"[Source] {page}: {k}/{len(todo)} downloader refused ({vid}): {str(e)[:90]} — will try via browser")
+                    failed.append((k, vid, vurl))
+        for k in sorted(results):
+            vid, (fn, raw) = results[k]
             try:
                 seq += 1
-                tmpl = os.path.join(folder, f"_dl_{vid}.%(ext)s")
-                with yt_dlp.YoutubeDL(dict(dl_opts, outtmpl=tmpl)) as y:
-                    info = y.extract_info(vurl, download=True) or {}
-                    fn = (info.get("requested_downloads") or [{}])[0].get("filepath") or y.prepare_filename(info)
-                if not fn or not os.path.isfile(fn):
-                    cand = [os.path.join(folder, f) for f in os.listdir(folder) if f.startswith(f"_dl_{vid}.")]
-                    fn = cand[0] if cand else ""
-                if not fn:
-                    raise RuntimeError("file not saved")
-                raw = info.get("description") or ""
-                if raw.strip().lower() in ("", (info.get("title") or "").strip().lower()) and not raw.strip():
-                    raw = ""
                 n_new += save_one(vid, fn, raw, top_new, k, len(todo))
             except Exception as e:
-                log(f"[Source] {page}: {k}/{len(todo)} downloader refused ({vid}): {str(e)[:90]} — will try via browser")
-                failed.append((k, vid, vurl))
+                log(f"[Source] {page}: {k}/{len(todo)} skip ({vid}): {str(e)[:120]}")
         if failed and not (stop and stop()):
             n_new += browser_dl(failed, top_new, len(todo))
         st["seq"] = seq; st["n"] += n_new
@@ -8653,7 +8672,10 @@ def fetch_tiktok(src, log=print, stop=None):
                                 pass
                         pg.on("response", on_resp)
                         pg.goto(vurl, wait_until="domcontentloaded", timeout=45000)
-                        time.sleep(6)
+                        for _w in range(16):                       # video milte hi aage (max ~8s)
+                            time.sleep(0.5)
+                            if urls or pg.evaluate("() => { const v=document.querySelector('video'); return !!(v && (v.currentSrc||'').startsWith('http')); }"):
+                                break
                         src_ = pg.evaluate("""() => { const v = document.querySelector('video');
                             if (!v) return ''; return v.currentSrc || (v.querySelector('source') || {}).src || ''; }""") or ""
                         desc = pg.evaluate("""() => { const e = document.querySelector('[data-e2e="browse-video-desc"], [data-e2e="video-desc"]');
@@ -9203,6 +9225,15 @@ class SourcesMixin:
         threading.Thread(target=work, daemon=True).start()
 
 
+def _no_wheel(w):
+    """Mouse scroll se Combobox / Spinbox ki value na badle (ghalti se profile badalna band)."""
+    try:
+        for ev in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            w.bind(ev, lambda e: "break")
+    except Exception:
+        pass
+
+
 def fit_tree_columns(tv, weights, min_chars=None):
     """Columns poori chaurai mein phailao: pehle har column ko us ke likhe hue jitni zaroori jagah,
     phir bachi hui jagah weights ke hisaab se — window chhoti/bari ho to bhi."""
@@ -9535,10 +9566,6 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                    command=lambda: self._status_selected(False)).pack(side="left")
         ttk.Button(lm, text=T("Professional mode ON", "Professional mode ON"),
                    command=lambda: self._status_selected(True)).pack(side="left", padx=4)
-        lc = ttk.Frame(lg); lc.pack(fill="x", padx=8, pady=3)
-        ttk.Button(lc, text=T("Capture open ixBrowser profiles (free plan)",
-                              "Khule ixBrowser profiles capture (free plan)"),
-                   command=self._ix_capture_click).pack(side="left")
 
         form = ttk.LabelFrame(left, text=T("Add / edit ID", "ID add / edit karein"))
         self.a_form = form
@@ -9551,25 +9578,18 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.a_page = tk.StringVar(); self.a_ix = tk.StringVar(); self.a_ld = tk.StringVar()
         self.a_proxy = self._row(form, T("Proxy (optional):", "Proxy (optional):"))
         self.a_twofa = self._row(form, T("2FA secret key (optional):", "2FA secret key (optional):"))
-        ttk.Label(form, text=T("— filled automatically by the bot on login / Active —",
-                               "— ye bot login / Active par khud bharta hai —"), style="Muted.TLabel").pack(anchor="w", padx=8, pady=(6, 0))
-        self.a_uid = self._auto_row(form, "UID:")
-        self.a_email2 = self._row(form, T("Email2 / recovery:", "Email2 / recovery:"))
+        self.a_uid = self._row(form, "UID:")
         pr_ = ttk.Frame(form); pr_.pack(fill="x", padx=8, pady=3)
         ttk.Label(pr_, text=T("Browser profile:", "Browser profile:"), width=18).pack(side="left")
         self.a_profile = tk.StringVar()
         self.a_profile_cb = ttk.Combobox(pr_, textvariable=self.a_profile, width=24, state="readonly")
         self.a_profile_cb.pack(side="left", fill="x", expand=True)
-        self.a_group = self._auto_row(form, T("Group:", "Group:"))
-        self.a_primary = self._auto_row(form, T("Primary location:", "Primary location:"))
-        self.a_created = self._auto_row(form, T("Creation date:", "Banne ki tareekh:"))
-        self.a_country = self._auto_row(form, T("Country:", "Country:"))
-        self.a_dob = self._auto_row(form, T("DOB (date of birth):", "DOB (paidaish):"))
-        gr_ = ttk.Frame(form); gr_.pack(fill="x", padx=8, pady=3)
-        ttk.Label(gr_, text=T("Gender:", "Gender:"), width=18).pack(side="left")
-        self.a_gender = tk.StringVar()
-        ttk.Entry(gr_, textvariable=self.a_gender, width=26, state="readonly").pack(side="left", fill="x", expand=True)
-        ttk.Label(gr_, text=" auto", style="Muted.TLabel").pack(side="left")
+        _no_wheel(self.a_profile_cb)
+        # Email2 / Group / Creation date / Country / DOB / Gender — table mein nazar aate hain; form se hata diye
+        _hid = ttk.Frame(form)                                       # chhupa (pack nahi) — purana data mehfooz
+        self.a_email2 = self._row(_hid, "e2"); self.a_group = self._row(_hid, "g")
+        self.a_primary = self._row(_hid, "p"); self.a_created = self._row(_hid, "c")
+        self.a_country = self._row(_hid, "co"); self.a_dob = self._row(_hid, "d"); self.a_gender = self._row(_hid, "ge")
 
         # Videos folder / Hashtags hata diye: videos page ke folder (Content Sources) se, caption + hashtags video ke saath
         self.a_folder = tk.StringVar()
@@ -9583,9 +9603,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.a_hash = tk.Text(form, height=1, width=1)                 # chhupa (pack nahi)
 
         btns = ttk.Frame(form); btns.pack(fill="x", padx=8, pady=6)
-        self.a_save_btn = ttk.Button(btns, text=T("Save ID", "Save ID"), style="Accent.TButton", command=self._save_account)
+        self.a_save_btn = ttk.Button(btns, text=T("Save Changes", "Save Changes"), style="Accent.TButton", command=self._save_account)
         self.a_save_btn.pack(side="left")
-        ttk.Button(btns, text=T("New / clear form", "New / clear form"), command=self._clear_form).pack(side="left", padx=4)
+        ttk.Button(btns, text=T("New / Clear Form", "New / Clear Form"), command=self._clear_form).pack(side="left", padx=4)
 
         # ---- ADD ACCOUNTS (Bob Prime jaisa: format khud chuno) ----
         imf = ttk.LabelFrame(left, text=T("ADD ACCOUNTS (.txt import — choose the column order)",
@@ -9593,11 +9613,14 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         imf.pack(fill="x", pady=8, before=form)
         fr1 = ttk.Frame(imf); fr1.pack(fill="x", padx=8, pady=6)
         ttk.Label(fr1, text=T("Format:", "Format:")).pack(side="left")
-        saved_fmt = load_settings().get("import_fmt", ["Email", "Pass", "2FA", "Skip", "Skip"])
+        saved_fmt = [x for x in load_settings().get("import_fmt", ["Email", "Pass", "2FA"]) if x in IMPORT_SLOTS_UI][:3]
+        if len(saved_fmt) < 3:
+            saved_fmt = ["Email", "Pass", "2FA"]
         self.imp_fmt = []
-        for k_ in range(5):
-            v_ = tk.StringVar(value=saved_fmt[k_] if k_ < len(saved_fmt) else "Skip")
-            ttk.Combobox(fr1, textvariable=v_, values=IMPORT_SLOTS, width=6, state="readonly").pack(side="left", padx=1)
+        for k_ in range(3):
+            v_ = tk.StringVar(value=saved_fmt[k_])
+            cb_ = ttk.Combobox(fr1, textvariable=v_, values=IMPORT_SLOTS_UI, width=7, state="readonly")
+            cb_.pack(side="left", padx=2); _no_wheel(cb_)
             self.imp_fmt.append(v_)
         fr2 = ttk.Frame(imf); fr2.pack(fill="x", padx=8, pady=6)
         self.imp_auto = tk.IntVar(value=1 if load_settings().get("import_auto", True) else 0)
@@ -9869,6 +9892,53 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         if not vids and folder:
             self.a_video_list.insert(tk.END, T("(folder empty or invalid path)", "(folder khali ya galat path)"))
 
+    def _edit_popup(self, a):
+        """Right-click → Edit: alag popup mein is ID ki saari cheezein (Bob Prime jaisa)."""
+        a = get_account(a["id"]) or a
+        w = tk.Toplevel(self); w.title(T(f"Edit — {a.get('name') or a.get('email')}", f"Edit — {a.get('name') or a.get('email')}"))
+        w.configure(bg=PAL["bg"]); w.transient(self); w.resizable(False, False)
+        fr = ttk.Frame(w); fr.pack(fill="both", expand=True, padx=14, pady=12)
+        vars_ = {}
+        for key, lab, show in (("name", "Name:", None), ("uid", "UID:", None), ("email", "Email / Phone:", None),
+                               ("password", "Password:", None), ("twofa", "2FA secret key:", None),
+                               ("proxy", "Proxy / VPN:", None)):
+            r = ttk.Frame(fr); r.pack(fill="x", pady=3)
+            ttk.Label(r, text=lab, width=16).pack(side="left")
+            v = tk.StringVar(value=a.get(key, "") or "")
+            ttk.Entry(r, textvariable=v, width=42, show=show).pack(side="left", fill="x", expand=True)
+            vars_[key] = v
+        r = ttk.Frame(fr); r.pack(fill="x", pady=3)
+        ttk.Label(r, text=T("Browser profile:", "Browser profile:"), width=16).pack(side="left")
+        pv = tk.StringVar(value=a.get("profile", "") or "")
+        pcb = ttk.Combobox(r, textvariable=pv, values=list(self.a_profile_cb.cget("values") or []), width=40, state="readonly")
+        pcb.pack(side="left", fill="x", expand=True); _no_wheel(pcb)
+        r = ttk.Frame(fr); r.pack(fill="x", pady=3)
+        ttk.Label(r, text=T("Primary location:", "Primary location:"), width=16).pack(side="left")
+        ttk.Label(r, text=a.get("primary_loc", "") or "—", style="Muted.TLabel").pack(side="left")
+        b = ttk.Frame(fr); b.pack(fill="x", pady=(10, 0))
+
+        def save():
+            # main form ke zariye save (email badalne / profile check sab wahi)
+            self._load_account_into_form(a)
+            self.a_name.set(vars_["name"].get()); self.a_email.set(vars_["email"].get())
+            self.a_pass.set(vars_["password"].get()); self.a_twofa.set(vars_["twofa"].get())
+            self.a_proxy.set(vars_["proxy"].get()); self.a_uid.set(vars_["uid"].get()); self.a_profile.set(pv.get())
+            before = len(load_accounts())
+            self._save_account()
+            if getattr(self, "_editing_id", None) is None or len(load_accounts()) <= before:
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+        ttk.Button(b, text=T("Save Changes", "Save Changes"), style="Accent.TButton", command=save).pack(side="left")
+        ttk.Button(b, text=T("Cancel", "Cancel"), command=w.destroy).pack(side="left", padx=6)
+        w.update_idletasks()
+        try:
+            w.geometry(f"+{self.winfo_rootx() + 200}+{self.winfo_rooty() + 120}")
+            w.grab_set()
+        except Exception:
+            pass
+
     def _auto_row(self, parent, label):
         """Sirf dikhane ke liye — bot khud bharta hai."""
         row = ttk.Frame(parent); row.pack(fill="x", padx=8, pady=2)
@@ -9927,6 +9997,18 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         if not self.a_email.get().strip() or not self.a_pass.get().strip():
             messagebox.showwarning(T("Wait", "Ruko"), T("Email and password are required.", "Email aur password zaroori hain."))
             return
+        # ek browser profile sirf EK ID ka — doosri ID ka profile ho to rok do (cookies mil jayengi)
+        prof = self.a_profile.get().strip()
+        me = getattr(self, "_editing_id", None) or self.a_email.get().strip().lower()
+        if prof:
+            other = next((x for x in load_accounts() if x.get("profile") == prof and x.get("id") != me), None)
+            if other:
+                messagebox.showerror(T("Profile in use", "Profile pehle se istemaal mein"),
+                                     T(f"Browser profile {prof} already belongs to {other.get('name') or other.get('email')}.\n"
+                                       f"One profile = one ID only. Choose a free profile.",
+                                       f"Browser profile {prof} pehle se {other.get('name') or other.get('email')} ka hai.\n"
+                                       f"Ek profile = sirf ek ID. Koi khaali profile chunein."))
+                return
         page = self.a_page.get().strip()
         old_id = getattr(self, "_editing_id", None)
         new_id = self.a_email.get().strip().lower()
@@ -9942,6 +10024,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                           self.a_pass.get(), page, self.a_proxy.get(), self.a_ix.get(),
                           self.a_folder.get(), self.a_twofa.get(), self.a_ld.get())
         _upd = {"email2": self.a_email2.get().strip(), "last_update": _now_str()[:16]}
+        if self.a_uid.get().strip().isdigit():
+            _upd["uid"] = self.a_uid.get().strip()
         if self.a_profile.get().strip():
             _upd["profile"] = self.a_profile.get().strip()
         update_account(aid, **_upd)
@@ -10593,6 +10677,14 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         ttk.Label(brow, text=T("Show browsers while working:", "Kaam ke waqt browser dikhayein:")).pack(side="left")
         self._build_show_browser_controls(brow)
         self.p_threads = self._spin_row(cfg, T("Concurrent threads (IDs at once):", "Concurrent threads (aik waqt IDs):"), 5, 1, 100)
+        vpr = ttk.Frame(cfg); vpr.pack(fill="x", padx=8, pady=3)
+        ttk.Label(vpr, text=T("Videos per page (each run):", "Har page par kitni videos (har dafa):"),
+                  font=("Segoe UI", 11, "bold")).pack(side="left")
+        self.p_per_page = tk.StringVar(value=str(load_settings().get("post_per_page", 3)))
+        _sp = tk.Spinbox(vpr, from_=0, to=100, textvariable=self.p_per_page, width=5, font=("Segoe UI", 11, "bold"))
+        _sp.pack(side="left", padx=6); _no_wheel(_sp)
+        ttk.Label(vpr, text=T("(0 = all videos in the folder)", "(0 = folder ki saari videos)"),
+                  style="Muted.TLabel").pack(side="left")
         self.p_interval = DurationRange(cfg, T("Interval between 2 posts:", "Interval between 2 posts:"), 40, 90, "sec")
         self.p_scroll_between = tk.IntVar(value=0)
         ttk.Checkbutton(cfg, text=T("During the gap between posts, keep the ID active (scroll feed)",
@@ -10644,7 +10736,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             "allow_dup": bool(self.p_allow_dup.get()),
             "scroll_between": bool(self.p_scroll_between.get()),
             "delete_after": bool(self.p_delete_after.get()),
+            "per_page": max(0, self._iv(self.p_per_page.get())),
         }
+        save_settings({"post_per_page": cfg["per_page"]})
         jobs = []
         for a in accounts:
             files = list_media_in_folder(a.get("folder", ""), kind)
@@ -12106,6 +12200,8 @@ downloads and replaces itself, then restarts. No manual download needed.
                     if not allow_dup and (is_uploaded(page, h) or h in seen):
                         continue
                     seen.add(h); todo.append((path, h))
+                    if cfg.get("per_page") and len(todo) >= cfg["per_page"]:
+                        break                                  # har page par sirf itni videos
                     if len(todo) >= remaining_daily:
                         log(T(f"[{account['name']}] page daily limit reached.", f"[{account['name']}] page daily limit poori."))
                         break
