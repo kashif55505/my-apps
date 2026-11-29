@@ -8522,7 +8522,7 @@ class ProUIMixin:
         if self._lg_err_top:
             rows.sort(key=lambda r: 0 if (not r[0].get("ok") or (r[1].get("status") not in (None, "", "Good"))) else 1)
         else:
-            rows.sort(key=lambda r: 1 if (not r[0].get("ok") or (r[1].get("status") not in (None, "", "Good"))) else 0)
+            rows.sort(key=lambda r: r[0].get("t", ""), reverse=True)     # asal waqt ki tarteeb (naya upar)
         self.lg_posts.delete(*self.lg_posts.get_children())
         for i, (e, ps, vals) in enumerate(rows[:1500], 1):
             tag = ("ok",)
