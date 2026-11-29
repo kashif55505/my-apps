@@ -717,6 +717,18 @@ def _tile_rect(slot, n):
     import math
     X, Y, W, H = _work_area_dip()
     n = max(1, n)
+    # mobile jitne patle browser, baayein taraf ek line mein (jagah na ho to doosri line neeche)
+    try:
+        if load_settings().get("fbb_mobile_strip", True):
+            bw = 520                                  # FB ka layout is se patla ho to toot jata hai
+            per_row = max(1, W // bw)
+            rows = max(1, math.ceil(n / per_row))
+            bh = max(420, min(H, int(H / rows)))
+            i = slot % (per_row * rows)
+            c, r = i % per_row, i // per_row
+            return X + c * bw, Y + r * bh, bw, bh
+    except Exception:
+        pass
     if n == 1:
         # akela browser poori screen cover na kare — fix size, upar baayen
         return X, Y, int(min(max(W * 0.5, 900), 1200, W)), int(min(H, 1000))
@@ -5907,6 +5919,73 @@ class Automation:
                    f"[{acc['name']}] {len(pages)} page mile."))
         return pages
 
+    # ---------- Page identity (i_user cookie = jis page ki taraf se chal rahe hain) ----------
+    def _acting_id(self):
+        try:
+            for c in self.page.context.cookies("https://www.facebook.com"):
+                if c.get("name") == "i_user" and c.get("value"):
+                    return c["value"]
+        except Exception:
+            pass
+        return ""
+
+    def _target_page_id(self):
+        """Target page ki numeric ID (URL se, warna page ke andar se) — cache."""
+        import re as _re
+        tgt = getattr(self, "target_page", None) or {}
+        if tgt.get("_pid"):
+            return tgt["_pid"]
+        url = tgt.get("url") or ""
+        m = _re.search(r"[?&]id=(\d+)", url) or _re.search(r"facebook\.com/(\d{6,})", url)
+        pid = m.group(1) if m else ""
+        if not pid and url:
+            try:
+                if not (self.page.url or "").split("?")[0].rstrip("/") == url.split("?")[0].rstrip("/"):
+                    self.page.goto(url, wait_until="domcontentloaded"); time.sleep(3)
+                html = self.page.content()
+                for pat in (r'"pageID":"(\d+)"', r'fb://page/(\d+)', r'fb://profile/(\d+)', r'"delegate_page_id":"(\d+)"',
+                            r'"userID":"(\d+)"'):
+                    m = _re.search(pat, html)
+                    if m and m.group(1) != self._fb_uid():
+                        pid = m.group(1); break
+            except Exception:
+                pass
+        if pid:
+            tgt["_pid"] = pid
+        return pid
+
+    def _ensure_acting_as_page(self):
+        """Pakka karo ke bot TARGET PAGE ki taraf se kaam kar raha hai. Pehle se ho to kuch nahi (waqt bachao)."""
+        tgt = getattr(self, "target_page", None) or {}
+        name = tgt.get("name") or tgt.get("url") or ""
+        pid = self._target_page_id()
+        cur = self._acting_id()
+        if cur and (not pid or cur == pid):
+            return True
+        for attempt in range(2):
+            self._go_to_page()
+            cur = self._acting_id()
+            if cur and (not pid or cur == pid):
+                self.log(T(f"Switched to page: {name} ✔", f"Page par switch ho gaye: {name} ✔"))
+                return True
+            # profile menu se: 'Switch to <page>'
+            try:
+                self.page.goto(FB_HOME, wait_until="domcontentloaded"); time.sleep(3)
+                for sel in ("[aria-label='Your profile']", "[aria-label='Account controls and settings']",
+                            "div[role='navigation'] svg[aria-label='Your profile']"):
+                    el = self.page.query_selector(sel)
+                    if el and el.is_visible():
+                        el.click(); time.sleep(2); break
+                if tgt.get("name") and self._click_button([f"Switch to {tgt['name']}", tgt["name"]]):
+                    time.sleep(5)
+            except Exception:
+                pass
+            cur = self._acting_id()
+            if cur and (not pid or cur == pid):
+                self.log(T(f"Switched to page: {name} ✔", f"Page par switch ho gaye: {name} ✔"))
+                return True
+        return False
+
     # ---------- Navigation ----------
     def _go_to_page(self, page_name=None):
         """Target page kholo aur us page par switch karo (taake post page ki taraf se ho)."""
@@ -5968,11 +6047,18 @@ class Automation:
     def _upload_video(self, video_path, caption, is_reel):
         acc = self.current_acc
         kind = "Reel" if is_reel else "Video"
+        self._caption_done = False
         self.log(T(f"[{acc['name']}] {kind} upload started: {video_path}", f"[{acc['name']}] {kind} upload shuru: {video_path}"))
         try:
+            if getattr(self, "target_page", None):
+                # PAKKA page ki taraf se — switch na ho sake to post NAHI (warna ID ki wall par chali jati)
+                if not self._ensure_acting_as_page():
+                    self.last_error = T("Could not switch to the page — NOT posted (would have gone to the ID's own profile)",
+                                        "Page par switch nahi ho saka — post NAHI ki (warna ID ki apni profile par jati)")
+                    self.last_post_state = "failed"
+                    self.log(f"[{acc['name']}] {self.last_error}")
+                    return False
             if is_reel:
-                if getattr(self, "target_page", None):
-                    self._go_to_page()
                 self.page.goto("https://www.facebook.com/reels/create/", wait_until="domcontentloaded")
             else:
                 self._go_to_page(acc.get("page_name", ""))
@@ -5989,7 +6075,7 @@ class Automation:
                 self.last_error = T("Publish button not found", "Publish button nahi mila")
                 self.last_post_state = "failed"
                 return False
-            st = self._verify_posted()
+            st = self._verify_posted(timeout=75)
             self.last_post_state = st
             if st == "ok":
                 self.log(T(f"[{acc['name']}] {kind} PUBLISHED ✔", f"[{acc['name']}] {kind} PUBLISH ho gayi ✔"))
@@ -6016,8 +6102,16 @@ class Automation:
         return None
 
     def _fill_caption(self, caption):
+        """Caption SIRF EK DAFA: khaana saaf -> poora text ek saath (insert) -> check. Dobara kabhi nahi."""
         if not caption:
             return True
+        if getattr(self, "_caption_done", False):
+            return True
+        if len(caption) > 600:                         # bohot lamba TikTok text — pehle hisse + hashtags
+            import re as _re
+            tags = " ".join(_re.findall(r"#\w+", caption)[:4])
+            body = _re.sub(r"#\w+", "", caption).strip()
+            caption = (body[:500].rsplit(" ", 1)[0] + "…" + (" " + tags if tags else "")).strip()
         selectors = [
             "div[aria-label*='description' i][contenteditable='true']",
             "div[aria-label*='caption' i][contenteditable='true']",
@@ -6032,9 +6126,20 @@ class Automation:
                     if "comment" in (el.get_attribute("aria-label") or "").lower():
                         continue
                     el.click()
-                    time.sleep(0.5)
-                    el.type(caption, delay=15)
-                    self.log(T("Caption/hashtags written.", "Caption/hashtags likh diye."))
+                    time.sleep(0.4)
+                    try:
+                        self.page.keyboard.press("Control+A"); self.page.keyboard.press("Backspace")
+                    except Exception:
+                        pass
+                    time.sleep(0.3)
+                    self.page.keyboard.insert_text(caption)          # ek hi dafa, foran (type nahi)
+                    time.sleep(1.2)
+                    try:                                             # #/@ ka suggestion dabba band
+                        self.page.keyboard.press("Escape")
+                    except Exception:
+                        pass
+                    self._caption_done = True                       # likh diya — ab dobara nahi
+                    self.log(T("Caption/hashtags written (once).", "Caption/hashtags likh diye (ek dafa)."))
                     return True
                 except Exception:
                     continue
@@ -12193,7 +12298,12 @@ downloads and replaces itself, then restarts. No manual download needed.
                 if pf:
                     log(T(f"[{account['name']}] Using page folder: {page_media_folder(page)}",
                           f"[{account['name']}] Page ka folder: {page_media_folder(page)}"))
-                for path in (pf or files):
+                elif tgt.get("name"):
+                    # page ka apna folder nahi / khaali -> kisi aur ki video NAHI lagani
+                    log(T(f"[{account['name']}] {page}: page folder missing or empty — skipped (no other videos used).",
+                          f"[{account['name']}] {page}: page ka folder nahi / khaali — skip (doosri videos NAHI lagayi)."))
+                    continue
+                for path in (pf if tgt.get("name") else (pf or files)):
                     if not os.path.exists(path):
                         continue
                     h = file_hash(path)
