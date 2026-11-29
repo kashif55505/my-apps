@@ -5957,10 +5957,23 @@ class Automation:
 
     # ---------- Page identity (i_user cookie = jis page ki taraf se chal rahe hain) ----------
     def _acting_id(self):
+        """Is waqt kis ki taraf se chal rahe hain (page ki ID) — '' = apni personal ID."""
+        import re as _re
         try:
-            for c in self.page.context.cookies("https://www.facebook.com"):
+            for c in self.page.context.cookies(["https://www.facebook.com", "https://facebook.com"]):
                 if c.get("name") == "i_user" and c.get("value"):
                     return c["value"]
+        except Exception:
+            pass
+        # Facebook page ke andar: "USER_ID" = jis ki taraf se chal rahe hain, "ACCOUNT_ID" = asli ID
+        try:
+            html = self.page.content()
+            me = self._fb_uid() or ""
+            for pat in (r'"USER_ID":"(\d+)"', r'"actorID":"(\d+)"', r'"ACTOR_ID":"(\d+)"'):
+                for m in _re.finditer(pat, html):
+                    v = m.group(1)
+                    if v and v != "0" and v != me:
+                        return v
         except Exception:
             pass
         return ""
@@ -6020,6 +6033,11 @@ class Automation:
             if cur and (not pid or cur == pid):
                 self.log(T(f"Switched to page: {name} ✔", f"Page par switch ho gaye: {name} ✔"))
                 return True
+        try:
+            names = sorted({c.get("name") for c in self.page.context.cookies("https://www.facebook.com")})
+            self.log(f"    switch check: target id={pid or '?'} acting={cur or 'personal'} cookies={','.join(names)[:200]}")
+        except Exception:
+            pass
         return False
 
     # ---------- Navigation ----------
@@ -6091,7 +6109,7 @@ class Automation:
                 if not self._ensure_acting_as_page():
                     self.last_error = T("Could not switch to the page — NOT posted (would have gone to the ID's own profile)",
                                         "Page par switch nahi ho saka — post NAHI ki (warna ID ki apni profile par jati)")
-                    self.last_post_state = "failed"
+                    self.last_post_state = "noswitch"
                     self.log(f"[{acc['name']}] {self.last_error}")
                     return False
             if is_reel:
@@ -12409,6 +12427,11 @@ downloads and replaces itself, then restarts. No manual download needed.
                             ok = False; bot.last_error = str(e)
                         if self.stop_flag.is_set() and not ok:
                             break                                   # STOP — file ko Failed mein mat daalo
+                        if not ok and getattr(bot, "last_post_state", "") == "noswitch":
+                            # video bilkul theek hai — sirf page switch nahi hua: file wahin rahe, is page ko chhoro
+                            add_page_history(page, path, "fail", bot.last_error or "")
+                            post_log_add(page, False, f"{n_ok_pg}|{len(todo)}", len(todo), bot.last_error or "", account["id"], "Browser")
+                            break
                         if ok:
                             if not allow_dup:
                                 mark_uploaded(page, h)
