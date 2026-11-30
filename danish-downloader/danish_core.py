@@ -35,7 +35,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.25"
+VERSION = "1.26"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -411,6 +411,8 @@ class Engine:
 
     def download_opts(self, outdir):
         o = self.base_opts()
+        if os.path.basename(o.get("cookiefile") or "") == "tiktok_cookies.txt":
+            o.pop("cookiefile")                 # login cookies sirf list ke liye; video download bina login
         o.update({
             "format": "bestvideo*+bestaudio/best",
             # 'res' = chhoti side (1080x1920 TikTok = 1080p). Quality setting tak, us se upar nahi.
@@ -535,7 +537,7 @@ class Engine:
             have = count_videos(folder)
             auto = (st.get("ai_language") or "Auto").startswith("Auto")
             has_lang = bool(danish_ai.profile_language(src.get("ai_profile", "")))
-            if src.get("ai_profile") and (src.get("ai_profile_n", 0) >= 3 or have < 3) and (has_lang or not auto):
+            if src.get("ai_profile") and (src.get("ai_profile_n", 0) >= 3 or have < 3):
                 return src["ai_profile"]
             files = sorted((f for f in os.listdir(folder) if os.path.splitext(f)[1].lower() in VIDEO_EXTS),
                            key=lambda f: os.path.getmtime(os.path.join(folder, f)), reverse=True)
@@ -954,12 +956,18 @@ class Engine:
                             yield {"id": m.group(1), "url": h.split("?")[0]}
                     if seen:
                         idle = 0 if new else idle + 1
-                        if idle >= 10:                          # neeche tak pahunch gaye
+                        if idle >= 20:                          # neeche tak pahunch gaye (~30s kuch naya nahi)
                             return
                     elif time.time() - t0 > (150 if show else 45):
                         raise RuntimeError("TikTok page showed no videos (login / captcha). "
                                            "Click '🔐 TikTok Login' once and log in, then try again.")
-                    page.mouse.wheel(0, 2500)
+                    try:
+                        page.mouse.move(550, 600)
+                        page.mouse.wheel(0, 3000)
+                        page.evaluate("window.scrollBy(0, Math.max(2500, window.innerHeight * 2))")
+                        page.keyboard.press("End")
+                    except Exception:
+                        pass
             finally:
                 try:
                     if not pdir and self.store.settings.get("tiktok_logged_in"):
@@ -1126,16 +1134,34 @@ class Engine:
             opts = self.download_opts(temp)
             if max_mb > 0:
                 opts["max_filesize"] = int(max_mb * 1048576)
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(entry["url"], download=False)
-                if self._is_photo_post(info, entry["url"]):
-                    return self._download_photos(ydl, src, entry, info)
-                size = self._chosen_size(info)
-                if max_mb > 0 and size and size > max_mb * 1048576:
-                    self.store.mark_done(src, str(info.get("id") or entry["id"]), entry["id"])
-                    self.log(f"   ⏭ Skipped (too big: {size / 1048576:.0f} MB > {max_mb:.0f} MB): {entry['url']}")
-                    return False
-                info = ydl.process_ie_result(info, download=True)
+            variants = [opts]
+            if opts.get("cookiefile") or opts.get("impersonate"):
+                v2 = dict(opts)
+                v2.pop("cookiefile", None)
+                variants.append(v2)                       # 403 aaye to bina cookies
+                v3 = dict(v2)
+                v3.pop("impersonate", None)
+                variants.append(v3)                       # phir bina browser-mode
+            info = None
+            for vi, vopts in enumerate(variants):
+                try:
+                    with yt_dlp.YoutubeDL(vopts) as ydl:
+                        info = ydl.extract_info(entry["url"], download=False)
+                        if self._is_photo_post(info, entry["url"]):
+                            return self._download_photos(ydl, src, entry, info)
+                        size = self._chosen_size(info)
+                        if max_mb > 0 and size and size > max_mb * 1048576:
+                            self.store.mark_done(src, str(info.get("id") or entry["id"]), entry["id"])
+                            self.log(f"   ⏭ Skipped (too big: {size / 1048576:.0f} MB > {max_mb:.0f} MB): {entry['url']}")
+                            return False
+                        info = ydl.process_ie_result(info, download=True)
+                    break
+                except DownloadCancelled:
+                    raise
+                except Exception as e:
+                    if "403" in str(e) and vi < len(variants) - 1:
+                        continue
+                    raise
             vid = str(info.get("id") or entry["id"])
             path = None
             for rd in info.get("requested_downloads") or []:
@@ -1193,8 +1219,9 @@ class Engine:
             key = entry["id"] or entry["url"]
             with self.store.lock:
                 fc = src.setdefault("fail_counts", {})
-                fc[key] = fc.get(key, 0) + 1
-                gave_up = fc[key] >= MAX_FAILS
+                if not any(c in msg for c in ("403", "429", "Forbidden", "timed out")):
+                    fc[key] = fc.get(key, 0) + 1
+                gave_up = fc.get(key, 0) >= MAX_FAILS
             if gave_up:
                 self.store.mark_done(src, key)
                 self.log(f"   ✗ {entry['url']} — failed {MAX_FAILS} times, skipped. ({msg})")

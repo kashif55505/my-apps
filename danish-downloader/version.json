@@ -1,5 +1,5 @@
 {
-  "version": "1.25",
+  "version": "1.26",
   "files": ["ed25519_min.py", "danish_license.py", "danish.ico", "danish_ai.py", "danish_core.py", "danish_downloader.py"],
-  "notes": "TikTok Login button: log in once, used for all creators."
+  "notes": "Fix 403 on video downloads after TikTok login; deeper scrolling; Spanish names for Spanish creators."
 }

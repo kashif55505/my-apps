@@ -193,7 +193,10 @@ def profile_language(profile):
 def pick_language(settings, profile):
     lang = settings.get("ai_language") or AUTO_LANG
     if lang.startswith("Auto"):
-        return "Spanish" if profile_language(profile).startswith("Spanish") else "English"
+        pl = profile_language(profile)
+        if pl:
+            return "Spanish" if pl.startswith("Spanish") else "English"
+        return "Spanish" if re.search(r"spanish|español|espanol", profile or "", re.I) else "English"
     return lang
 
 
