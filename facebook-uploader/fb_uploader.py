@@ -1951,9 +1951,58 @@ def acc_number(acc_id):
 
 
 def acc_city(acc_id):
+    """'New York, US' jaisa (Bob jaisa)."""
     a = get_account(acc_id) or {}
     ii = a.get("ip_info") or {}
-    return ii.get("city") or ii.get("countryCode") or ""
+    city, cc = ii.get("city") or "", ii.get("countryCode") or ""
+    if city and cc:
+        return f"{city}, {cc}"
+    return city or cc or ""
+
+
+def count_unposted(page, paths):
+    """Folder mein kitni videos abhi post nahi hui (Logs Viewer ka 'Files')."""
+    n = 0
+    for pth in paths or []:
+        try:
+            if os.path.exists(pth) and not is_uploaded(page, file_hash(pth)):
+                n += 1
+        except Exception:
+            pass
+    return n
+
+
+def parse_count(tok):
+    """'1.2K' -> 1200, '3,456' -> 3456, '2M' -> 2000000."""
+    import re as _re
+    t = str(tok or "").strip().replace(",", "").replace(" ", "")
+    m = _re.match(r"^(\d+(?:\.\d+)?)([KkMmBb]?)$", t)
+    if not m:
+        return None
+    v = float(m.group(1))
+    mul = {"k": 1e3, "m": 1e6, "b": 1e9}.get(m.group(2).lower(), 1)
+    return int(round(v * mul))
+
+
+def page_metric(text, labels):
+    """Dashboard ke text mein label ke paas wala number (jaise 'Reach\n12.3K')."""
+    import re as _re
+    lines = [l.strip() for l in (text or "").splitlines() if l.strip()]
+    num_re = _re.compile(r"^[\d.,]+\s*[KkMmBb]?$")
+    for lab in labels:
+        ll = lab.lower()
+        for i, l in enumerate(lines):
+            lo = l.lower()
+            if lo == ll or lo.startswith(ll + " ") or lo.startswith(ll + ":"):
+                m = _re.search(r"([\d.,]+\s*[KkMmBb]?)\s*$", l[len(lab):])
+                if m and parse_count(m.group(1)) is not None:
+                    return parse_count(m.group(1))
+                for j in list(range(i + 1, min(i + 4, len(lines)))) + list(range(max(0, i - 2), i)):
+                    if num_re.match(lines[j]):
+                        v = parse_count(lines[j])
+                        if v is not None:
+                            return v
+    return None
 
 
 CUR_BATCH = {"id": ""}
@@ -5171,6 +5220,133 @@ class Automation:
             except Exception:
                 return ""
 
+    @staticmethod
+    def _status_from_text(low):
+        """Account status page ka text -> 'Good' / 'Recommendation suspended' / 'Restricted' ... (asal check)."""
+        for k in ("no restrictions or violations", "no restrictions", "no violations"):
+            low = low.replace(k, " ")
+        checks = (
+            (("not recommended", "isn't recommended", "can't be recommended", "cannot be recommended",
+              "not eligible to be recommended", "isn't eligible to be recommended", "recommendations are limited",
+              "limited distribution", "less likely to be recommended"), "Recommendation suspended"),
+            (("page is restricted", "has been restricted", "is restricted", "restricted from", "has restrictions",
+              "temporarily restricted"), "Restricted"),
+            (("unpublished",), "Unpublished"),
+            (("at risk",), "At risk"),
+            (("removed for copyright", "intellectual property violation", "copyright violation", "copyright strike"),
+             "Copyright issue"),
+            (("went against our community standards", "violated our", "community standards violation"), "Violation"),
+        )
+        found = [lab for keys, lab in checks if any(k in low for k in keys)]
+        if found:
+            return ", ".join(dict.fromkeys(found))
+        if any(k in low for k in ("you're all set", "you are all set", "can be recommended", "no issues",
+                                  "eligible to be recommended", "everything looks good", "in good standing")):
+            return "Good"
+        return "Good" if low.strip() and ("account status" in low or "page status" in low) else "Unknown"
+
+    @staticmethod
+    def _monet_from_text(t):
+        """Monetization page ka text -> Bob jaisa: 'Star [Setup]' / 'Star' / 'CM [Setup]' / 'Not eligible' / 'No'."""
+        t = (t or "").lower()
+        if not t.strip():
+            return "Unknown"
+        out = []
+        setup = any(k in t for k in ("set up", "setup", "get started", "onboard", "finish setting", "complete setup"))
+        if "star" in t:
+            out.append("Star [Setup]" if setup and not any(k in t for k in ("stars received", "you've received")) else "Star")
+        if "content monetization" in t or "in-stream" in t or "reels ads" in t or "performance bonus" in t:
+            if "unlock" in t or "not yet" in t or "requirement" in t:
+                out.append("Unlock CM")
+            else:
+                out.append("CM [Setup]" if setup else "CM")
+        if out:
+            return ", ".join(out)
+        if any(k in t for k in ("not eligible", "isn't eligible", "not yet eligible", "doesn't meet", "don't meet")):
+            return "Not eligible"
+        return "No"
+
+    def check_page_health(self, name):
+        """Post ke baad (insaan ki tarah) page ki haalat dekho: followers, reach, engagement, monetize, status.
+        Sab Logs Viewer mein jata hai. Zero ho to zero hi likha jata hai."""
+        tgt = getattr(self, "target_page", None) or {}
+        if not tgt:
+            return {}
+        if not self._ensure_acting_as_page():
+            return {}
+        self.log(T(f"Checking page: {name} — status, monetize, reach, followers, engagement…",
+                   f"Page check: {name} — status, monetize, reach, followers, engagement…"))
+        res = {}
+        # 1) page khol kar followers
+        try:
+            if tgt.get("url"):
+                self._goto(tgt["url"]); time.sleep(random.uniform(4, 7))
+                try:
+                    self.page.mouse.wheel(0, random.randint(300, 700)); time.sleep(random.uniform(1.5, 3))
+                except Exception:
+                    pass
+                import re as _re
+                bt = self._body_snip(6000)
+                m = _re.search(r"([\d.,]+\s*[KkMm]?)\s+followers", bt, _re.I)
+                if m and parse_count(m.group(1).replace(" ", "")) is not None:
+                    res["followers"] = parse_count(m.group(1).replace(" ", ""))
+                elif _re.search(r"\bfollowers\b", bt, _re.I) is None and "likes" in bt.lower():
+                    pass
+        except Exception:
+            pass
+        # 2) dashboard / insights: reach + engagement (+ followers)
+        for u in ("https://www.facebook.com/professional_dashboard/insights/",
+                  "https://www.facebook.com/professional_dashboard/"):
+            try:
+                self._goto(u); time.sleep(random.uniform(6, 9))
+                t = self._page_text()
+                r = page_metric(t, ["Reach", "Viewers", "Accounts reached", "Post reach"])
+                e = page_metric(t, ["Content interactions", "Engagement", "Post engagements", "Engagements", "Interactions"])
+                fo = page_metric(t, ["Followers", "Total followers"])
+                if r is not None and "reach" not in res:
+                    res["reach"] = r
+                if e is not None and "engage" not in res:
+                    res["engage"] = e
+                if fo is not None and "followers" not in res:
+                    res["followers"] = fo
+                if "reach" in res and "engage" in res:
+                    break
+            except Exception:
+                pass
+        # 3) status (recommendation / restrictions)
+        st_txt = ""
+        for u in ("https://www.facebook.com/professional_dashboard/account_status/",
+                  "https://www.facebook.com/accountquality/"):
+            try:
+                self._goto(u); time.sleep(random.uniform(5, 8))
+                st_txt = self._page_text()
+                if st_txt and len(st_txt) > 80:
+                    break
+            except Exception:
+                pass
+        res["status"] = self._status_from_text(st_txt.lower())
+        # 4) monetization
+        mt = ""
+        for u in self._MON_URLS:
+            try:
+                self._goto(u); time.sleep(random.uniform(5, 8))
+                mt = self._page_text()
+                if mt and len(mt) > 80:
+                    break
+            except Exception:
+                pass
+        res["monetization"] = self._monet_from_text(mt)
+        # dashboard par mile na mile — number na mila to 0 (Danish: zero ho to zero likho)
+        for k in ("followers", "reach", "engage"):
+            res.setdefault(k, 0)
+        res["checked"] = time.strftime("%Y-%m-%d %H:%M")
+        page_stats_set(name, **res)
+        self.log(T(f"Page check: {name} → Status: {res['status']} | Monetize: {res['monetization']} | "
+                   f"Reach: {res['reach']:,} | Followers: {res['followers']:,} | Engage: {res['engage']:,}",
+                   f"Page check: {name} → Status: {res['status']} | Monetize: {res['monetization']} | "
+                   f"Reach: {res['reach']:,} | Followers: {res['followers']:,} | Engage: {res['engage']:,}"))
+        return res
+
     def check_page_status(self, delete_copyright=False):
         """Har tick kiye page par: Flagged / Not recommended / restrictions + monetization maloomat.
         delete_copyright=True ho to copyright wali flagged videos delete."""
@@ -6328,6 +6504,7 @@ class Automation:
             if how == "pageslist":
                 if self._switch_from_pages_list(name) == "deactivated":
                     tgt["_deactivated"] = True
+                    page_stats_set(name, status="Deactivated", checked=time.strftime("%Y-%m-%d %H:%M"))
                     self.last_switch_reason = "deactivated"
                     self.log(T(f"⚠ Page '{name}' is DEACTIVATED on Facebook — NOT posted. Reactivate it: facebook.com/pages → 'Deactivated pages' → Activate.",
                                f"⚠ Page '{name}' Facebook par DEACTIVATED hai — post NAHI ki. facebook.com/pages → 'Deactivated pages' → Activate karein."))
@@ -6358,6 +6535,7 @@ class Automation:
                 bt = self._body_snip(3000).lower()
                 if "reactivate page" in bt or "deactivated a facebook page" in bt:
                     tgt["_deactivated"] = True
+                    page_stats_set(name, status="Deactivated", checked=time.strftime("%Y-%m-%d %H:%M"))
                     self.last_switch_reason = "deactivated"
                     self.log(T(f"⚠ Page '{name}' is DEACTIVATED on Facebook — NOT posted. Reactivate it: open the page → 'Reactivate Page'.",
                                f"⚠ Page '{name}' Facebook par DEACTIVATED hai — post NAHI ki. Page khol kar 'Reactivate Page' dabayein."))
@@ -8561,7 +8739,7 @@ class ProUIMixin:
     def _lv_build(self, parent, popup=False):
         self._lv_style()
         v = {"popup": popup}
-        tb = tk.Frame(parent, bg="#1c2030"); tb.pack(fill="x", padx=0, pady=0)
+        tb = tk.Frame(parent, bg="#23272f"); tb.pack(fill="x", padx=0, pady=0)
         v["q"] = tk.StringVar()
         ent = tk.Entry(tb, textvariable=v["q"], width=20, font=("Segoe UI", 12), bg="#e9edf5", fg="#555",
                        relief="flat", insertbackground="#222")
@@ -8599,39 +8777,24 @@ class ProUIMixin:
             btn("⇱", self._lv_popout, bg="#3a4258").pack(side="right", padx=(3, 10))
             btn("Pages", self._page_manager, bg="#18a058").pack(side="right", padx=3)
         btn("📁 Logs Folder", self._lv_folder).pack(side="right", padx=(3, 10 if popup else 3))
-        v["count"] = tk.Label(tb, text="", bg="#1c2030", fg="#9fb0cc", font=("Segoe UI", 10))
+        v["count"] = tk.Label(tb, text="", bg="#23272f", fg="#9fb0cc", font=("Segoe UI", 10))
         v["count"].pack(side="left", padx=10)
 
-        tf = tk.Frame(parent, bg="#262a36"); tf.pack(fill="both", expand=True)
-        cols = self._LV_COLS
-        tv = ttk.Treeview(tf, columns=[c for c, _, _ in cols], show="tree headings", style="LV.Treeview")
-        tv.heading("#0", text="")
-        tv.column("#0", width=44, minwidth=44, stretch=False, anchor="center")
-        for c, t, w in cols:
-            tv.heading(c, text=t)
-            tv.column(c, width=w * 9, minwidth=40, anchor="center", stretch=False)
-        ys = ttk.Scrollbar(tf, orient="vertical", command=tv.yview)
-        xs = ttk.Scrollbar(tf, orient="horizontal", command=tv.xview)
-        tv.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
-        tv.grid(row=0, column=0, sticky="nsew"); ys.grid(row=0, column=1, sticky="ns"); xs.grid(row=1, column=0, sticky="ew")
-        tf.grid_rowconfigure(0, weight=1); tf.grid_columnconfigure(0, weight=1)
-        tv.tag_configure("mon", background="#0a8a12", foreground="white")
-        tv.tag_configure("issue", background="#8a6d00", foreground="white")
-        tv.tag_configure("fail", background="#3a1f25", foreground="#ff8a8a")
-        tv.tag_configure("ok", background="#262a36", foreground="#e8edf7")
+        cols = [(c, t) for c, t, _w in self._LV_COLS]
 
-        def _click(e):
-            row = tv.identify_row(e.y)
-            if row and tv.identify_column(e.x) == "#0":
-                if row in self._lv_checked:
-                    self._lv_checked.discard(row)
-                else:
-                    self._lv_checked.add(row)
-                tv.item(row, image=(self.img_check if row in self._lv_checked else self.img_empty))
-                return "break"
-        tv.bind("<Button-1>", _click)
-        tv.bind("<Double-1>", lambda e: self._page_detail(tv.set(tv.identify_row(e.y), "page"))
-                if tv.identify_row(e.y) and tv.identify_column(e.x) != "#0" else None)
+        def _chk(sel):
+            self._lv_checked = set(sel)
+            for vv in self._lv_views:
+                try:
+                    vv["tv"].checked = self._lv_checked
+                except Exception:
+                    pass
+        tv = LVTable(parent, cols, on_check=_chk,
+                     on_double=lambda row: self._page_detail(row[1][3]) if len(row[1]) > 3 else None,
+                     font_size=12)
+        tv.checked = self._lv_checked
+        tv.pack(fill="both", expand=True)
+        tv.bind("<Configure>", lambda e, t=tv: t.after_idle(lambda: t.set_rows(t.rows)) if t.rows else None)
         v["tv"] = tv
         self._lv_views.append(v)
         if not popup:
@@ -8802,7 +8965,7 @@ class ProUIMixin:
                         f"{int(ps['reach']):,}" if str(ps.get("reach", "")).isdigit() else (ps.get("reach") or ""),
                         f"{int(ps['followers']):,}" if str(ps.get("followers", "")).isdigit() else (ps.get("followers") or ""),
                         f"{int(ps['engage']):,}" if str(ps.get("engage", "")).isdigit() else (ps.get("engage") or ""),
-                        ps.get("status", "") or ("Good" if e.get("ok") else "")]
+                        ps.get("status", "")]
                 if q and q not in " ".join(str(x) for x in vals).lower():
                     continue
                 rows.append((e, ps, vals))
@@ -8813,33 +8976,25 @@ class ProUIMixin:
                 rows.sort(key=lambda r: r[0].get("start") or r[0].get("t", ""))   # Bob jaisa: run ki tarteeb, pehla page upar
                 if b == "__all__":
                     rows.sort(key=lambda r: r[0].get("t", ""), reverse=True)
-            try:
-                ypos = tv.yview()[0]
-            except Exception:
-                ypos = 0
-            tv.delete(*tv.get_children())
-            shown = []
+            shown, trows = [], []
             for i, (e, ps, vals) in enumerate(rows[:3000], 1):
+                pst = str(ps.get("status") or "")
+                bad_st = pst and pst not in ("Good", "Unknown", "OK")
                 tag = "ok"
                 if not e.get("ok"):
                     tag = "fail"
-                elif ps.get("status") and ps.get("status") not in ("Good", "Unknown", "OK"):
+                elif bad_st:
                     tag = "issue"
-                elif ps.get("monetization"):
+                elif ps.get("monetization") and ps.get("monetization") not in ("No", "Unknown", "Not eligible"):
                     tag = "mon"
-                key = self._lv_key(e)
-                try:
-                    tv.insert("", "end", iid=key, values=[i] + vals, tags=(tag,),
-                              image=(self.img_check if key in self._lv_checked else self.img_empty))
-                except Exception:
-                    tv.insert("", "end", values=[i] + vals, tags=(tag,), image=self.img_empty)
+                vals = list(vals)
+                if bad_st and not vals[6]:
+                    vals[6] = f"Page: {pst}"            # masla Error mein bhi nazar aaye
+                trows.append((self._lv_key(e), [i] + vals, tag))
                 shown.append((e, vals))
+            tv.checked = self._lv_checked
+            tv.set_rows(trows)
             self._lv_rows_cache[id(v)] = shown
-            self._lv_fit(tv, shown)
-            try:
-                tv.yview_moveto(ypos)
-            except Exception:
-                pass
             n_ok = sum(1 for e, _ in shown if e.get("ok"))
             try:
                 v["count"].config(text=f"{len(shown)} rows  ·  ✔ {n_ok}  ✘ {len(shown) - n_ok}")
@@ -10032,6 +10187,142 @@ def fit_tree_columns(tv, weights, min_chars=None):
             pass
     tv.bind("<Configure>", on_size, add="+")
     tv.after(200, on_size)
+
+
+class LVTable(tk.Frame):
+    """Bob jaisa Logs table: bade saaf font, har cell ke beech lines, poori row ka rang (green = monetized)."""
+    BG = "#2b2f3b"; LINE = "#1b1e26"; HEAD_BG = "#2b2f3b"; FG = "#ffffff"
+    COLORS = {"ok": ("#2b2f3b", "#ffffff"), "mon": ("#008000", "#ffffff"),
+              "fail": ("#8b1e2a", "#ffffff"), "issue": ("#9a6a00", "#ffffff")}
+
+    def __init__(self, parent, cols, on_check=None, on_double=None, font_size=12):
+        super().__init__(parent, bg=self.BG)
+        import tkinter.font as tkfont
+        self.cols = cols                       # [(key, title)]
+        self.f = tkfont.Font(family="Segoe UI", size=font_size)
+        self.fb = tkfont.Font(family="Segoe UI", size=font_size, weight="bold")
+        self.rh = int(self.f.metrics("linespace") * 2.1)
+        self.hh = int(self.fb.metrics("linespace") * 2.3)
+        self.on_check, self.on_double = on_check, on_double
+        self.rows, self.widths, self.checked = [], [], set()
+        self.head = tk.Canvas(self, bg=self.HEAD_BG, height=self.hh, highlightthickness=0)
+        self.body = tk.Canvas(self, bg=self.BG, highlightthickness=0)
+        self.ys = ttk.Scrollbar(self, orient="vertical", command=self.body.yview)
+        self.xs = ttk.Scrollbar(self, orient="horizontal", command=self._xview)
+        self.body.configure(yscrollcommand=self.ys.set, xscrollcommand=self.xs.set)
+        self.head.configure(xscrollcommand=lambda *a: None)
+        self.head.grid(row=0, column=0, sticky="ew")
+        self.body.grid(row=1, column=0, sticky="nsew"); self.ys.grid(row=1, column=1, sticky="ns")
+        self.xs.grid(row=2, column=0, sticky="ew")
+        self.grid_rowconfigure(1, weight=1); self.grid_columnconfigure(0, weight=1)
+        self.body.bind("<Button-1>", self._click)
+        self.body.bind("<Double-1>", self._dbl)
+        for w in (self.body, self.head):
+            w.bind("<MouseWheel>", lambda e: (self.body.yview_scroll(int(-e.delta / 120) * 2, "units"), "break")[1])
+            w.bind("<Shift-MouseWheel>", lambda e: (self._xview("scroll", int(-e.delta / 120) * 3, "units"), "break")[1])
+            w.bind("<Button-4>", lambda e: self.body.yview_scroll(-2, "units"))
+            w.bind("<Button-5>", lambda e: self.body.yview_scroll(2, "units"))
+        self.body.configure(yscrollincrement=self.rh // 2, xscrollincrement=20)
+        self.head.configure(xscrollincrement=20)
+
+    def _xview(self, *a):
+        self.body.xview(*a); self.head.xview(*a)
+
+    def _fit(self, txt, w, font):
+        txt = str(txt)
+        if font.measure(txt) <= w:
+            return txt
+        while txt and font.measure(txt + "...") > w:
+            txt = txt[:-1]
+        return txt + "..."
+
+    def set_rows(self, rows):
+        """rows = [(key, [values...], tag)]  — values ka pehla = No."""
+        self.rows = rows
+        caps = {"err": 460, "page": 300, "ip": 220, "mon": 240, "pst": 280, "t": 320}
+        ws = [44]
+        for ci, (k, title) in enumerate(self.cols):
+            w = self.fb.measure(title) + 30
+            for _key, vals, _tag in rows[:400]:
+                w = max(w, self.f.measure(str(vals[ci])) + 30)
+            ws.append(min(w, caps.get(k, 280)))
+        # bachi jagah barabar baant do (table poori chaurai bhare)
+        try:
+            avail = self.body.winfo_width()
+            if avail > 50 and sum(ws) < avail:
+                extra = (avail - sum(ws)) // max(1, len(ws) - 1)
+                ws = [ws[0]] + [w + extra for w in ws[1:]]
+        except Exception:
+            pass
+        self.widths = ws
+        self._draw()
+
+    def _draw(self):
+        ypos = self.body.yview()[0] if self.rows else 0
+        xpos = self.body.xview()[0]
+        b, h = self.body, self.head
+        b.delete("all"); h.delete("all")
+        total_w = sum(self.widths); rh, hh = self.rh, self.hh
+        x = 0
+        titles = [""] + [t for _, t in self.cols]
+        for i, w in enumerate(self.widths):
+            h.create_rectangle(x, 0, x + w, hh, fill=self.HEAD_BG, outline=self.LINE, width=2)
+            h.create_text(x + w / 2, hh / 2, text=self._fit(titles[i], w - 10, self.fb), font=self.fb, fill="#e9edf5")
+            x += w
+        for r, (key, vals, tag) in enumerate(self.rows):
+            bg, fg = self.COLORS.get(tag, self.COLORS["ok"])
+            y0 = r * rh
+            b.create_rectangle(0, y0, total_w, y0 + rh, fill=bg, outline="")
+            x = 0
+            # checkbox (Bob jaisa safaid dabba)
+            cx, cy = x + self.widths[0] / 2, y0 + rh / 2
+            on = key in self.checked
+            b.create_rectangle(cx - 10, cy - 10, cx + 10, cy + 10, fill="#2d7de0" if on else "#ffffff",
+                               outline="#cfd6e4", width=1)
+            if on:
+                b.create_text(cx, cy, text="✔", fill="white", font=("Segoe UI", 11, "bold"))
+            x += self.widths[0]
+            for ci, v in enumerate(vals):
+                w = self.widths[ci + 1]
+                b.create_text(x + w / 2, y0 + rh / 2, text=self._fit(v, w - 12, self.f), font=self.f, fill=fg)
+                x += w
+            b.create_line(0, y0 + rh, total_w, y0 + rh, fill=self.LINE, width=2)
+        x = 0
+        n = len(self.rows)
+        for w in self.widths:
+            x += w
+            b.create_line(x, 0, x, n * rh, fill=self.LINE, width=2)
+        b.configure(scrollregion=(0, 0, total_w, max(n * rh, 1)))
+        h.configure(scrollregion=(0, 0, total_w, hh))
+        try:
+            b.yview_moveto(ypos); self._xview("moveto", xpos)
+        except Exception:
+            pass
+
+    def _row_at(self, e):
+        y = self.body.canvasy(e.y); x = self.body.canvasx(e.x)
+        r = int(y // self.rh)
+        if 0 <= r < len(self.rows):
+            return r, x
+        return None, x
+
+    def _click(self, e):
+        r, x = self._row_at(e)
+        if r is None or not self.widths or x > self.widths[0]:
+            return
+        key = self.rows[r][0]
+        if key in self.checked:
+            self.checked.discard(key)
+        else:
+            self.checked.add(key)
+        if self.on_check:
+            self.on_check(self.checked)
+        self._draw()
+
+    def _dbl(self, e):
+        r, x = self._row_at(e)
+        if r is not None and self.widths and x > self.widths[0] and self.on_double:
+            self.on_double(self.rows[r])
 
 
 class EditMenuMixin:
@@ -12983,7 +13274,8 @@ downloads and replaces itself, then restarts. No manual download needed.
                     msg = T(f"Daily limit reached ({lim}/day already posted today) — skipped",
                             f"Daily limit poori ({lim}/din aaj post ho chuki) — skip")
                     log(f"[{account['name']}] {page}: {msg}")
-                    post_log_add(page, False, "0|0", len(pf), msg, account["id"], "Browser", activity=cfg.get("activity", ""))
+                    post_log_add(page, False, "0|0", count_unposted(page, pf), msg, account["id"], "Browser", activity=cfg.get("activity", ""))
+                    self._page_check_after(bot, tgt, page, account, log)
                     continue
                 n_total, n_done = 0, 0
                 for path in (pf if tgt.get("name") else (pf or files)):
@@ -13005,6 +13297,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                             f"Koi nayi video nahi — folder ki saari {n_total} video(s) pehle post ho chuki. Content Sources se nayi videos Fetch karein.")
                     log(f"[{account['name']}] {page}: {msg}")
                     post_log_add(page, False, "0|0", 0, msg, account["id"], "Browser", activity=cfg.get("activity", ""))
+                    self._page_check_after(bot, tgt, page, account, log)
                     continue
 
                 rotation = max(1, cfg.get("rotation", 1))
@@ -13035,7 +13328,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                         if not ok and getattr(bot, "last_post_state", "") == "noswitch":
                             # video bilkul theek hai — sirf page switch nahi hua: file wahin rahe, is page ko chhoro
                             add_page_history(page, path, "fail", bot.last_error or "")
-                            post_log_add(page, False, f"{n_ok_pg}|{len(todo)}", len(todo), bot.last_error or "", account["id"], "Browser", activity=cfg.get("activity", ""))
+                            post_log_add(page, False, f"{n_ok_pg}|{len(todo)}", count_unposted(page, pf), bot.last_error or "", account["id"], "Browser", activity=cfg.get("activity", ""))
                             break
                         if ok:
                             if not allow_dup:
@@ -13043,7 +13336,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                             inc_page_posted(page)
                             add_page_history(page, path, "success", "")
                             n_ok_pg += 1
-                            post_log_add(page, True, f"{n_ok_pg}|{len(todo)}", max(0, len(todo) - i), "", account["id"], "Browser", activity=cfg.get("activity", ""))
+                            post_log_add(page, True, f"{n_ok_pg}|{len(todo)}", count_unposted(page, pf), "", account["id"], "Browser", activity=cfg.get("activity", ""))
                             if cfg.get("delete_after") and tgt is targets[-1]:
                                 try:
                                     os.remove(path); log(T(f"[{account['name']}] deleted from device: {os.path.basename(path)}", f"[{account['name']}] device se delete: {os.path.basename(path)}"))
@@ -13056,7 +13349,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                         else:
                             add_page_history(page, path, "fail", bot.last_error or T("post did not happen", "post nahi hui"))
                             post_log_add(page, False, f"{n_ok_pg}|{len(todo)}",
-                                         max(0, len(todo) - i), bot.last_error or "", account["id"], "Browser",
+                                         count_unposted(page, pf), bot.last_error or "", account["id"], "Browser",
                                          activity=cfg.get("activity", ""))
                             # fail -> delete NAHI, page folder ke andar 'Failed' folder mein
                             # ('confirm nahi hui' wali shayad lag chuki ho — usay 'Unconfirmed' folder mein, dobara na lage)
@@ -13091,6 +13384,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                                 self.stop_flag.wait(left)
                     if lp < rotation and not self.stop_flag.is_set():
                         self.stop_flag.wait(max(0, cfg.get("rot_gap", 0)))
+                self._page_check_after(bot, tgt, page, account, log)
             log(T(f"[{account['name']}] Done.", f"[{account['name']}] Ho gaya."))
         except Exception as e:
             log(T(f"[{account['name']}] Error: {e}", f"[{account['name']}] Error: {e}"))
@@ -13098,6 +13392,20 @@ downloads and replaces itself, then restarts. No manual download needed.
             if panel: panel.set_status(account["id"], "Error")
         finally:
             time.sleep(3); bot.stop()
+
+    def _page_check_after(self, bot, tgt, page, account, log):
+        """Har page ke baad uski haalat check (status / monetize / reach / followers / engage) — Logs Viewer bharta hai."""
+        if self.stop_flag.is_set() or not tgt.get("name") or tgt.get("_deactivated"):
+            return
+        try:
+            bot.target_page = tgt
+            bot.check_page_health(page)
+            try:
+                self._lv_mtime = 0          # Logs Viewer foran taaza
+            except Exception:
+                pass
+        except Exception as e:
+            log(f"[{account['name']}] page check error: {e}")
 
     # ---------- active ----------
     def _run_active_pool(self, accounts, settings, limit, start_at=None):
