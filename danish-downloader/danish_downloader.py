@@ -749,8 +749,10 @@ class App(ctk.CTk):
         self.tree.bind("<Double-1>", lambda e: self.edit_src())
 
         # settings
+        self._log_anchor = ctk.CTkFrame(self, fg_color="transparent", height=0)
         sf = ctk.CTkFrame(self, fg_color=PANEL, corner_radius=14)
         sf.pack(fill="x", padx=18, pady=6)
+        self._log_anchor.pack(fill="x")
         s = self.store.settings
 
         def lab(t):
@@ -779,12 +781,21 @@ class App(ctk.CTk):
         self.e_mb = ctk.CTkEntry(sf, width=50, fg_color=PANEL2, border_color=BORDER)
         self.e_mb.insert(0, str(s.get("max_mb", 40)))
         self.e_mb.pack(side="left")
+        sf = ctk.CTkFrame(self, fg_color=PANEL, corner_radius=14)      # doosri line
+        sf.pack(fill="x", padx=18, pady=(0, 6), before=self._log_anchor)
         self.v_photos = tk.BooleanVar(value=s.get("photos", True))
         ctk.CTkSwitch(sf, text="Photos", variable=self.v_photos, progress_color=GREEN, font=(FONT, 12),
                       width=60, command=self.save_settings).pack(side="left", padx=(12, 0))
         self.v_showbr = tk.BooleanVar(value=s.get("show_browser", True))
         ctk.CTkSwitch(sf, text="Show browser", variable=self.v_showbr, progress_color=GREEN, font=(FONT, 12),
                       width=60, command=self.save_settings).pack(side="left", padx=(12, 0))
+        lab("|   Chrome profile")
+        profs = ["(app's own)"] + sorted(core.Engine.chrome_profiles().keys())
+        self.o_prof = ctk.CTkComboBox(sf, values=profs, width=140, fg_color=PANEL2, border_color=BORDER,
+                                      button_color=ACCENT, button_hover_color=ACCENT_H,
+                                      command=lambda v: self.save_settings())
+        self.o_prof.set(s.get("chrome_profile") or "(app's own)")
+        self.o_prof.pack(side="left")
         lab("|   Cookies")
         self.o_ck = ctk.CTkOptionMenu(sf, values=["none", "firefox", "edge", "chrome", "brave", "opera"], width=100,
                                       fg_color=SEC, button_color=ACCENT, button_hover_color=ACCENT_H, text_color=SEC_TEXT,
@@ -1155,6 +1166,8 @@ class App(ctk.CTk):
         s["quality"] = self.o_q.get()
         s["photos"] = bool(self.v_photos.get())
         s["show_browser"] = bool(self.v_showbr.get())
+        pv = self.o_prof.get().strip()
+        s["chrome_profile"] = "" if pv.startswith("(") else pv
         try:
             s["max_mb"] = max(float(self.e_mb.get()), 0)
         except ValueError:

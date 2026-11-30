@@ -35,7 +35,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.22"
+VERSION = "1.23"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -75,6 +75,7 @@ DEFAULT_SETTINGS = {
     "max_mb": 40,
     "photos": True,
     "show_browser": True,
+    "chrome_profile": "Danish00",
 }
 
 DEFAULT_SOURCE = {
@@ -729,6 +730,62 @@ class Engine:
                     pass
         return chain()
 
+    @staticmethod
+    def chrome_user_data():
+        return os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "User Data")
+
+    @classmethod
+    def chrome_profiles(cls):
+        """{'Danish00': 'Profile 3', ...} — Chrome ki profiles (naam -> folder)."""
+        try:
+            with open(os.path.join(cls.chrome_user_data(), "Local State"), "r", encoding="utf-8") as f:
+                cache = json.load(f).get("profile", {}).get("info_cache", {})
+            return {v.get("name") or k: k for k, v in cache.items()}
+        except Exception:
+            return {}
+
+    _SKIP = {"Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache",
+             "ShaderCache", "Service Worker", "File System", "IndexedDB", "blob_storage", "optimization_guide_model_store",
+             "Download Service", "VideoDecodeStats", "WebStorage", "Crashpad", "component_crx_cache", "Extensions",
+             "Extension State", "Local Extension Settings"}
+
+    def _sync_chrome_profile(self, name):
+        """Asli Chrome profile (login/cookies) ki copy BASE_DIR/chrome_copy mein. (folder_name, user_data_dir)."""
+        profs = self.chrome_profiles()
+        pdir = profs.get(name) or next((d for n, d in profs.items() if n.lower() == name.lower()), None)
+        if not pdir:
+            raise RuntimeError(f"Chrome profile '{name}' not found. Profiles: {', '.join(profs) or 'none'}")
+        src_root = self.chrome_user_data()
+        dst_root = os.path.join(BASE_DIR, "chrome_copy")
+        src, dst = os.path.join(src_root, pdir), os.path.join(dst_root, pdir)
+        os.makedirs(dst, exist_ok=True)
+        locked = []
+        try:
+            shutil.copy2(os.path.join(src_root, "Local State"), os.path.join(dst_root, "Local State"))
+        except OSError:
+            locked.append("Local State")
+        for root, dirs, files in os.walk(src):
+            dirs[:] = [d for d in dirs if d not in self._SKIP]
+            rel = os.path.relpath(root, src)
+            out = os.path.join(dst, rel)
+            os.makedirs(out, exist_ok=True)
+            for fn in files:
+                if fn.endswith(("-journal", ".lock", "LOCK")) or fn == "SingletonLock":
+                    continue
+                try:
+                    shutil.copy2(os.path.join(root, fn), os.path.join(out, fn))
+                except OSError:
+                    if fn in ("Cookies", "Login Data", "Preferences"):
+                        locked.append(fn)
+        have_cookies = os.path.exists(os.path.join(dst, "Network", "Cookies")) or os.path.exists(os.path.join(dst, "Cookies"))
+        if "Cookies" in locked:
+            if have_cookies:
+                self.log("   ℹ Chrome is open, so I used the last copy of your TikTok login (that's fine).")
+            else:
+                raise RuntimeError("Chrome is open — CLOSE Chrome completely once, then try again "
+                                   "(I need to copy your TikTok login one time).")
+        return pdir, dst_root
+
     def _browser_entries(self, handle):
         """Asli Chrome/Edge mein profile kholo, scroll karo, video links jama karo (Link Grabber ki tarah).
         Browser ki apni profile (cookies) BASE_DIR/browser_profile mein rehti hai."""
@@ -736,14 +793,21 @@ class Engine:
         url = f"https://www.tiktok.com/@{handle}"
         show = bool(self.store.settings.get("show_browser", True))
         prof = os.path.join(BASE_DIR, "browser_profile")
+        pname = (self.store.settings.get("chrome_profile") or "").strip()
+        pdir = None
+        if pname and os.name == "nt":
+            pdir, prof = self._sync_chrome_profile(pname)
+            self.log(f"   ℹ Using your Chrome profile '{pname}' (with your TikTok login).")
         seen = set()
         with sync_playwright() as pw:
             ctx = None
             err = None
             args = ["--disable-blink-features=AutomationControlled", "--mute-audio", "--window-size=1100,900"]
+            if pdir:
+                args.append(f"--profile-directory={pdir}")
             if not show:
                 args.append("--window-position=-2400,0")
-            for ch in ("chrome", "msedge"):
+            for ch in (("chrome",) if pdir else ("chrome", "msedge")):
                 try:
                     ctx = pw.chromium.launch_persistent_context(prof, channel=ch, headless=False, args=args,
                                                                 locale="en-US", viewport={"width": 1100, "height": 850},
