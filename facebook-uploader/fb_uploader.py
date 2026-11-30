@@ -8597,9 +8597,9 @@ def ui_zoom():
         return 1.5
 
 
-PAL = {"bg": "#0b1220", "side": "#0a101c", "panel": "#111a2b", "panel2": "#16213a", "border": "#22304d",
-       "text": "#e5edf7", "muted": "#8ea0bd", "accent": "#22c3e6", "accent2": "#1aa6c6",
-       "ok": "#34d399", "warn": "#fbbf24", "bad": "#f87171", "field": "#0e1626"}
+PAL = {"bg": "#24272d", "side": "#1b1d22", "panel": "#2b2e35", "panel2": "#343841", "border": "#41464f",
+       "text": "#eceff4", "muted": "#a3abb8", "accent": "#22c3e6", "accent2": "#1aa6c6",
+       "ok": "#34d399", "warn": "#fbbf24", "bad": "#f87171", "field": "#1f2126"}      # gray (Danish)
 
 
 def ui_px(root):
@@ -8644,7 +8644,7 @@ def apply_dark_theme(root, style):
     style.configure("TLabelframe.Label", background=P["bg"], foreground=P["accent"], font=("Segoe UI", 11, "bold"))
     style.configure("TButton", background=P["panel2"], foreground=P["text"], bordercolor=P["border"],
                     padding=(12, 6), font=F, relief="flat")
-    style.map("TButton", background=[("pressed", P["accent2"]), ("active", "#1e2c4a")],
+    style.map("TButton", background=[("pressed", P["accent2"]), ("active", "#3a3f48")],
               foreground=[("disabled", P["muted"])])
     style.configure("Accent.TButton", background=P["accent2"], foreground="#ffffff")
     style.map("Accent.TButton", background=[("active", P["accent"])])
@@ -8663,7 +8663,7 @@ def apply_dark_theme(root, style):
               selectbackground=[("readonly", P["field"])])
     style.configure("Treeview", background=P["panel"], fieldbackground=P["panel"], foreground=P["text"],
                     rowheight=int(24 * ui_px(root)), font=("Segoe UI", 11), bordercolor=P["border"])
-    style.map("Treeview", background=[("selected", "#1b3a5c")], foreground=[("selected", "#ffffff")])
+    style.map("Treeview", background=[("selected", "#3d5a80")], foreground=[("selected", "#ffffff")])
     style.configure("Treeview.Heading", background=P["panel2"], foreground=P["muted"],
                     font=("Segoe UI", 10, "bold"), relief="flat", padding=6)
     style.map("Treeview.Heading", background=[("active", P["panel2"])])
@@ -8721,7 +8721,7 @@ class ProUIMixin:
                               font=("Segoe UI", 12, "bold"), padx=12, pady=9, cursor="hand2")
                 it.pack(fill="x", padx=10, pady=2)
                 it.bind("<Button-1>", lambda e, k=key: self._show(k))
-                it.bind("<Enter>", lambda e, w=it, k=key: w.config(bg="#141f36") if self._cur_page != k else None)
+                it.bind("<Enter>", lambda e, w=it, k=key: w.config(bg="#343841") if self._cur_page != k else None)
                 it.bind("<Leave>", lambda e, w=it, k=key: w.config(bg=P["side"]) if self._cur_page != k else None)
                 self._nav_items[key] = it
         foot = tk.Frame(side, bg=P["side"]); foot.pack(side="bottom", fill="x", padx=14, pady=12)
@@ -8744,7 +8744,7 @@ class ProUIMixin:
         P = PAL
         for k, w in getattr(self, "_nav_items", {}).items():
             if k == name:
-                w.config(bg="#12304a", fg="#ffffff")
+                w.config(bg="#3a3f48", fg="#ffffff")
             else:
                 w.config(bg=P["side"], fg="#c9d6ea")
         sec, lab = TITLES.get(name, ("", name))
@@ -9095,7 +9095,7 @@ class ProUIMixin:
             st = ttk.Style()
             st.configure("LV.Treeview", rowheight=30, font=("Segoe UI", 11),
                          background="#262a36", fieldbackground="#262a36", foreground="#e8edf7", borderwidth=0)
-            st.configure("LV.Treeview.Heading", font=("Segoe UI", 11, "bold"), background="#1c2030",
+            st.configure("LV.Treeview.Heading", font=("Segoe UI", 11, "bold"), background="#2b2e35",
                          foreground="#e8edf7", relief="flat", padding=(4, 8))
             st.map("LV.Treeview", background=[("selected", "#2d7de0")], foreground=[("selected", "white")])
         except Exception:
@@ -9188,7 +9188,7 @@ class ProUIMixin:
                 v["win"].deiconify(); v["win"].lift(); return
         w = tk.Toplevel(self)
         w.title("Logs Viewer")
-        w.configure(bg="#1c2030")
+        w.configure(bg="#2b2e35")
         try:
             w.geometry(f"{min(1600, self.winfo_screenwidth() - 80)}x{min(800, self.winfo_screenheight() - 120)}+40+40")
         except Exception:
@@ -10989,7 +10989,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                             c = "#4b5d7d" if d > 7.3 else (dot if (dot and d <= 4.2) else fill)
                             im.put(c, (xx, yy))
                 return im
-            self.img_r0, self.img_r1 = _circ("#0e1626", None), _circ("#0e1626", "#22c3e6")
+            self.img_r0, self.img_r1 = _circ("#1f2126", None), _circ("#1f2126", "#22c3e6")
             _f = max(1, int(round(ui_px(self) * 0.75)))
             if _f > 1:
                 self.img_r0, self.img_r1 = self.img_r0.zoom(_f, _f), self.img_r1.zoom(_f, _f)
@@ -11046,7 +11046,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.after(200, self._drain_log)
 
     # ---------- Logo + icons ----------
-    def _make_logo(self, size=34, bg="#16233f"):
+    def _make_logo(self, size=34, bg="#2b2e35"):
         """Blue rounded square with white 'f' — clean Facebook-style logo.
         bg = corners ka color (jahan logo lagega us ka background)."""
         img = tk.PhotoImage(width=size, height=size)
@@ -11090,7 +11090,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         """Checkbox ke liye asli image (font glyph ka masla khatam)."""
         size = 18
         def blank(border):
-            g = [["#0e1626"] * size for _ in range(size)]
+            g = [["#1f2126"] * size for _ in range(size)]
             for i in range(size):
                 g[0][i] = g[size - 1][i] = border
                 g[i][0] = g[i][size - 1] = border
@@ -11121,7 +11121,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
     # ---------- Top tabs ----------
     def _build_topbar(self):
-        bar = tk.Frame(self, bg="#16233f"); bar.pack(fill="x")
+        bar = tk.Frame(self, bg="#2b2e35"); bar.pack(fill="x")
         self._tab_btns = {}
         tabs = [("Accounts", "ACCOUNT MANAGEMENT"), ("Post", "POST (REELS/VIDEO/PHOTO)"),
                 ("API", "API PAGES"),
@@ -11129,7 +11129,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 ("Schedule", "SCHEDULE"), ("Settings", "SETTINGS"), ("Guide", "GUIDE")]
         for key, label in tabs:
             b = tk.Button(bar, text=label, relief="flat", padx=18, pady=12, bd=0,
-                          bg="#16233f", fg="#cfe0ff", activebackground="#2d7de0",
+                          bg="#2b2e35", fg="#cfe0ff", activebackground="#2d7de0",
                           font=("Segoe UI", 12, "bold"), command=lambda k=key: self._show(k))
             b.pack(side="left")
             self._tab_btns[key] = b
@@ -11140,7 +11140,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             if k == name:
                 b.config(bg="#2d7de0", fg="white")
             else:
-                b.config(bg="#16233f", fg="#cfe0ff")
+                b.config(bg="#2b2e35", fg="#cfe0ff")
 
     # ---------- Accounts page ----------
     def _build_accounts_page(self):
@@ -11556,7 +11556,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
         def go(d):
             pos["i"] = max(0, min(len(ids) - 1, pos["i"] + d)); load(pos["i"])
-        b = tk.Frame(w, bg="#1c2030"); b.pack(fill="x")
+        b = tk.Frame(w, bg="#2b2e35"); b.pack(fill="x")
         if len(ids) > 1:
             tk.Button(b, text="◀", command=lambda: go(-1), bg="#3a4258", fg="white", relief="flat", font=FB, padx=12).pack(side="left", padx=(14, 4), pady=10)
             tk.Button(b, text="▶", command=lambda: go(1), bg="#3a4258", fg="white", relief="flat", font=FB, padx=12).pack(side="left", pady=10)
@@ -12633,7 +12633,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                   activebackground="#1f5fb0", activeforeground="white", relief="flat", font=BIG, padx=16, pady=6,
                   cursor="hand2").pack(side="left", padx=(0, 8))
         tk.Button(brow2, text="🕘  " + T("Page history", "Page history"), command=self._show_page_history, bg="#3a4258",
-                  fg="white", activebackground="#2b3245", activeforeground="white", relief="flat", font=BIG,
+                  fg="white", activebackground="#3a3f48", activeforeground="white", relief="flat", font=BIG,
                   padx=16, pady=6, cursor="hand2").pack(side="left")
 
         self.post_panel = AccountPanel(f, self, on_start=self._start_post_batch, start_label="START")
@@ -14686,7 +14686,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                            values=["All", "API", "Login", "Download", "Post", "Errors"])
         fcb.pack(side="left", padx=4)
         fcb.bind("<<ComboboxSelected>>", lambda e: self._log_rerender())
-        self.log_text = tk.Text(lf, height=5, state="disabled", bg="#060b14", fg="#5eead4", font=("Consolas", 10, "bold"),
+        self.log_text = tk.Text(lf, height=5, state="disabled", bg="#17191d", fg="#5eead4", font=("Consolas", 10, "bold"),
                                 relief="flat", highlightthickness=0)
         self.log_text.pack(fill="both", expand=True, padx=4, pady=4)
 
