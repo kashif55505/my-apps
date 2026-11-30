@@ -2941,7 +2941,8 @@ def valid_fb_name(t, acc=None):
 
 class Automation:
     def __init__(self, log=print, headless=False, browser_cfg=None):
-        self.log = log
+        self._raw_log = log
+        self.log = self._log_pref
         self.headless = headless
         self.browser_cfg = browser_cfg or {"browser": "chromium", "browser_path": ""}
         self._pw = None
@@ -2951,6 +2952,40 @@ class Automation:
         self.upload_wait = None   # (min,max) seconds; None = default
         self.last_error = ""
         self.target_page = None   # {name,url} — jis page par post karni hai
+
+    def _log_pref(self, msg):
+        """Har line ke aage ID ka naam — 3 IDs ek sath chalein to pata chale kaun si line kis ki hai."""
+        try:
+            acc = getattr(self, "current_acc", None)
+            if acc and isinstance(msg, str):
+                st = msg.lstrip()
+                if st and not st.startswith("[") and not st.startswith("==="):
+                    msg = f"[{acc.get('name', '')}] " + st
+        except Exception:
+            pass
+        self._raw_log(msg)
+
+    def _goto(self, url, **kw):
+        """page.goto — Facebook ka apna redirect (?_ps=dest_url waghera) beech mein aaye to error na bane."""
+        kw.setdefault("wait_until", "domcontentloaded")
+        for attempt in range(3):
+            try:
+                return self.page.goto(url, **kw)
+            except Exception as e:
+                msg = str(e)
+                if "interrupted by another navigation" in msg or "ERR_ABORTED" in msg or "frame was detached" in msg:
+                    time.sleep(3)
+                    try:
+                        self.page.wait_for_load_state("domcontentloaded", timeout=20000)
+                    except Exception:
+                        pass
+                    if attempt == 0 and "interrupted by another navigation" in msg:
+                        return None            # FB ne khud redirect kar diya — page khul chuka
+                    continue
+                if attempt < 1 and ("Timeout" in msg or "timeout" in msg):
+                    continue
+                raise
+        return None
 
     def start(self, account):
         self.current_acc = account
@@ -3242,7 +3277,7 @@ class Automation:
         return "Not login"
 
     def is_logged_in(self):
-        self.page.goto(FB_HOME, wait_until="domcontentloaded")
+        self._goto(FB_HOME, wait_until="domcontentloaded")
         for _ in range(8):
             time.sleep(1.5)
             url = self.page.url
@@ -3284,9 +3319,9 @@ class Automation:
                     self._click_button(["Use another profile", "Log into another account",
                                         "Log in to another account", "Not you?", "Switch account"])
                 elif attempt == 1:
-                    self.page.goto("https://www.facebook.com/login/", wait_until="domcontentloaded")
+                    self._goto("https://www.facebook.com/login/", wait_until="domcontentloaded")
                 else:
-                    self.page.goto("https://www.facebook.com/login.php?login_attempt=1", wait_until="domcontentloaded")
+                    self._goto("https://www.facebook.com/login.php?login_attempt=1", wait_until="domcontentloaded")
                 time.sleep(3)
                 continue
             try:
@@ -3312,7 +3347,7 @@ class Automation:
         """Is ID ke browser mein: tester invite accept -> OAuth Continue/Allow -> token (URL se)."""
         import urllib.parse as _up
         try:
-            self.page.goto("https://developers.facebook.com/requests/", wait_until="domcontentloaded")
+            self._goto("https://developers.facebook.com/requests/", wait_until="domcontentloaded")
             time.sleep(random.uniform(4, 6))
             self.log("    requests page: " + " ".join(self._page_text().split())[:160])
             for _ in range(3):
@@ -3323,7 +3358,7 @@ class Automation:
             pass
         url = (f"https://www.facebook.com/{_gv()}/dialog/oauth?client_id={app_id}"
                f"&redirect_uri={_up.quote(api_redirect(), safe='')}&response_type=token&scope={API_SCOPE}")
-        self.page.goto(url, wait_until="domcontentloaded")
+        self._goto(url, wait_until="domcontentloaded")
         t0 = time.time()
         while time.time() - t0 < timeout:
             u = self.page.url or ""
@@ -3373,7 +3408,7 @@ class Automation:
                f"?method=GET&path=me%2Faccounts&version={_gv()}")
         self.log(T("    → Graph API Explorer: getting token...", "    → Graph API Explorer: token le rahe hain..."))
         try:
-            self.page.goto(url, wait_until="domcontentloaded")
+            self._goto(url, wait_until="domcontentloaded")
         except Exception:
             pass
         time.sleep(random.uniform(5, 7))
@@ -3561,7 +3596,7 @@ class Automation:
             self.page.bring_to_front()
         except Exception:
             pass
-        self.page.goto(FB_HOME, wait_until="domcontentloaded")
+        self._goto(FB_HOME, wait_until="domcontentloaded")
         time.sleep(3)
         if not self._fill_login_form(acc):
             self.log(T(f"[{acc['name']}] Login form not found. Please log in manually in the browser.", f"[{acc['name']}] Login form nahi mila. Browser mein khud login karein."))
@@ -3663,7 +3698,7 @@ class Automation:
                     self.log(T(f"[{acc['name']}] Logged in — skipping the leftover screen.",
                                f"[{acc['name']}] Login ho gaya — bacha hua page chhor kar aage."))
                     try:
-                        self.page.goto(FB_HOME, wait_until="domcontentloaded"); time.sleep(3)
+                        self._goto(FB_HOME, wait_until="domcontentloaded"); time.sleep(3)
                     except Exception:
                         pass
                     u2 = (self.page.url or "").lower()
@@ -3816,7 +3851,7 @@ class Automation:
                             time.sleep(random.uniform(15, 30))      # thora ruk kar (Facebook ka shak kam)
                         self._clear_browser_data()
                         try:
-                            self.page.goto(FB_HOME, wait_until="domcontentloaded")
+                            self._goto(FB_HOME, wait_until="domcontentloaded")
                         except Exception:
                             pass
                         time.sleep(random.uniform(4, 7))
@@ -4587,7 +4622,7 @@ class Automation:
         """Facebook ke andar button/link par click kar ke jao; na mile to aakhir mein seedha khol do."""
         try:
             if "facebook.com" not in (self.page.url or ""):
-                self.page.goto("https://www.facebook.com/", wait_until="domcontentloaded")
+                self._goto("https://www.facebook.com/", wait_until="domcontentloaded")
                 time.sleep(random.uniform(3, 5))
             if key in ("friend_requests", "friend_suggestions"):
                 self._nav("friends")
@@ -4595,7 +4630,7 @@ class Automation:
                 for el in self.page.query_selector_all(f"a[href*='{sub}']"):
                     if el.is_visible():
                         self._human_click(None, el); time.sleep(random.uniform(3, 5)); return
-                self.page.goto("https://www.facebook.com" + sub, wait_until="domcontentloaded"); time.sleep(3)
+                self._goto("https://www.facebook.com" + sub, wait_until="domcontentloaded"); time.sleep(3)
                 return
             sels, fallback = self._NAV[key]
             for sel in sels:
@@ -4614,10 +4649,10 @@ class Automation:
                         return
                     except Exception:
                         continue
-            self.page.goto(fallback, wait_until="domcontentloaded"); time.sleep(random.uniform(3, 5))
+            self._goto(fallback, wait_until="domcontentloaded"); time.sleep(random.uniform(3, 5))
         except Exception:
             try:
-                self.page.goto(self._NAV.get(key, (None, "https://www.facebook.com/"))[1], wait_until="domcontentloaded")
+                self._goto(self._NAV.get(key, (None, "https://www.facebook.com/"))[1], wait_until="domcontentloaded")
             except Exception:
                 pass
 
@@ -4879,7 +4914,7 @@ class Automation:
             if unread and reply_on:
                 for href in unread[:min(max(1, count), 2)]:
                     try:
-                        self.page.goto("https://www.facebook.com" + href if href.startswith("/") else href,
+                        self._goto("https://www.facebook.com" + href if href.startswith("/") else href,
                                        wait_until="domcontentloaded")
                         time.sleep(random.uniform(3, 6))           # message parho
                         box = self.page.query_selector("div[aria-label*='Message' i][contenteditable='true']")
@@ -4897,7 +4932,7 @@ class Automation:
             if not reply_on or self._msg_today() >= 2:
                 return
             # kisi friend ko halka message
-            self.page.goto("https://www.facebook.com/me/friends", wait_until="domcontentloaded")
+            self._goto("https://www.facebook.com/me/friends", wait_until="domcontentloaded")
             time.sleep(random.uniform(4, 6))
             links = self.page.evaluate("""() => Array.from(document.querySelectorAll("[role='main'] a[href]"))
                 .map(a => a.href).filter(h => /facebook\\.com\\/(profile\\.php\\?id=\\d+|[A-Za-z0-9.]+)$/.test(h.split('&')[0])
@@ -4908,7 +4943,7 @@ class Automation:
                 self.act_add_friends_suggest(2)
                 return
             target = random.choice(links[:30])
-            self.page.goto(target, wait_until="domcontentloaded"); time.sleep(random.uniform(4, 7))
+            self._goto(target, wait_until="domcontentloaded"); time.sleep(random.uniform(4, 7))
             if self._click_button(["Message"]):
                 time.sleep(random.uniform(3, 5))
                 box = self.page.query_selector("div[aria-label*='Message' i][contenteditable='true']")
@@ -5042,7 +5077,7 @@ class Automation:
             if done >= count:
                 break
             try:
-                self.page.goto(self._norm_target(u), wait_until="domcontentloaded")
+                self._goto(self._norm_target(u), wait_until="domcontentloaded")
                 time.sleep(random.uniform(4, 7))
                 self._scroll_for(random.uniform(2, 5))
                 self.page.mouse.wheel(0, -3000); time.sleep(1)
@@ -5067,7 +5102,7 @@ class Automation:
             if done >= count:
                 break
             try:
-                self.page.goto(self._norm_target(u), wait_until="domcontentloaded")
+                self._goto(self._norm_target(u), wait_until="domcontentloaded")
                 time.sleep(random.uniform(4, 7))
                 self._scroll_for(random.uniform(3, 8))
                 self.page.mouse.wheel(0, -4000); time.sleep(1)
@@ -5115,7 +5150,7 @@ class Automation:
                 txt = ""
                 for u in self._STATUS_URLS:
                     try:
-                        self.page.goto(u, wait_until="domcontentloaded"); time.sleep(random.uniform(5, 8))
+                        self._goto(u, wait_until="domcontentloaded"); time.sleep(random.uniform(5, 8))
                         txt += "\n" + self._page_text()
                     except Exception:
                         pass
@@ -5137,7 +5172,7 @@ class Automation:
                 money = ""
                 for u in self._MON_URLS:
                     try:
-                        self.page.goto(u, wait_until="domcontentloaded"); time.sleep(random.uniform(5, 8))
+                        self._goto(u, wait_until="domcontentloaded"); time.sleep(random.uniform(5, 8))
                         mt = self._page_text()
                         lines = [l.strip() for l in mt.splitlines() if l.strip()]
                         keep = [l for l in lines if any(w in l.lower() for w in
@@ -5210,7 +5245,7 @@ class Automation:
             cur = (self.page.url or "").lower()
             if u0 and not ("/me" in cur or u0 in cur or "profile.php" in cur or
                            self.page.query_selector("a[href*='/friends'][href*='sk=friends'], [aria-label='Edit profile']")):
-                self.page.goto(f"https://www.facebook.com/profile.php?id={u0}", wait_until="domcontentloaded")
+                self._goto(f"https://www.facebook.com/profile.php?id={u0}", wait_until="domcontentloaded")
                 time.sleep(random.uniform(4, 6))
             nm = ""
             # 1) profile ke andar asli h1 (naam) — saare h1 dekho, pehla sahi naam lo
@@ -5240,7 +5275,7 @@ class Automation:
             # 2) Home ke baayen menu mein apni profile ka link (naam ke saath)
             if not nm and u0:
                 try:
-                    self.page.goto(FB_HOME, wait_until="domcontentloaded"); time.sleep(random.uniform(4, 6))
+                    self._goto(FB_HOME, wait_until="domcontentloaded"); time.sleep(random.uniform(4, 6))
                     cands = self.page.evaluate("""(uid) => {
                         const out = [];
                         for (const a of document.querySelectorAll('a[href*="' + uid + '"], [role="navigation"] a[href*="/me"]')) {
@@ -5253,7 +5288,7 @@ class Automation:
                         v = valid_fb_name(c, acc)
                         if v:
                             nm = v; break
-                    self.page.goto(f"https://www.facebook.com/profile.php?id={u0}", wait_until="domcontentloaded")
+                    self._goto(f"https://www.facebook.com/profile.php?id={u0}", wait_until="domcontentloaded")
                     time.sleep(random.uniform(3, 5))
                 except Exception:
                     pass
@@ -5289,9 +5324,9 @@ class Automation:
             for slug in ("about_contact_and_basic_info", "about_places", "about_overview"):
                 try:
                     if uid:
-                        self.page.goto(f"https://www.facebook.com/profile.php?id={uid}&sk={slug}", wait_until="domcontentloaded")
+                        self._goto(f"https://www.facebook.com/profile.php?id={uid}&sk={slug}", wait_until="domcontentloaded")
                     else:
-                        self.page.goto(f"https://www.facebook.com/me/{slug}", wait_until="domcontentloaded")
+                        self._goto(f"https://www.facebook.com/me/{slug}", wait_until="domcontentloaded")
                     time.sleep(random.uniform(3, 5))
                     lines = [l.strip() for l in self._page_text().splitlines() if l.strip()]
                 except Exception:
@@ -5360,7 +5395,7 @@ class Automation:
         found = ""
         for u in urls:
             try:
-                self.page.goto(u, wait_until="domcontentloaded"); time.sleep(random.uniform(5, 7))
+                self._goto(u, wait_until="domcontentloaded"); time.sleep(random.uniform(5, 7))
                 full = self._page_text()
                 import re as _re
                 m = _re.search(r"primary (?:location|country)[^\n]*?\b(?:is|:)\s*([A-Z][A-Za-z .,'-]{2,50})", full)
@@ -5422,7 +5457,7 @@ class Automation:
         for u in ["https://www.facebook.com/professional_dashboard/account_status/",
                   "https://www.facebook.com/support/"]:
             try:
-                self.page.goto(u, wait_until="domcontentloaded"); time.sleep(6)
+                self._goto(u, wait_until="domcontentloaded"); time.sleep(6)
                 for _ in range(10):
                     items = self.page.query_selector_all("[role='main'] [role='listitem'], [role='main'] [role='row'], "
                                                          "[role='main'] div[role='button']")
@@ -5444,7 +5479,7 @@ class Automation:
                         removed += 1
                         self.log(f"    copyright item removed ({removed})")
                         time.sleep(4)
-                        self.page.goto(u, wait_until="domcontentloaded"); time.sleep(5)
+                        self._goto(u, wait_until="domcontentloaded"); time.sleep(5)
                     else:
                         break
             except Exception as e:
@@ -5539,7 +5574,7 @@ class Automation:
                 break
             self.log(T(f"  • Creating story: {os.path.basename(media)}", f"  • Story laga rahe hain: {os.path.basename(media)}"))
             try:
-                self.page.goto("https://www.facebook.com/stories/create", wait_until="domcontentloaded")
+                self._goto("https://www.facebook.com/stories/create", wait_until="domcontentloaded")
                 time.sleep(random.uniform(4, 6))
                 fi = None
                 for el in self.page.query_selector_all("input[type='file']"):
@@ -5675,7 +5710,7 @@ class Automation:
         url = self._norm_target(group)
         self.log(f"[{acc['name']}] Join group: {url}")
         try:
-            self.page.goto(url, wait_until="domcontentloaded")
+            self._goto(url, wait_until="domcontentloaded")
             time.sleep(4)
             ok = self._click_button(["Join group", "Join Group", "Join", "Request to join"])
             time.sleep(2)
@@ -5689,7 +5724,7 @@ class Automation:
         url = self._norm_target(group)
         self.log(f"[{acc['name']}] Post to group: {url}")
         try:
-            self.page.goto(url, wait_until="domcontentloaded")
+            self._goto(url, wait_until="domcontentloaded")
             time.sleep(4)
             # composer kholo
             self._click_button(["Write something", "Discussion", "Anything on your mind", "Create post", "Write"])
@@ -5711,7 +5746,7 @@ class Automation:
         url = self._norm_target(post)
         self.log(f"[{acc['name']}] Comment on: {url}")
         try:
-            self.page.goto(url, wait_until="domcontentloaded")
+            self._goto(url, wait_until="domcontentloaded")
             time.sleep(4)
             box = self.page.query_selector("div[aria-label*='Comment' i][contenteditable='true']") \
                 or self.page.query_selector("div[contenteditable='true'][role='textbox']")
@@ -5732,7 +5767,7 @@ class Automation:
         url = self._norm_target(post)
         self.log(f"[{acc['name']}] React on: {url}")
         try:
-            self.page.goto(url, wait_until="domcontentloaded")
+            self._goto(url, wait_until="domcontentloaded")
             time.sleep(4)
             return self._click_button([reaction, "Like"])
         except Exception as e:
@@ -5787,7 +5822,7 @@ class Automation:
         try:
             for disc in ["https://www.facebook.com/groups/discover/",
                          "https://www.facebook.com/groups/"]:
-                self.page.goto(disc, wait_until="domcontentloaded")
+                self._goto(disc, wait_until="domcontentloaded")
                 time.sleep(5)
                 for _ in range(count * 3):
                     if joined >= count:
@@ -5814,7 +5849,7 @@ class Automation:
         acc = self.current_acc
         self.log(f"[{acc['name']}] Active in groups ~{minutes} min...")
         try:
-            self.page.goto("https://www.facebook.com/groups/feed/", wait_until="domcontentloaded")
+            self._goto("https://www.facebook.com/groups/feed/", wait_until="domcontentloaded")
             time.sleep(5)
         except Exception:
             pass
@@ -5854,7 +5889,7 @@ class Automation:
         # optional: group me post
         if post_text:
             try:
-                self.page.goto("https://www.facebook.com/groups/feed/", wait_until="domcontentloaded")
+                self._goto("https://www.facebook.com/groups/feed/", wait_until="domcontentloaded")
                 time.sleep(4)
                 self._click_button(["Write something", "Discussion", "Create post", "Anything on your mind"])
                 time.sleep(2)
@@ -5871,7 +5906,7 @@ class Automation:
         self.log(T(f"[{acc['name']}] {seconds} sec: scrolling feed to stay active...", f"[{acc['name']}] {seconds} sec: feed scroll kar ke active rakh rahe hain..."))
         end = time.time() + seconds
         try:
-            self.page.goto(FB_HOME, wait_until="domcontentloaded")
+            self._goto(FB_HOME, wait_until="domcontentloaded")
             time.sleep(2)
         except Exception:
             pass
@@ -5932,7 +5967,7 @@ class Automation:
         for url in ["https://www.facebook.com/pages/?category=your_pages",
                     "https://www.facebook.com/bookmarks/pages/"]:
             try:
-                self.page.goto(url, wait_until="domcontentloaded")
+                self._goto(url, wait_until="domcontentloaded")
                 time.sleep(5)
                 for _ in range(3):
                     self.page.mouse.wheel(0, 900); time.sleep(1.5)
@@ -6015,7 +6050,7 @@ class Automation:
         if url and not m:
             try:
                 if (self.page.url or "").split("?")[0].rstrip("/") != url.split("?")[0].rstrip("/"):
-                    self.page.goto(url, wait_until="domcontentloaded"); time.sleep(3)
+                    self._goto(url, wait_until="domcontentloaded"); time.sleep(3)
                 html = self.page.content()
                 bad = {self._fb_uid() or ""} | set(x for x in exclude if x)
                 for pat in (r'"pageID":"(\d+)"', r'fb://page/(\d+)', r'fb://profile/(\d+)', r'"delegate_page_id":"(\d+)"',
@@ -6144,7 +6179,7 @@ class Automation:
         return False
 
     def _open_profile_menu(self):
-        self.page.goto(FB_HOME, wait_until="domcontentloaded"); time.sleep(5)
+        self._goto(FB_HOME, wait_until="domcontentloaded"); time.sleep(5)
         for sel in ("[aria-label='Your profile'][role='button']", "[aria-label='Your profile']",
                     "[aria-label='Account controls and settings']", "[aria-label='Account Controls and Settings']"):
             try:
@@ -6208,7 +6243,7 @@ class Automation:
         for u in ("https://www.facebook.com/pages/?category=your_pages",
                   "https://www.facebook.com/bookmarks/pages"):
             try:
-                self.page.goto(u, wait_until="domcontentloaded"); time.sleep(7)
+                self._goto(u, wait_until="domcontentloaded"); time.sleep(7)
                 r = self.page.evaluate(js, name)
                 self.log(f"    pages list ({u.split('/')[3]}): {r} | {self._body_snip(160)}")
                 if r == "deactivated":
@@ -6258,7 +6293,7 @@ class Automation:
                                f"⚠ Page '{name}' Facebook par DEACTIVATED hai — post NAHI ki. facebook.com/pages → 'Deactivated pages' → Activate karein."))
                     return False
                 if url:
-                    self.page.goto(url, wait_until="domcontentloaded"); time.sleep(4)
+                    self._goto(url, wait_until="domcontentloaded"); time.sleep(4)
                 ok, aid, aname = self._is_acting_as_target(ids, name)
                 if ok:
                     tgt["_acting"] = aid
@@ -6271,15 +6306,15 @@ class Automation:
                 pname = acc.get("fb_name") or acc.get("name") or ""
                 if pname and self._switch_via_menu(pname):
                     self.log(f"    back to personal ({pname}) — now opening the page")
-                self.page.goto(url, wait_until="domcontentloaded"); time.sleep(5)
+                self._goto(url, wait_until="domcontentloaded"); time.sleep(5)
                 self.log(f"    page as personal: {self._body_snip(200)}")
                 if self._click_button(["Switch now", "Switch Now", f"Switch to {name}", "Switch profile", "Switch"]):
                     time.sleep(3)
                     self._click_button(["Switch", "Switch now", "Continue"])
                     time.sleep(7)
-                    self.page.goto(url, wait_until="domcontentloaded"); time.sleep(4)
+                    self._goto(url, wait_until="domcontentloaded"); time.sleep(4)
             elif how == "url":
-                self.page.goto(url, wait_until="domcontentloaded"); time.sleep(4)
+                self._goto(url, wait_until="domcontentloaded"); time.sleep(4)
                 bt = self._body_snip(3000).lower()
                 if "reactivate page" in bt or "deactivated a facebook page" in bt:
                     tgt["_deactivated"] = True
@@ -6291,11 +6326,11 @@ class Automation:
                     time.sleep(3)
                     self._click_button(["Switch", "Switch now", "Continue"])
                     time.sleep(6)
-                    self.page.goto(url, wait_until="domcontentloaded"); time.sleep(4)
+                    self._goto(url, wait_until="domcontentloaded"); time.sleep(4)
             else:
                 self._switch_via_menu(name)
                 if url:
-                    self.page.goto(url, wait_until="domcontentloaded"); time.sleep(4)
+                    self._goto(url, wait_until="domcontentloaded"); time.sleep(4)
             ok, aid, aname = self._is_acting_as_target(ids, name)
             if ok:
                 tgt["_acting"] = aid
@@ -6315,18 +6350,18 @@ class Automation:
         if not url and name:
             url = name if name.startswith("http") else ""
         if not url:
-            self.page.goto(FB_HOME, wait_until="domcontentloaded")
+            self._goto(FB_HOME, wait_until="domcontentloaded")
             time.sleep(2)
             return
         self.log(T(f"Opening page: {name or url}", f"Page khol rahe hain: {name or url}"))
-        self.page.goto(url, wait_until="domcontentloaded")
+        self._goto(url, wait_until="domcontentloaded")
         time.sleep(4)
         # Page par switch (admin ke taur par)
         if self._click_button(["Switch now", "Switch Now", "Switch", "Switch profile"]):
             time.sleep(3)
             self._click_button(["Switch", "Switch now", "Continue"])
             time.sleep(4)
-            self.page.goto(url, wait_until="domcontentloaded")
+            self._goto(url, wait_until="domcontentloaded")
             time.sleep(4)
 
     # ---------- Public upload methods ----------
@@ -6384,7 +6419,7 @@ class Automation:
                     self.log(f"[{acc['name']}] {self.last_error}")
                     return False
             if is_reel:
-                self.page.goto("https://www.facebook.com/reels/create/", wait_until="domcontentloaded")
+                self._goto("https://www.facebook.com/reels/create/", wait_until="domcontentloaded")
             else:
                 self._go_to_page(acc.get("page_name", ""))
             time.sleep(4)
