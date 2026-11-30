@@ -19,6 +19,15 @@ import yt_dlp
 import danish_ai
 from yt_dlp.utils import DownloadCancelled
 
+# Browser jaisa dikhna (TikTok / TikWM programs ko rokte hain). curl_cffi ho to istemal karo.
+try:
+    from curl_cffi import requests as _cffi
+    from yt_dlp.networking.impersonate import ImpersonateTarget as _IT
+    IMPERSONATE = _IT.from_str("chrome")
+except Exception:
+    _cffi = None
+    IMPERSONATE = None
+
 try:
     import imageio_ffmpeg
     FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
@@ -26,7 +35,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.19"
+VERSION = "1.20"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -356,6 +365,8 @@ class Engine:
             "socket_timeout": 30,
             "noplaylist": True,
         }
+        if IMPERSONATE is not None:
+            o["impersonate"] = IMPERSONATE
         b = (s.get("cookies_browser") or "none").lower()
         if b != "none":
             o["cookiesfrombrowser"] = (b,)
@@ -646,7 +657,11 @@ class Engine:
                                                          "Accept": "application/json, text/plain, */*",
                                                          "Referer": "https://www.tikwm.com/"})
                 try:
-                    raw = urllib.request.urlopen(req, timeout=20).read().decode("utf-8", "ignore")
+                    if _cffi is not None:
+                        raw = _cffi.get(q, impersonate="chrome", timeout=20,
+                                        headers={"Referer": "https://www.tikwm.com/"}).text
+                    else:
+                        raw = urllib.request.urlopen(req, timeout=20).read().decode("utf-8", "ignore")
                     try:
                         data = json.loads(raw)
                     except ValueError:

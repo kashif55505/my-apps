@@ -912,7 +912,7 @@ class App(ctk.CTk):
         # an auto update finished while a job was running -> restart as soon as idle
         if self.restart_pending and not self.engine.running:
             v, self.restart_pending = self.restart_pending, None
-            self.log(f"⟳ Restarting to finish update v{v}...")
+            self.log(f"⟳ Restarting (v{v})...")
             self.after(1500, self._restart)
         self.after(1500, self._tick)
 
@@ -1004,7 +1004,24 @@ class App(ctk.CTk):
         self.log("⬆ Checking for updates...")
         threading.Thread(target=self._update_worker, kwargs={"manual": True}, daemon=True).start()
 
+    def _ensure_cffi(self):
+        """TikTok ke liye 'browser jaisa' banne wali library (ek dafa khud install)."""
+        if core.IMPERSONATE is not None or getattr(sys, "frozen", False):
+            return
+        self.log("⬇ Installing browser-mode for TikTok (one time, 1-2 minutes)...")
+        try:
+            r = subprocess.run([self._python(), "-m", "pip", "install", "--upgrade", "yt-dlp[default,curl-cffi]"],
+                               capture_output=True, text=True, creationflags=NO_WINDOW)
+            if r.returncode == 0:
+                self.log("✓ Browser-mode installed. Restarting to use it...")
+                self.restart_pending = core.VERSION
+            else:
+                self.log("✗ Browser-mode install failed: " + (r.stderr or "").strip()[-150:])
+        except Exception as e:
+            self.log(f"✗ Browser-mode install failed: {e}")
+
     def _auto_update_loop(self):
+        self._ensure_cffi()
         time.sleep(20)
         last_app = 0.0
         while True:
@@ -1030,7 +1047,7 @@ class App(ctk.CTk):
         if not manual and time.time() - float(s.get("last_ytdlp_update", 0)) < YTDLP_UPDATE_EVERY:
             return
         try:
-            r = subprocess.run([self._python(), "-m", "pip", "install", "--upgrade", "yt-dlp[default]"],
+            r = subprocess.run([self._python(), "-m", "pip", "install", "--upgrade", "yt-dlp[default,curl-cffi]"],
                                capture_output=True, text=True, creationflags=NO_WINDOW)
             if r.returncode == 0:
                 s["last_ytdlp_update"] = time.time()

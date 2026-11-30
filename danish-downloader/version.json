@@ -1,5 +1,5 @@
 {
-  "version": "1.19",
+  "version": "1.20",
   "files": ["ed25519_min.py", "danish_license.py", "danish.ico", "danish_ai.py", "danish_core.py", "danish_downloader.py"],
-  "notes": "TikTok backup list: time limits, clear log per method, tries @handle from your links."
+  "notes": "Browser-mode (curl_cffi) so TikTok and TikWM stop blocking the list."
 }
