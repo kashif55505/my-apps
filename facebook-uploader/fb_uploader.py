@@ -7102,6 +7102,14 @@ class AccountPanel:
         self.lbl_total.pack(side="left", padx=6)
         ttk.Button(head, text="Select all", command=self._select_all).pack(side="left", padx=2)
         ttk.Button(head, text="Unselect all", command=self._unselect_all).pack(side="left", padx=2)
+        if show_pages:
+            # Bob jaisa: ID par click karte hi us ke pages ki list (dropdown)
+            self.pl_lbl = ttk.Label(head, text=T("Page List", "Page List"), font=("Segoe UI", 11, "bold"))
+            self.pl_lbl.pack(side="left", padx=(16, 4))
+            self.pl_var = tk.StringVar(value="")
+            self.pl_cb = ttk.Combobox(head, textvariable=self.pl_var, width=26, state="readonly", font=("Segoe UI", 11))
+            self.pl_cb.pack(side="left", padx=2)
+            _no_wheel(self.pl_cb)
         if show_delete:
             ttk.Button(head, text="Delete selected", command=self.app._delete_checked).pack(side="left", padx=2)
         if detail:
@@ -7344,6 +7352,13 @@ class AccountPanel:
         if not a:
             return
         pg = a.get("pages") or []
+        try:
+            vals = [a.get("name", "")] + [("✔ " if p.get("enabled") else "    ") + p.get("name", "") for p in pg]
+            self.pl_cb.config(values=vals)
+            self.pl_var.set(vals[0])
+            self.pl_lbl.config(text=f"{len(pg)} Page List")
+        except Exception:
+            pass
         if not pg:
             self.lbl_pages.config(text=T(f"{a['name']}: no pages yet — press 'Detect pages' (or LOGIN with detect on).",
                                          f"{a['name']}: abhi pages nahi — 'Pages dhoondo' dabayein (ya LOGIN detect ke sath)."))
