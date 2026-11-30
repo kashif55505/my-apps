@@ -1,5 +1,5 @@
 {
-  "version": "1.23",
+  "version": "1.23.1",
   "files": ["ed25519_min.py", "danish_license.py", "danish.ico", "danish_ai.py", "danish_core.py", "danish_downloader.py"],
-  "notes": "Browser list uses a copy of your Chrome profile (Danish00) with your TikTok login. Settings in 2 rows."
+  "notes": "Chrome profile Danish00 auto-matches profile 00."
 }

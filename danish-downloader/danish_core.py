@@ -35,7 +35,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.23"
+VERSION = "1.23.1"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -753,6 +753,12 @@ class Engine:
         """Asli Chrome profile (login/cookies) ki copy BASE_DIR/chrome_copy mein. (folder_name, user_data_dir)."""
         profs = self.chrome_profiles()
         pdir = profs.get(name) or next((d for n, d in profs.items() if n.lower() == name.lower()), None)
+        if not pdir:   # "Danish00" -> "00" jaisi profile (naam ka aakhri hissa)
+            cands = [(n, d) for n, d in profs.items() if n and name.lower().endswith(n.lower())]
+            if cands:
+                n, pdir = max(cands, key=lambda x: len(x[0]))
+                self.store.settings["chrome_profile"] = n
+                self.store.save()
         if not pdir:
             raise RuntimeError(f"Chrome profile '{name}' not found. Profiles: {', '.join(profs) or 'none'}")
         src_root = self.chrome_user_data()
