@@ -228,7 +228,7 @@ class LinksDialog(ctk.CTkToplevel):
             return messagebox.showerror(core.APP_NAME, "No links found.", parent=self)
         if not folder:
             return messagebox.showerror(core.APP_NAME, "Please select a folder.", parent=self)
-        self.app.engine.run_async(links=links, links_folder=folder)
+        self.app._user_task(lambda: self.app.engine.run(links=links, links_folder=folder), "Download from Links")
         self.destroy()
 
 
@@ -666,7 +666,8 @@ class App(ctk.CTk):
             pass
         self.configure(fg_color=BG)
         self._set_icon()
-        self.after(300, self._set_icon)      # customtkinter apna icon baad mein lagata hai, us ke baad dobara
+        self.after(300, self._set_icon)
+        self._install_clipboard_menus()      # customtkinter apna icon baad mein lagata hai, us ke baad dobara
 
         self.logq = queue.Queue()
         self.store = core.Store()
@@ -752,6 +753,7 @@ class App(ctk.CTk):
         self.tree.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=10)
         sb.pack(side="right", fill="y", pady=10, padx=(0, 6))
         self.tree.bind("<Double-1>", lambda e: self.edit_src())
+        self.tree.bind("<Button-3>", self._tree_menu)
 
         # settings
         self._log_anchor = ctk.CTkFrame(self, fg_color="transparent", height=0)
@@ -858,6 +860,11 @@ class App(ctk.CTk):
         self.lock_win = None
         if msg == "Owner":
             self.b_lic.pack(side="right", padx=(0, 10))
+        job = self.store.settings.pop("resume_job", None)
+        if job:
+            self.store.save()
+            self.log("▶ Continuing the work from before the update...")
+            self.after(3000, lambda: self.engine.run_async(**job))
         if was:
             self.log(f"🔓 {msg}")
 
@@ -885,6 +892,76 @@ class App(ctk.CTk):
         ctk.CTkLabel(t, text="Please solve the puzzle in the Chrome window.\nDownloading continues by itself after that.",
                      font=(FONT, 13), text_color="#78350F").pack()
         self._toast = t
+
+    # ------------------------------------------------------------ right-click / copy-paste everywhere
+    def _install_clipboard_menus(self):
+        m = tk.Menu(self, tearoff=0, font=(FONT, 11))
+        self._cm = m
+
+        def popup(e):
+            w = e.widget
+            w.focus_set()
+            m.delete(0, "end")
+            ro = str(w.cget("state")) == "disabled" if "state" in w.keys() else False
+            if not ro:
+                m.add_command(label="Cut", command=lambda: w.event_generate("<<Cut>>"))
+            m.add_command(label="Copy", command=lambda: w.event_generate("<<Copy>>"))
+            if not ro:
+                m.add_command(label="Paste", command=lambda: w.event_generate("<<Paste>>"))
+            m.add_separator()
+            m.add_command(label="Select All", command=lambda: self._select_all(w))
+            m.tk_popup(e.x_root, e.y_root)
+            return "break"
+
+        for cls in ("Entry", "Text"):
+            self.bind_class(cls, "<Button-3>", popup, add="+")
+            # Ctrl+C/V/X/A har keyboard layout par (Urdu layout mein bhi)
+            self.bind_class(cls, "<Control-KeyPress>", self._ctrl_keys, add="+")
+
+    @staticmethod
+    def _select_all(w):
+        try:
+            if isinstance(w, tk.Text):
+                w.tag_add("sel", "1.0", "end-1c")
+            else:
+                w.select_range(0, "end")
+                w.icursor("end")
+        except Exception:
+            pass
+
+    def _ctrl_keys(self, e):
+        k = e.keycode
+        if e.keysym.lower() in ("c", "v", "x", "a"):
+            if e.keysym.lower() == "a":
+                self._select_all(e.widget)
+                return "break"
+            return None                                  # English layout: tk khud sambhal leta hai
+        ev = {86: "<<Paste>>", 67: "<<Copy>>", 88: "<<Cut>>"}.get(k)
+        if ev:
+            e.widget.event_generate(ev)
+            return "break"
+        if k == 65:
+            self._select_all(e.widget)
+            return "break"
+
+    def _tree_menu(self, e):
+        row = self.tree.identify_row(e.y)
+        if not row:
+            return
+        if row not in self.tree.selection():
+            self.tree.selection_set(row)
+        src = self.store.get(row)
+        m = tk.Menu(self, tearoff=0, font=(FONT, 11))
+        m.add_command(label="📋  Copy creator link", command=lambda: (self.clipboard_clear(), self.clipboard_append(src["url"])))
+        m.add_command(label="📋  Copy folder path", command=lambda: (self.clipboard_clear(), self.clipboard_append(src["folder"])))
+        m.add_separator()
+        m.add_command(label="📂  Open Folder", command=self.open_folder)
+        m.add_command(label="✎  Edit", command=self.edit_src)
+        m.add_command(label="⚡  Fill Selected", command=self.fill_selected)
+        m.add_command(label="✨  Rename with AI", command=self.rename_ai)
+        m.add_separator()
+        m.add_command(label="🗑  Delete from list", command=self.del_src)
+        m.tk_popup(e.x_root, e.y_root)
 
     def _set_icon(self):
         try:
@@ -1015,18 +1092,39 @@ class App(ctk.CTk):
         if s and os.path.isdir(s[0]["folder"]):
             os.startfile(s[0]["folder"])
 
+    def _user_task(self, fn, label):
+        """Aap ka hukum pehle: chalta kaam roko, aap ka kaam karo, phir pehla kaam wahin se dobara."""
+        def worker():
+            resume = None
+            if self.engine.running:
+                resume = {k: v for k, v in (getattr(self.engine, "current_job", None) or {}).items() if v}
+                self.log(f"⏸ Pausing current work for: {label} (it will continue after).")
+                self.engine.stop()
+                t = time.time()
+                while self.engine.running and time.time() - t < 120:
+                    time.sleep(0.5)
+            try:
+                fn()
+            finally:
+                if resume and not self.engine.locked and not self.restart_pending:
+                    self.log("▶ Continuing the earlier work...")
+                    self.engine.run(**resume)
+                elif resume and self.restart_pending:
+                    self.store.settings["resume_job"] = resume
+                    self.store.save()
+        threading.Thread(target=worker, daemon=True).start()
+
     def check_all(self):
-        self.engine.run_async(force=False)
+        self._user_task(lambda: self.engine.run(force=False), "Check All")
 
     def fill_selected(self):
         s = self.selected()
         if not s:
             return messagebox.showinfo(core.APP_NAME, "Select creators first (hold Ctrl to select multiple).")
-        self.engine.run_async(ids=[x["id"] for x in s], force=True)
+        ids = [x["id"] for x in s]
+        self._user_task(lambda: self.engine.run(ids=ids, force=True), "Fill Selected")
 
     def tt_login(self):
-        if self.engine.running:
-            return messagebox.showinfo(core.APP_NAME, "Wait for the current download to finish (or Stop), then log in.")
         if not messagebox.askyesno(core.APP_NAME, "A Chrome window will open on the TikTok login page.\n\n"
                                    "Log in once (easiest: 'Use QR code' and scan with the TikTok app on your phone).\n"
                                    "You can use any TikTok account — it is only used to see creators' video lists.\n\n"
@@ -1037,7 +1135,7 @@ class App(ctk.CTk):
             ok = self.engine.tiktok_login()
             self.after(0, lambda: (self.b_ttl.configure(text="🔐  TikTok Login ✓" if ok else "🔐  TikTok Login"),
                                    self._sync_prof_box()))
-        threading.Thread(target=work, daemon=True).start()
+        self._user_task(work, "TikTok Login")
 
     def _sync_prof_box(self):
         try:
@@ -1057,17 +1155,15 @@ class App(ctk.CTk):
         if messagebox.askyesno(core.APP_NAME, f"Give new AI names to the videos already in:\n{names}\n\n"
                                f"Only videos whose name is just hashtags (or a number) will be renamed.\n"
                                f"Videos with real names stay the same."):
-            self.engine.run_async(ids=[x["id"] for x in s], rename=True)
+            ids = [x["id"] for x in s]
+            self._user_task(lambda: self.engine.run(ids=ids, rename=True), "Rename with AI")
 
     # ------------------------------------------------------------ updates
     def do_update(self):
-        if self.engine.running:
-            return messagebox.showinfo(core.APP_NAME, "A download is running. Wait for it to finish or click Stop, then update.")
-        live = [v for v in self.engine.status.values() if v.startswith("⬇")]
         if self.updating:
             return
         self.log("⬆ Checking for updates...")
-        threading.Thread(target=self._update_worker, kwargs={"manual": True}, daemon=True).start()
+        self._user_task(lambda: self._update_worker(manual=True), "Check for Updates")
 
     def _ensure_cffi(self):
         """TikTok ke liye 'browser jaisa' banne wali library (ek dafa khud install)."""
@@ -1177,10 +1273,9 @@ class App(ctk.CTk):
                     f.write(data)
                 os.replace(path + ".new", path)
             self.log(f"   ✓ Version v{remote} installed. {info.get('notes', '')}")
+            self.restart_pending = remote        # restart jab koi kaam na chal raha ho (pehla kaam restart ke baad)
             if manual:
-                self.after(0, self._ask_restart, remote)
-            else:
-                self.restart_pending = remote    # restarts automatically when no download is running
+                self.log("⟳ Restarting in a few seconds to use the new version...")
         finally:
             self.updating = False
 

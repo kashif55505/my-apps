@@ -35,7 +35,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.27"
+VERSION = "1.28"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -724,6 +724,7 @@ class Engine:
         """Generator ko alag thread mein chalao; pehli video 'secs' second mein na aaye to chhor do."""
         q = queue.Queue(maxsize=100)
         stop = threading.Event()
+        self._list_stop = stop
 
         def pump():
             try:
@@ -920,10 +921,14 @@ class Engine:
             page.bring_to_front()
         except Exception:
             pass
-        self.log("   🧩 TikTok is showing a puzzle — please solve it in the Chrome window (I'm waiting up to 5 minutes).")
+        self.log("   🧩 TikTok is showing a puzzle — please solve it in the Chrome window (waiting 2 minutes, "
+                 "then I'll skip this creator).")
         self.notify("captcha", "TikTok puzzle — solve it in the Chrome window")
         t0 = time.time()
-        while time.time() - t0 < 300:
+        while time.time() - t0 < 120:
+            if self.stop_event.is_set():
+                self.notify("captcha_done", "")
+                raise RuntimeError("Stopped.")
             page.wait_for_timeout(2000)
             if not self._captcha_on(page):
                 self.log("   ✓ Puzzle solved — continuing.")
@@ -931,7 +936,7 @@ class Engine:
                 page.wait_for_timeout(2500)
                 return
         self.notify("captcha_done", "")
-        raise RuntimeError("TikTok puzzle was not solved in 5 minutes.")
+        raise RuntimeError("TikTok puzzle was not solved in 2 minutes — skipped this creator for now.")
 
     def _browser_entries(self, handle):
         """Asli Chrome/Edge mein profile kholo, scroll karo, video links jama karo (Link Grabber ki tarah).
@@ -975,6 +980,8 @@ class Engine:
                 t0 = time.time()
                 import random
                 while time.time() - t0 < 1500:
+                    if self.stop_event.is_set() or getattr(self, "_list_stop", threading.Event()).is_set():
+                        return                                                   # Stop / kaam poora: browser band
                     page.wait_for_timeout(int(random.uniform(1800, 3200)))      # insaan jaisa, aahista
                     if self._captcha_on(page):
                         self._wait_captcha(ctx, page)
@@ -1073,7 +1080,7 @@ class Engine:
             except ImportError:
                 raise RuntimeError("browser-mode not installed yet (restart the app)")
             h = handles[-1] if len(handles) > 1 else user
-            return self._timed(lambda: self._browser_entries(h), 480, "Browser")
+            return self._timed(lambda: self._browser_entries(h), 300, "Browser")
 
         ways = {"profile": via_profile, "browser": via_browser, "tikwm": via_tikwm, "secuid": via_secuid}
         names = {"profile": "TikTok profile", "browser": "your Chrome/Edge", "tikwm": "TikWM (backup)",
@@ -1508,6 +1515,7 @@ class Engine:
             self.log("⏳ A job is already running, please wait.")
             return
         self.running = True
+        self.current_job = {"ids": ids, "force": force, "links": links, "links_folder": links_folder, "rename": rename}
         self.stop_event.clear()
         self.on_change()
         try:
