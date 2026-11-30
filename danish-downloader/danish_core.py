@@ -4,6 +4,7 @@ Danish Downloader - core engine (GUI ke baghair).
 Saara download, naam rakhne, stock check aur "kahan tak download hua" yaad rakhne ka kaam yahan hota hai.
 """
 import os
+import queue
 import re
 import sys
 import json
@@ -25,7 +26,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.18"
+VERSION = "1.19"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -634,16 +635,22 @@ class Engine:
         while True:
             q = f"https://www.tikwm.com/api/user/posts?unique_id=@{user}&count=35&cursor={cursor}"
             data = None
-            for attempt in range(6):
+            for attempt in range(3):
                 with self._tikwm_lock:
                     wait = 1.2 - (time.time() - self._tikwm_last[0])
                     if wait > 0:
                         time.sleep(wait)
                     self._tikwm_last[0] = time.time()
                 req = urllib.request.Request(q, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                                                         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"})
+                                                         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+                                                         "Accept": "application/json, text/plain, */*",
+                                                         "Referer": "https://www.tikwm.com/"})
                 try:
-                    data = json.loads(urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "ignore"))
+                    raw = urllib.request.urlopen(req, timeout=20).read().decode("utf-8", "ignore")
+                    try:
+                        data = json.loads(raw)
+                    except ValueError:
+                        data = {"code": -1, "msg": "not JSON (blocked?): " + raw[:80].replace("\n", " ")}
                 except Exception as e:
                     data = {"code": -1, "msg": str(e)}
                 if data.get("code") == 0:
@@ -661,28 +668,73 @@ class Engine:
                 return
             cursor = d.get("cursor")
 
+    def _timed(self, gen_fn, secs, label):
+        """Generator ko alag thread mein chalao; pehli video 'secs' second mein na aaye to chhor do."""
+        q = queue.Queue(maxsize=100)
+        stop = threading.Event()
+
+        def pump():
+            try:
+                for x in gen_fn():
+                    if stop.is_set():
+                        return
+                    q.put(("item", x))
+                q.put(("end", None))
+            except Exception as e:
+                q.put(("err", e))
+        threading.Thread(target=pump, daemon=True).start()
+        try:
+            kind, val = q.get(timeout=secs)
+        except queue.Empty:
+            stop.set()
+            raise TimeoutError(f"no answer in {secs}s")
+        if kind == "err":
+            raise val
+        if kind == "end":
+            raise EmptyList("returned no videos")
+
+        def chain():
+            yield val
+            while True:
+                k, v = q.get()
+                if k == "item":
+                    yield v
+                elif k == "err":
+                    raise v
+                else:
+                    return
+        return chain()
+
     def _iter_with_fallback(self, src, url):
-        """TikTok list ke 3 raste: (1) TikTok profile, (2) TikWM backup (bina login),
-        (3) creator ID se TikTok list. Jo rasta chale, agli baar wahi pehle."""
+        """TikTok list ke raste: (1) TikTok profile, (2) TikWM backup (bina login),
+        (3) creator ID se TikTok list. Har raste ki waqt ki had; har nateeja log mein."""
         is_tt = "tiktok.com/@" in url.lower()
         if not is_tt:
             return self._open(url)
         user = (re.search(r"tiktok\.com/@([\w.-]+)", url) or [None, ""])[1]
-        tried = []
+        handles = [user]
+        for k in ("start_link", "end_link", "sample_link"):
+            m = re.search(r"tiktok\.com/@([\w.-]+)/", src.get(k) or "")
+            if m and m.group(1) not in handles and not m.group(1).startswith("MS4w"):
+                handles.append(m.group(1))
+        if len(handles) > 1:
+            self.log(f"   ℹ Your links use @{handles[1]} but the profile link is @{user} — trying both.")
 
         def via_profile():
-            return self._open(url)
+            return self._timed(lambda: self.iter_entries(url), 60, "TikTok profile")
 
         def via_tikwm():
-            it = iter(self._tikwm_entries(user))
-            first = next(it, None)
-            if first is None:
-                raise EmptyList("TikWM returned no videos")
-
-            def chain():
-                yield first
-                yield from it
-            return chain()
+            err = None
+            for h in handles:
+                try:
+                    it = self._timed(lambda h=h: self._tikwm_entries(h), 60, f"TikWM @{h}")
+                    if h != user:
+                        self.log(f"   ℹ Found the creator as @{h} — consider fixing the profile link.")
+                    return it
+                except Exception as e:
+                    err = e
+                    self.log(f"   ✗ TikWM @{h}: {str(e)[:150]}")
+            raise err
 
         def via_secuid():
             sid = src.get("tiktok_secuid")
@@ -691,7 +743,8 @@ class Engine:
                 for l in [l.strip() for l in links if l and "/video/" in l]:
                     try:
                         sid = self._secuid_from_video(l)
-                    except Exception:
+                    except Exception as e:
+                        self.log(f"   ✗ Creator ID from video: {str(e)[:120]}")
                         sid = ""
                     if sid:
                         with self.store.lock:
@@ -699,10 +752,11 @@ class Engine:
                         self.store.save()
                         break
             if not sid:
-                raise EmptyList("no creator ID")
-            return self._open("tiktokuser:" + sid)
+                raise EmptyList("no video link to find the creator ID (add Start/Last link)")
+            return self._timed(lambda: self.iter_entries("tiktokuser:" + sid), 120, "Creator ID list")
 
         ways = {"profile": via_profile, "tikwm": via_tikwm, "secuid": via_secuid}
+        names = {"profile": "TikTok profile", "tikwm": "TikWM (backup)", "secuid": "creator ID"}
         order = ["profile", "tikwm", "secuid"]
         pref = src.get("list_via")
         if pref in order:
@@ -710,19 +764,20 @@ class Engine:
             order.insert(0, pref)
         last = None
         for w in order:
+            self.set_status(src, f"Fetching list via {names[w]}...")
             try:
                 it = ways[w]()
                 if w != "profile":
-                    self.log(f"   ✓ Got the video list via {'TikWM (backup, no login)' if w == 'tikwm' else 'creator ID'}.")
+                    self.log(f"   ✓ Got the video list via {names[w]}.")
                 if src.get("list_via") != w:
                     src["list_via"] = w
                     self.store.save()
                 return it
             except Exception as e:
                 last = e
-                tried.append(w)
-                if w == "profile":
-                    self.log("   TikTok refused the profile page — trying backup ways...")
+                msg = str(e).replace("ERROR: ", "").strip().splitlines()[0][:150] if str(e) else type(e).__name__
+                if w != "tikwm":
+                    self.log(f"   ✗ {names[w]}: {msg}")
         raise last
 
     @staticmethod
