@@ -35,7 +35,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.20"
+VERSION = "1.21"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -709,16 +709,69 @@ class Engine:
             raise EmptyList("returned no videos")
 
         def chain():
-            yield val
-            while True:
-                k, v = q.get()
-                if k == "item":
-                    yield v
-                elif k == "err":
-                    raise v
-                else:
-                    return
+            try:
+                yield val
+                while True:
+                    k, v = q.get()
+                    if k == "item":
+                        yield v
+                    elif k == "err":
+                        raise v
+                    else:
+                        return
+            finally:
+                stop.set()                  # kaam poora: peeche wala thread (browser) band ho jaye
+                try:
+                    while True:
+                        q.get_nowait()
+                except queue.Empty:
+                    pass
         return chain()
+
+    def _browser_entries(self, handle):
+        """Asli Chrome/Edge mein profile kholo, scroll karo, video links jama karo (Link Grabber ki tarah)."""
+        from playwright.sync_api import sync_playwright
+        url = f"https://www.tiktok.com/@{handle}"
+        seen = set()
+        with sync_playwright() as pw:
+            br = None
+            err = None
+            for ch in ("chrome", "msedge"):
+                try:
+                    br = pw.chromium.launch(channel=ch, headless=False, args=[
+                        "--window-position=-2400,0", "--window-size=1200,900",
+                        "--disable-blink-features=AutomationControlled", "--mute-audio"])
+                    break
+                except Exception as e:
+                    err = e
+            if br is None:
+                raise RuntimeError(f"Chrome/Edge not found: {err}")
+            try:
+                ctx = br.new_context(locale="en-US", viewport={"width": 1200, "height": 900})
+                page = ctx.new_page()
+                page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                idle = 0
+                t0 = time.time()
+                while idle < 8 and time.time() - t0 < 900:
+                    page.wait_for_timeout(1500)
+                    hrefs = page.eval_on_selector_all('a[href*="/video/"], a[href*="/photo/"]',
+                                                      "els => els.map(e => e.href)")
+                    new = 0
+                    for h in hrefs:
+                        m = re.search(r"/(?:video|photo)/(\d+)", h)
+                        if m and m.group(1) not in seen:
+                            seen.add(m.group(1))
+                            new += 1
+                            yield {"id": m.group(1), "url": h.split("?")[0]}
+                    idle = 0 if new else idle + 1
+                    if not seen and time.time() - t0 > 40:
+                        raise RuntimeError("TikTok page showed no videos (captcha or blocked)")
+                    page.mouse.wheel(0, 2500)
+            finally:
+                try:
+                    br.close()
+                except Exception:
+                    pass
 
     def _iter_with_fallback(self, src, url):
         """TikTok list ke raste: (1) TikTok profile, (2) TikWM backup (bina login),
@@ -770,9 +823,18 @@ class Engine:
                 raise EmptyList("no video link to find the creator ID (add Start/Last link)")
             return self._timed(lambda: self.iter_entries("tiktokuser:" + sid), 120, "Creator ID list")
 
-        ways = {"profile": via_profile, "tikwm": via_tikwm, "secuid": via_secuid}
-        names = {"profile": "TikTok profile", "tikwm": "TikWM (backup)", "secuid": "creator ID"}
-        order = ["profile", "tikwm", "secuid"]
+        def via_browser():
+            try:
+                import playwright  # noqa
+            except ImportError:
+                raise RuntimeError("browser-mode not installed yet (restart the app)")
+            h = handles[-1] if len(handles) > 1 else user
+            return self._timed(lambda: self._browser_entries(h), 90, "Browser")
+
+        ways = {"profile": via_profile, "browser": via_browser, "tikwm": via_tikwm, "secuid": via_secuid}
+        names = {"profile": "TikTok profile", "browser": "your Chrome/Edge (hidden)", "tikwm": "TikWM (backup)",
+                 "secuid": "creator ID"}
+        order = ["profile", "browser", "tikwm", "secuid"]
         pref = src.get("list_via")
         if pref in order:
             order.remove(pref)

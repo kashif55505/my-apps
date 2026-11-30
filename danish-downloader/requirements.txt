@@ -1,3 +1,4 @@
 yt-dlp[default,curl-cffi]
 customtkinter
 imageio-ffmpeg
+playwright

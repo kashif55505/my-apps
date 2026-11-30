@@ -1006,11 +1006,17 @@ class App(ctk.CTk):
 
     def _ensure_cffi(self):
         """TikTok ke liye 'browser jaisa' banne wali library (ek dafa khud install)."""
-        if core.IMPERSONATE is not None or getattr(sys, "frozen", False):
+        try:
+            import playwright  # noqa
+            has_pw = True
+        except ImportError:
+            has_pw = False
+        if (core.IMPERSONATE is not None and has_pw) or getattr(sys, "frozen", False):
             return
         self.log("⬇ Installing browser-mode for TikTok (one time, 1-2 minutes)...")
         try:
-            r = subprocess.run([self._python(), "-m", "pip", "install", "--upgrade", "yt-dlp[default,curl-cffi]"],
+            r = subprocess.run([self._python(), "-m", "pip", "install", "--upgrade", "yt-dlp[default,curl-cffi]",
+                                "playwright"],
                                capture_output=True, text=True, creationflags=NO_WINDOW)
             if r.returncode == 0:
                 self.log("✓ Browser-mode installed. Restarting to use it...")
