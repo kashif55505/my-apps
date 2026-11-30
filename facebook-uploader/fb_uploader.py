@@ -375,6 +375,13 @@ def add_account(name, email, password, page_name, proxy="", ix_profile="", folde
     old = next((a for a in accounts if a.get("id") == acc_id), {})
     pos = next((i for i, a in enumerate(accounts) if a.get("id") == acc_id), None)   # apni jagah par rahe
     accounts = [a for a in accounts if a.get("id") != acc_id]
+    if not old and acc_id:
+        # pehle se bani khaali browser row ho to nayi ID usi mein (usi jagah, usi profile ke sath)
+        k = next((i for i, a in enumerate(accounts) if a.get("empty")), None)
+        if k is not None:
+            blank = accounts.pop(k)
+            pos = k
+            old = {"profile": blank.get("profile", "")}
     ix_profile = ix_profile or old.get("ix_profile", "")
     rec = {
         "id": acc_id,
@@ -7220,7 +7227,7 @@ class AccountPanel:
         F = ("Segoe UI", 11)
 
         def mk(parent=None):
-            return tk.Menu(parent or self.tree, tearoff=0, font=F, bg="#f3f5f9", fg="#111",
+            return tk.Menu(parent or self.tree, tearoff=0, font=F, bg="#ffffff", fg="#111111",
                            activebackground="#2d7de0", activeforeground="white")
         m = mk()
 
@@ -7444,7 +7451,7 @@ class AccountPanel:
             pass
 
     def checked_accounts(self):
-        by_id = {a["id"]: a for a in load_accounts()}
+        by_id = {a["id"]: a for a in load_accounts() if not a.get("empty")}
         return [by_id[i] for i in self.checked if i in by_id]
 
     def _start(self):
@@ -9193,7 +9200,7 @@ class ProUIMixin:
             return
         tv = v["tv"]
         F = ("Segoe UI", 11)
-        m = tk.Menu(tv, tearoff=0, font=F, bg="#f3f5f9", fg="#111", activebackground="#2d7de0", activeforeground="white")
+        m = tk.Menu(tv, tearoff=0, font=F, bg="#ffffff", fg="#111111", activebackground="#2d7de0", activeforeground="white")
 
         def sel(on):
             (self._lv_checked.add if on else self._lv_checked.discard)(row[0]); self._logs_refresh()
@@ -10734,8 +10741,8 @@ class LVTable(tk.Frame):
 class EditMenuMixin:
     def _install_edit_menu(self):
         """Har khaane mein right-click: Cut / Copy / Paste / Select all (Ctrl+V ki zaroorat nahi)."""
-        m = tk.Menu(self, tearoff=0, bg="#16213a", fg="#e6edf7", activebackground="#22c3e6",
-                    activeforeground="#0b1220", font=("Segoe UI", 11))
+        m = tk.Menu(self, tearoff=0, bg="#ffffff", fg="#111111", activebackground="#2d7de0",
+                    activeforeground="white", font=("Segoe UI", 11))
         self._edit_menu = m
         self._edit_target = None
 
@@ -10796,6 +10803,15 @@ class EditMenuMixin:
 class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     def __init__(self):
         super().__init__()
+        # Bob jaisa: har right-click menu safaid, saaf aur professional
+        for k, v_ in (("*Menu.background", "#ffffff"), ("*Menu.foreground", "#111111"),
+                      ("*Menu.activeBackground", "#2d7de0"), ("*Menu.activeForeground", "#ffffff"),
+                      ("*Menu.font", "{Segoe UI} 11"), ("*Menu.relief", "flat"), ("*Menu.borderWidth", "1"),
+                      ("*Menu.activeBorderWidth", "0")):
+            try:
+                self.option_add(k, v_)
+            except Exception:
+                pass
         self.title("DK Facebook Uploader")
         self.geometry("1240x720")
         try:
@@ -11025,11 +11041,6 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._build_ipf_controls(lb)
         self._build_show_browser_controls(lb)
         ttk.Button(lb, text="Pages", style="Green.TButton", command=self._page_manager).pack(side="left", padx=(8, 0))
-        lm = ttk.Frame(lg); lm.pack(fill="x", padx=8, pady=3)
-        ttk.Button(lm, text=T("Check status + monetization", "Status + monetization check"),
-                   command=lambda: self._status_selected(False)).pack(side="left")
-        ttk.Button(lm, text=T("Professional mode ON", "Professional mode ON"),
-                   command=lambda: self._status_selected(True)).pack(side="left", padx=4)
 
         form = ttk.LabelFrame(left, text=T("Add / edit ID", "ID add / edit karein"))
         self.a_form = form
@@ -11563,8 +11574,21 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             pass
 
     def _create_profiles(self):
+        """Khaali browser profiles = Accounts mein khaali rows (ID baad mein import par khud inhi mein bharti hai)."""
         n = self._iv(self.prof_n.get()) or 1
+        before = set(profiles_list())
         profiles_create(n); self._refresh_profiles_cb()
+        new = [p for p in profiles_list() if p not in before]
+        accs = load_accounts()
+        used = {a.get("profile") for a in accs if a.get("profile")}
+        for pname in new:
+            if pname in used:
+                continue
+            accs.append({"id": f"empty:{pname}", "empty": True, "name": "", "email": "", "password": "",
+                         "page_name": "", "proxy": "", "ix_profile": "", "folder": "", "twofa": "", "ld_index": "",
+                         "profile": pname, "status": "Empty", "created": _now_str()[:16]})
+        save_accounts(accs)
+        self._refresh_all_panels()
         self.log_q.put(T(f"{n} browser profile(s) created. Total: {len(profiles_list())}",
                          f"{n} browser profile ban gaye. Kul: {len(profiles_list())}"))
 
