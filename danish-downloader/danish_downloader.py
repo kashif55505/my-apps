@@ -782,6 +782,9 @@ class App(ctk.CTk):
         self.v_photos = tk.BooleanVar(value=s.get("photos", True))
         ctk.CTkSwitch(sf, text="Photos", variable=self.v_photos, progress_color=GREEN, font=(FONT, 12),
                       width=60, command=self.save_settings).pack(side="left", padx=(12, 0))
+        self.v_showbr = tk.BooleanVar(value=s.get("show_browser", True))
+        ctk.CTkSwitch(sf, text="Show browser", variable=self.v_showbr, progress_color=GREEN, font=(FONT, 12),
+                      width=60, command=self.save_settings).pack(side="left", padx=(12, 0))
         lab("|   Cookies")
         self.o_ck = ctk.CTkOptionMenu(sf, values=["none", "firefox", "edge", "chrome", "brave", "opera"], width=100,
                                       fg_color=SEC, button_color=ACCENT, button_hover_color=ACCENT_H, text_color=SEC_TEXT,
@@ -1151,6 +1154,7 @@ class App(ctk.CTk):
         s["cookies_browser"] = self.o_ck.get()
         s["quality"] = self.o_q.get()
         s["photos"] = bool(self.v_photos.get())
+        s["show_browser"] = bool(self.v_showbr.get())
         try:
             s["max_mb"] = max(float(self.e_mb.get()), 0)
         except ValueError:

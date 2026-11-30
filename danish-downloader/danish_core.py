@@ -35,7 +35,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.21"
+VERSION = "1.22"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -74,6 +74,7 @@ DEFAULT_SETTINGS = {
     "ai_paid": False,
     "max_mb": 40,
     "photos": True,
+    "show_browser": True,
 }
 
 DEFAULT_SOURCE = {
@@ -729,31 +730,42 @@ class Engine:
         return chain()
 
     def _browser_entries(self, handle):
-        """Asli Chrome/Edge mein profile kholo, scroll karo, video links jama karo (Link Grabber ki tarah)."""
+        """Asli Chrome/Edge mein profile kholo, scroll karo, video links jama karo (Link Grabber ki tarah).
+        Browser ki apni profile (cookies) BASE_DIR/browser_profile mein rehti hai."""
         from playwright.sync_api import sync_playwright
         url = f"https://www.tiktok.com/@{handle}"
+        show = bool(self.store.settings.get("show_browser", True))
+        prof = os.path.join(BASE_DIR, "browser_profile")
         seen = set()
         with sync_playwright() as pw:
-            br = None
+            ctx = None
             err = None
+            args = ["--disable-blink-features=AutomationControlled", "--mute-audio", "--window-size=1100,900"]
+            if not show:
+                args.append("--window-position=-2400,0")
             for ch in ("chrome", "msedge"):
                 try:
-                    br = pw.chromium.launch(channel=ch, headless=False, args=[
-                        "--window-position=-2400,0", "--window-size=1200,900",
-                        "--disable-blink-features=AutomationControlled", "--mute-audio"])
+                    ctx = pw.chromium.launch_persistent_context(prof, channel=ch, headless=False, args=args,
+                                                                locale="en-US", viewport={"width": 1100, "height": 850},
+                                                                ignore_default_args=["--enable-automation"])
                     break
                 except Exception as e:
                     err = e
-            if br is None:
-                raise RuntimeError(f"Chrome/Edge not found: {err}")
+            if ctx is None:
+                raise RuntimeError(f"Chrome/Edge could not start: {str(err)[:120]}")
             try:
-                ctx = br.new_context(locale="en-US", viewport={"width": 1200, "height": 900})
-                page = ctx.new_page()
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
                 page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                if show:
+                    self.log("   ℹ A Chrome window opened. If TikTok shows a captcha or 'Continue', solve it there.")
                 idle = 0
                 t0 = time.time()
-                while idle < 8 and time.time() - t0 < 900:
+                while time.time() - t0 < 900:
                     page.wait_for_timeout(1500)
+                    try:
+                        page.keyboard.press("Escape")         # login popup band
+                    except Exception:
+                        pass
                     hrefs = page.eval_on_selector_all('a[href*="/video/"], a[href*="/photo/"]',
                                                       "els => els.map(e => e.href)")
                     new = 0
@@ -763,13 +775,17 @@ class Engine:
                             seen.add(m.group(1))
                             new += 1
                             yield {"id": m.group(1), "url": h.split("?")[0]}
-                    idle = 0 if new else idle + 1
-                    if not seen and time.time() - t0 > 40:
-                        raise RuntimeError("TikTok page showed no videos (captcha or blocked)")
+                    if seen:
+                        idle = 0 if new else idle + 1
+                        if idle >= 10:                          # neeche tak pahunch gaye
+                            return
+                    elif time.time() - t0 > (150 if show else 45):
+                        raise RuntimeError("TikTok page showed no videos (captcha / blocked). "
+                                           "Turn ON 'Show browser' in settings and solve it in the window.")
                     page.mouse.wheel(0, 2500)
             finally:
                 try:
-                    br.close()
+                    ctx.close()
                 except Exception:
                     pass
 
@@ -829,10 +845,10 @@ class Engine:
             except ImportError:
                 raise RuntimeError("browser-mode not installed yet (restart the app)")
             h = handles[-1] if len(handles) > 1 else user
-            return self._timed(lambda: self._browser_entries(h), 90, "Browser")
+            return self._timed(lambda: self._browser_entries(h), 180, "Browser")
 
         ways = {"profile": via_profile, "browser": via_browser, "tikwm": via_tikwm, "secuid": via_secuid}
-        names = {"profile": "TikTok profile", "browser": "your Chrome/Edge (hidden)", "tikwm": "TikWM (backup)",
+        names = {"profile": "TikTok profile", "browser": "your Chrome/Edge", "tikwm": "TikWM (backup)",
                  "secuid": "creator ID"}
         order = ["profile", "browser", "tikwm", "secuid"]
         pref = src.get("list_via")
