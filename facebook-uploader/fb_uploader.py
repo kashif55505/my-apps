@@ -12978,11 +12978,21 @@ downloads and replaces itself, then restarts. No manual download needed.
                     log(T(f"[{account['name']}] {page}: page folder missing or empty — skipped (no other videos used).",
                           f"[{account['name']}] {page}: page ka folder nahi / khaali — skip (doosri videos NAHI lagayi)."))
                     continue
+                if remaining_daily <= 0:
+                    lim = get_page_daily_limit(page)
+                    msg = T(f"Daily limit reached ({lim}/day already posted today) — skipped",
+                            f"Daily limit poori ({lim}/din aaj post ho chuki) — skip")
+                    log(f"[{account['name']}] {page}: {msg}")
+                    post_log_add(page, False, "0|0", len(pf), msg, account["id"], "Browser", activity=cfg.get("activity", ""))
+                    continue
+                n_total, n_done = 0, 0
                 for path in (pf if tgt.get("name") else (pf or files)):
                     if not os.path.exists(path):
                         continue
+                    n_total += 1
                     h = file_hash(path)
                     if not allow_dup and (is_uploaded(page, h) or h in seen):
+                        n_done += 1
                         continue
                     seen.add(h); todo.append((path, h))
                     if cfg.get("per_page") and len(todo) >= cfg["per_page"]:
@@ -12991,7 +13001,10 @@ downloads and replaces itself, then restarts. No manual download needed.
                         log(T(f"[{account['name']}] page daily limit reached.", f"[{account['name']}] page daily limit poori."))
                         break
                 if not todo:
-                    log(T(f"[{account['name']}] no new file / daily limit.", f"[{account['name']}] koi nayi file nahi / daily limit."))
+                    msg = T(f"No new video — all {n_total} video(s) in the folder are already posted. Fetch new videos (Content Sources).",
+                            f"Koi nayi video nahi — folder ki saari {n_total} video(s) pehle post ho chuki. Content Sources se nayi videos Fetch karein.")
+                    log(f"[{account['name']}] {page}: {msg}")
+                    post_log_add(page, False, "0|0", 0, msg, account["id"], "Browser", activity=cfg.get("activity", ""))
                     continue
 
                 rotation = max(1, cfg.get("rotation", 1))
