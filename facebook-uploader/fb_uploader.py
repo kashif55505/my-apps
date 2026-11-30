@@ -11054,7 +11054,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.a_proxy = self._row(form, T("Proxy (optional):", "Proxy (optional):"))
         self.a_twofa = self._row(form, T("2FA secret key (optional):", "2FA secret key (optional):"))
         self.a_uid = self._row(form, "UID:")
-        pr_ = ttk.Frame(form); pr_.pack(fill="x", padx=8, pady=3)
+        pr_ = ttk.Frame(form)          # chhupa — profile table mein nazar aata hai (Danish)
         ttk.Label(pr_, text=T("Browser profile:", "Browser profile:"), width=18).pack(side="left")
         self.a_profile = tk.StringVar()
         self.a_profile_cb = ttk.Combobox(pr_, textvariable=self.a_profile, width=24, state="readonly")
@@ -11070,7 +11070,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.a_folder = tk.StringVar()
         self.a_video_list = tk.Listbox(form, height=1, width=1)        # chhupa (pack nahi)
 
-        dr = ttk.Frame(form); dr.pack(fill="x", padx=8, pady=3)
+        dr = ttk.Frame(form)           # chhupa — daily videos Posting mein set hoti hain (Danish)
         ttk.Label(dr, text=T("DAILY max videos for this page (0=unlimited):", "Is page par DAILY max videos (0=unlimited):")).pack(side="left")
         self.a_daily = tk.StringVar(value="0")
         tk.Spinbox(dr, from_=0, to=1000, textvariable=self.a_daily, width=6).pack(side="left", padx=4)
@@ -11381,7 +11381,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             v = tk.StringVar(value=a.get(key, "") or "")
             ttk.Entry(r, textvariable=v, width=42, show=show).pack(side="left", fill="x", expand=True)
             vars_[key] = v
-        r = ttk.Frame(fr); r.pack(fill="x", pady=3)
+        r = ttk.Frame(fr)              # chhupa (Danish)
         ttk.Label(r, text=T("Browser profile:", "Browser profile:"), width=16).pack(side="left")
         pv = tk.StringVar(value=a.get("profile", "") or "")
         pcb = ttk.Combobox(r, textvariable=pv, values=list(self.a_profile_cb.cget("values") or []), width=40, state="readonly")
