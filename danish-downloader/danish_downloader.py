@@ -678,6 +678,8 @@ class App(ctk.CTk):
         self.refresh()
         self.after(200, self._drain_log)
         self.after(1500, self._tick)
+        self.engine.notify = lambda kind, msg: self.after(0, lambda: self._notify(kind, msg))
+        self._toast = None
         self.engine.locked = True
         self.lock_win = None
         self.lic_text = ""
@@ -858,6 +860,31 @@ class App(ctk.CTk):
             self.b_lic.pack(side="right", padx=(0, 10))
         if was:
             self.log(f"🔓 {msg}")
+
+    def _notify(self, kind, msg):
+        """Puzzle aaye to awaaz + upar rehne wala popup; hal hone par khud band."""
+        if kind == "captcha_done":
+            if self._toast is not None and self._toast.winfo_exists():
+                self._toast.destroy()
+            self._toast = None
+            return
+        try:
+            import winsound
+            for _ in range(3):
+                winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+        except Exception:
+            self.bell()
+        if self._toast is not None and self._toast.winfo_exists():
+            return
+        t = ctk.CTkToplevel(self)
+        t.title("Danish Downloader")
+        t.geometry("460x170+60+60")
+        t.configure(fg_color="#FEF3C7")
+        t.attributes("-topmost", True)
+        ctk.CTkLabel(t, text="🧩  TikTok puzzle", font=(FONT, 20, "bold"), text_color="#92400E").pack(pady=(20, 6))
+        ctk.CTkLabel(t, text="Please solve the puzzle in the Chrome window.\nDownloading continues by itself after that.",
+                     font=(FONT, 13), text_color="#78350F").pack()
+        self._toast = t
 
     def _set_icon(self):
         try:

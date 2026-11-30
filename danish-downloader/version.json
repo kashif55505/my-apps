@@ -1,5 +1,5 @@
 {
-  "version": "1.26",
+  "version": "1.27",
   "files": ["ed25519_min.py", "danish_license.py", "danish.ico", "danish_ai.py", "danish_core.py", "danish_downloader.py"],
-  "notes": "Fix 403 on video downloads after TikTok login; deeper scrolling; Spanish names for Spanish creators."
+  "notes": "TikTok puzzle: beep + popup + brings Chrome to front, waits for you; slower human-like scrolling."
 }

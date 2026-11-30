@@ -35,7 +35,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.26"
+VERSION = "1.27"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -377,6 +377,7 @@ class Engine:
         self.running = False
         self._recent = {}
         self._plocks = {}
+        self.notify = lambda kind, msg: None      # GUI isay set karta hai (awaaz + popup)
 
     def _recent_names(self, folder):
         try:
@@ -899,6 +900,39 @@ class Engine:
             self.log(f"✗ TikTok login: {str(e)[:160]}")
             return False
 
+    _CAPTCHA_SEL = ('[id*="captcha" i], [class*="captcha" i], iframe[src*="captcha" i], '
+                    '[class*="secsdk" i], [id*="verify-bar" i]')
+
+    def _captcha_on(self, page):
+        try:
+            return any(el.is_visible() for el in page.query_selector_all(self._CAPTCHA_SEL)[:20])
+        except Exception:
+            return False
+
+    def _wait_captcha(self, ctx, page):
+        """TikTok ka puzzle: window saamne lao, awaaz/popup do, insaan ke hal karne ka intezar karo."""
+        try:
+            cdp = ctx.new_cdp_session(page)
+            win = cdp.send("Browser.getWindowForTarget")
+            cdp.send("Browser.setWindowBounds", {"windowId": win["windowId"], "bounds": {"windowState": "normal"}})
+            cdp.send("Browser.setWindowBounds", {"windowId": win["windowId"],
+                                                 "bounds": {"left": 120, "top": 80, "width": 1100, "height": 900}})
+            page.bring_to_front()
+        except Exception:
+            pass
+        self.log("   🧩 TikTok is showing a puzzle — please solve it in the Chrome window (I'm waiting up to 5 minutes).")
+        self.notify("captcha", "TikTok puzzle — solve it in the Chrome window")
+        t0 = time.time()
+        while time.time() - t0 < 300:
+            page.wait_for_timeout(2000)
+            if not self._captcha_on(page):
+                self.log("   ✓ Puzzle solved — continuing.")
+                self.notify("captcha_done", "")
+                page.wait_for_timeout(2500)
+                return
+        self.notify("captcha_done", "")
+        raise RuntimeError("TikTok puzzle was not solved in 5 minutes.")
+
     def _browser_entries(self, handle):
         """Asli Chrome/Edge mein profile kholo, scroll karo, video links jama karo (Link Grabber ki tarah).
         Browser ki apni profile (cookies) BASE_DIR/browser_profile mein rehti hai."""
@@ -939,8 +973,12 @@ class Engine:
                     self.log("   ℹ A Chrome window opened. If TikTok shows a captcha or 'Continue', solve it there.")
                 idle = 0
                 t0 = time.time()
-                while time.time() - t0 < 900:
-                    page.wait_for_timeout(1500)
+                import random
+                while time.time() - t0 < 1500:
+                    page.wait_for_timeout(int(random.uniform(1800, 3200)))      # insaan jaisa, aahista
+                    if self._captcha_on(page):
+                        self._wait_captcha(ctx, page)
+                        t0 = time.time() - 5                                     # puzzle ka waqt na gino
                     try:
                         page.keyboard.press("Escape")         # login popup band
                     except Exception:
@@ -1035,7 +1073,7 @@ class Engine:
             except ImportError:
                 raise RuntimeError("browser-mode not installed yet (restart the app)")
             h = handles[-1] if len(handles) > 1 else user
-            return self._timed(lambda: self._browser_entries(h), 180, "Browser")
+            return self._timed(lambda: self._browser_entries(h), 480, "Browser")
 
         ways = {"profile": via_profile, "browser": via_browser, "tikwm": via_tikwm, "secuid": via_secuid}
         names = {"profile": "TikTok profile", "browser": "your Chrome/Edge", "tikwm": "TikWM (backup)",
