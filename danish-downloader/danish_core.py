@@ -35,7 +35,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.23.1"
+VERSION = "1.24"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -219,6 +219,38 @@ def is_hashtag_only(text):
 def is_numbered_name(stem, folder):
     fname = os.path.basename(os.path.normpath(folder))
     return bool(re.fullmatch(r"\d+ " + re.escape(fname) + r"( \(\d+\))?", stem.strip(), re.I))
+
+
+def _name_words(stem):
+    t = re.sub(r"\(\d+\)\s*$", "", stem)            # " (2)" hatao
+    t = HASHTAG_RE.sub(" ", t).lower()
+    return re.findall(r"[^\W_]+", t)
+
+
+def duplicate_names(folder, files):
+    """Ek jaisa naam, ya shuru ke 3-4 lafz ek jaise: har group mein sab se purani rehne do, baqi lautao."""
+    groups = {}
+    for f in files:
+        w = _name_words(os.path.splitext(f)[0])
+        if not w:
+            continue
+        keys = {"full:" + " ".join(w)}
+        if len(w) >= 3:
+            keys.add("start:" + " ".join(w[:min(4, len(w))]))
+            keys.add("start3:" + " ".join(w[:3]))
+        for k in keys:
+            groups.setdefault(k, []).append(f)
+    out = set()
+    for k, fs in groups.items():
+        fs = sorted(set(fs), key=lambda x: os.path.getmtime(os.path.join(folder, x)))
+        if len(fs) > 1:
+            out.update(fs[1:])                      # pehli (purani) waisi hi
+    keep = set()
+    for k, fs in groups.items():                     # har group ki pehli kabhi na badle
+        fs = sorted(set(fs), key=lambda x: os.path.getmtime(os.path.join(folder, x)))
+        if len(fs) > 1 and not (set(fs) & keep):
+            keep.add(fs[0])
+    return sorted(out - keep)
 
 
 def unique_path(folder, name, ext):
@@ -1269,10 +1301,12 @@ class Engine:
         files = sorted(f for f in os.listdir(folder)
                        if os.path.splitext(f)[1].lower() in VIDEO_EXTS and os.path.isfile(os.path.join(folder, f)))
         done_set = set(src.get("ai_renamed", []))
-        todo = [f for f in files if f not in done_set and
+        base = [f for f in files if f not in done_set and
                 (is_hashtag_only(os.path.splitext(f)[0]) or is_numbered_name(os.path.splitext(f)[0], folder))]
-        self.log(f"▶ {name}: {len(todo)} hashtag-only videos to rename "
-                 f"({len(files) - len(todo)} have real names — kept as they are).")
+        dups = duplicate_names(folder, [f for f in files if f not in base])
+        todo = base + [f for f in dups if f not in base]
+        self.log(f"▶ {name}: {len(base)} hashtag-only + {len(todo) - len(base)} duplicate-name videos to rename "
+                 f"({len(files) - len(todo)} kept as they are).")
         if not todo:
             src["last_result"] = "Nothing to rename"
             self.set_status(src, src["last_result"])
