@@ -35,7 +35,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.24"
+VERSION = "1.25"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -75,7 +75,7 @@ DEFAULT_SETTINGS = {
     "max_mb": 40,
     "photos": True,
     "show_browser": True,
-    "chrome_profile": "Danish00",
+    "chrome_profile": "",
 }
 
 DEFAULT_SOURCE = {
@@ -824,6 +824,79 @@ class Engine:
                                    "(I need to copy your TikTok login one time).")
         return pdir, dst_root
 
+    TT_COOKIES = os.path.join(BASE_DIR, "tiktok_cookies.txt")
+
+    @staticmethod
+    def _write_cookies(cookies, path):
+        lines = ["# Netscape HTTP Cookie File"]
+        for c in cookies:
+            dom = c.get("domain", "")
+            if "tiktok" not in dom:
+                continue
+            exp = int(c.get("expires") or 0)
+            lines.append("\t".join([dom, "TRUE" if dom.startswith(".") else "FALSE", c.get("path", "/"),
+                                    "TRUE" if c.get("secure") else "FALSE", str(max(exp, 0)), c["name"], c["value"]]))
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+
+    def _launch_own(self, pw, show=True):
+        prof = os.path.join(BASE_DIR, "browser_profile")
+        args = ["--disable-blink-features=AutomationControlled", "--mute-audio", "--window-size=1100,900"]
+        if not show:
+            args.append("--window-position=-2400,0")
+        err = None
+        for ch in ("chrome", "msedge"):
+            try:
+                return pw.chromium.launch_persistent_context(prof, channel=ch, headless=False, args=args, locale="en-US",
+                                                             viewport={"width": 1100, "height": 850},
+                                                             ignore_default_args=["--enable-automation"])
+            except Exception as e:
+                err = e
+        raise RuntimeError(f"Chrome/Edge could not start: {str(err)[:120]}")
+
+    def tiktok_login(self):
+        """Ek dafa ka TikTok login (software ki apni Chrome profile). Login yaad rehta hai."""
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.log("✗ Browser-mode not installed yet — restart the app once and try again.")
+            return False
+        self.log("🔐 A Chrome window is opening — log in to TikTok there (QR code with your phone is easiest). "
+                 "I'll wait up to 10 minutes.")
+        try:
+            with sync_playwright() as pw:
+                ctx = self._launch_own(pw, show=True)
+                try:
+                    page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                    page.goto("https://www.tiktok.com/login", wait_until="domcontentloaded", timeout=60000)
+                    t0 = time.time()
+                    while time.time() - t0 < 600:
+                        ck = ctx.cookies("https://www.tiktok.com")
+                        if any(c["name"] == "sessionid" and c["value"] for c in ck):
+                            page.wait_for_timeout(3000)
+                            self._write_cookies(ctx.cookies(), self.TT_COOKIES)
+                            st = self.store.settings
+                            st["cookies_file"] = self.TT_COOKIES
+                            st["chrome_profile"] = ""          # ab software ki apni (logged-in) profile
+                            st["tiktok_logged_in"] = True
+                            self.store.save()
+                            self.log("✓ TikTok login saved! All creators will use it from now on.")
+                            return True
+                        try:
+                            page.wait_for_timeout(2000)
+                        except Exception:
+                            break                                # window band kar di
+                    self.log("✗ Login not finished (window closed or 10 minutes passed).")
+                    return False
+                finally:
+                    try:
+                        ctx.close()
+                    except Exception:
+                        pass
+        except Exception as e:
+            self.log(f"✗ TikTok login: {str(e)[:160]}")
+            return False
+
     def _browser_entries(self, handle):
         """Asli Chrome/Edge mein profile kholo, scroll karo, video links jama karo (Link Grabber ki tarah).
         Browser ki apni profile (cookies) BASE_DIR/browser_profile mein rehti hai."""
@@ -845,6 +918,8 @@ class Engine:
                 args.append(f"--profile-directory={pdir}")
             if not show:
                 args.append("--window-position=-2400,0")
+            if self.store.settings.get("tiktok_logged_in") and not pdir:
+                show = bool(self.store.settings.get("show_browser", False)) and show
             for ch in (("chrome",) if pdir else ("chrome", "msedge")):
                 try:
                     ctx = pw.chromium.launch_persistent_context(prof, channel=ch, headless=False, args=args,
@@ -882,10 +957,15 @@ class Engine:
                         if idle >= 10:                          # neeche tak pahunch gaye
                             return
                     elif time.time() - t0 > (150 if show else 45):
-                        raise RuntimeError("TikTok page showed no videos (captcha / blocked). "
-                                           "Turn ON 'Show browser' in settings and solve it in the window.")
+                        raise RuntimeError("TikTok page showed no videos (login / captcha). "
+                                           "Click '🔐 TikTok Login' once and log in, then try again.")
                     page.mouse.wheel(0, 2500)
             finally:
+                try:
+                    if not pdir and self.store.settings.get("tiktok_logged_in"):
+                        self._write_cookies(ctx.cookies(), self.TT_COOKIES)   # login taaza rakho
+                except Exception:
+                    pass
                 try:
                     ctx.close()
                 except Exception:

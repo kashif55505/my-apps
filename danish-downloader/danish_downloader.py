@@ -717,6 +717,9 @@ class App(ctk.CTk):
         btn(tools, "🗑  Delete", self.del_src, color=SEC, hover=SEC_H, width=100).pack(side="left")
         btn(tools, "📂  Open Folder", self.open_folder, color=SEC, hover=SEC_H, width=140).pack(side="left", padx=6)
         btn(tools, "🔗  Download from Links", lambda: LinksDialog(self), color=SEC, hover=SEC_H, width=190).pack(side="left")
+        self.b_ttl = btn(tools, "🔐  TikTok Login ✓" if self.store.settings.get("tiktok_logged_in") else "🔐  TikTok Login",
+                         self.tt_login, color=SEC, hover=SEC_H, width=150)
+        self.b_ttl.pack(side="left", padx=(6, 0))
         btn(tools, "✨  Rename with AI", self.rename_ai, color=PINK, hover=PINK_H, width=160).pack(side="left", padx=6)
         btn(tools, "■  Stop", self.engine.stop, color=RED, hover=RED_H, width=90).pack(side="right")
         btn(tools, "⚡  Fill Selected", self.fill_selected, color=PINK, hover=PINK_H, width=150).pack(side="right", padx=6)
@@ -993,6 +996,27 @@ class App(ctk.CTk):
         if not s:
             return messagebox.showinfo(core.APP_NAME, "Select creators first (hold Ctrl to select multiple).")
         self.engine.run_async(ids=[x["id"] for x in s], force=True)
+
+    def tt_login(self):
+        if self.engine.running:
+            return messagebox.showinfo(core.APP_NAME, "Wait for the current download to finish (or Stop), then log in.")
+        if not messagebox.askyesno(core.APP_NAME, "A Chrome window will open on the TikTok login page.\n\n"
+                                   "Log in once (easiest: 'Use QR code' and scan with the TikTok app on your phone).\n"
+                                   "You can use any TikTok account — it is only used to see creators' video lists.\n\n"
+                                   "Continue?"):
+            return
+
+        def work():
+            ok = self.engine.tiktok_login()
+            self.after(0, lambda: (self.b_ttl.configure(text="🔐  TikTok Login ✓" if ok else "🔐  TikTok Login"),
+                                   self._sync_prof_box()))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _sync_prof_box(self):
+        try:
+            self.o_prof.set(self.store.settings.get("chrome_profile") or "(app's own)")
+        except Exception:
+            pass
 
     def rename_ai(self):
         st = self.store.settings

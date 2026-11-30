@@ -1,5 +1,5 @@
 {
-  "version": "1.24",
+  "version": "1.25",
   "files": ["ed25519_min.py", "danish_license.py", "danish.ico", "danish_ai.py", "danish_core.py", "danish_downloader.py"],
-  "notes": "Rename with AI also renames duplicate names (same name or same first 3-4 words), keeping the oldest one."
+  "notes": "TikTok Login button: log in once, used for all creators."
 }
