@@ -2013,6 +2013,8 @@ def page_metric(text, labels):
 
 
 CUR_BATCH = {"id": ""}
+BUSY_ACCS = set()          # jin IDs ka browser abhi posting mein laga hai (schedule inhein dobara na khole)
+SCHED_STARTING = {}        # acc_id -> kab schedule ne chalaya (dobara na chale)
 
 
 def new_log_batch(prefix="B"):
@@ -6040,7 +6042,11 @@ class Automation:
                 fp = s["follow_pages"]
                 tasks.append(("follow pages", lambda: self.act_follow_pages(cnt(fp.get("count", 3)), fp.get("src", ""))))
             if s.get("group_join", {}).get("on"):
-                tasks.append(("join groups", lambda: self.join_trending_groups(cnt(s["group_join"].get("count", 5)))))
+                if (s["group_join"].get("file") or "").strip():
+                    tasks.append(("join groups (list)", lambda: self.join_groups_list(s["group_join"]["file"],
+                                                                                     cnt(s["group_join"].get("count", 5)))))
+                else:
+                    tasks.append(("join groups", lambda: self.join_trending_groups(cnt(s["group_join"].get("count", 5)))))
             gp_text = s.get("group_post", {}).get("text", "") if s.get("group_post", {}).get("on") else ""
             ga = s.get("group_active", {})
             if ga.get("on") or gp_text:
@@ -6195,6 +6201,34 @@ class Automation:
             return (any(b in text.lower() for b in bad)), "Nice post! 👍"
 
     # ---------- Simple auto groups: join trending + active + optional post ----------
+    def join_groups_list(self, path, count=5):
+        """File ke group links (har line ek) — jo pehle join nahi kiye, un mein 'Join'."""
+        acc = self.current_acc
+        try:
+            links = [x.strip() for x in open(path, encoding="utf-8", errors="ignore").read().splitlines() if x.strip()]
+        except Exception as e:
+            self.log(f"[{acc['name']}] groups file: {e}"); return 0
+        done = set((get_account(acc["id"]) or {}).get("groups_joined", []))
+        todo = [u for u in links if u not in done]
+        random.shuffle(todo)
+        joined = 0
+        self.log(f"[{acc['name']}] Joining groups from list ({len(todo)} new, up to {count})...")
+        for u in todo:
+            if joined >= count:
+                break
+            try:
+                url = u if u.startswith("http") else f"https://www.facebook.com/groups/{u}"
+                self._goto(url); time.sleep(random.uniform(5, 8))
+                if self._click_button(["Join group", "Join Group", "Join"]):
+                    joined += 1; self.log(f"    joined {joined}/{count}: {url}")
+                    time.sleep(random.uniform(3, 6))
+                    self._click_button(["Not now", "Close"])
+                done.add(u)
+            except Exception as e:
+                self.log(f"    join error: {e}")
+        update_account(acc["id"], groups_joined=sorted(done))
+        return joined
+
     def join_trending_groups(self, count=5):
         acc = self.current_acc
         self.log(f"[{acc['name']}] Joining trending groups (up to {count})...")
@@ -7117,6 +7151,18 @@ class AccountPanel:
             self.pl_cb = ttk.Combobox(head, textvariable=self.pl_var, width=26, state="readonly", font=("Segoe UI", 11))
             self.pl_cb.pack(side="left", padx=2)
             _no_wheel(self.pl_cb)
+            # chuna hua page: is page par kitni videos (khaali = default, Posting wali ginti)
+            self.pv_lbl = ttk.Label(head, text=T("Videos:", "Videos:"), font=("Segoe UI", 11, "bold"))
+            self.pv_lbl.pack(side="left", padx=(10, 2))
+            self.pv_var = tk.StringVar(value="")
+            self.pv_sp = tk.Spinbox(head, from_=0, to=50, textvariable=self.pv_var, width=4, font=("Segoe UI", 11, "bold"),
+                                    justify="center", state="disabled")
+            self.pv_sp.pack(side="left"); _no_wheel(self.pv_sp)
+            self.pv_def = ttk.Button(head, text=T("Default", "Default"), command=self._pv_default, state="disabled")
+            self.pv_def.pack(side="left", padx=2)
+            self.pl_cb.bind("<<ComboboxSelected>>", self._pv_pick)
+            self.pv_var.trace_add("write", self._pv_save)
+            self._pv_page = None
         if show_delete:
             ttk.Button(head, text="Delete selected", command=self.app._delete_checked).pack(side="left", padx=2)
         if detail:
@@ -7149,21 +7195,29 @@ class AccountPanel:
             heads = {c: h for c, h, _ in ACCOUNT_FIELDS}
         else:
             cols = ("no", "name", "email", "page", "mode", "status")
-            widths = {"no": 50, "name": 130, "email": 210, "page": 380, "mode": 130, "status": 90}
+            widths = {"no": 60, "name": 200, "email": 280, "page": 400, "mode": 170, "status": 120}
             heads = {"no": "No", "name": "Account", "email": "Email",
                      "page": "Pages (ticked)", "mode": "IP city", "status": "Status"}
         self._pw = ttk.PanedWindow(wrap, orient="vertical")
         self._pw.pack(fill="both", expand=True, padx=6, pady=4)
         tf = ttk.Frame(self._pw)
         self._pw.add(tf, weight=3)
-        self.tree = ttk.Treeview(tf, columns=cols, show="tree headings",
-                                 height=(7 if show_pages else 14), selectmode="none")
+        try:
+            _st = ttk.Style()
+            _st.configure("Acc.Treeview", rowheight=int(30 * max(1.0, k)), font=("Segoe UI", 11))
+            _st.configure("Acc.Treeview.Heading", font=("Segoe UI", 11, "bold"), padding=(4, 6))
+            _st.map("Acc.Treeview", background=[("selected", "#1f8a3a")], foreground=[("selected", "white")])
+        except Exception:
+            pass
+        self.tree = ttk.Treeview(tf, columns=cols, show="tree headings", style="Acc.Treeview",
+                                 height=(7 if show_pages else 14), selectmode="extended")
         self.tree.column("#0", width=int(48 * k), minwidth=int(40 * k), anchor="center", stretch=False)
         self.tree.heading("#0", text="✔")
         for c in cols:
-            self.tree.heading(c, text=heads[c], anchor="w")   # heading usi column ke upar seedha
-            self.tree.column(c, width=int(widths[c] * k), minwidth=int(40 * k), anchor="w",
-                             stretch=(not detail and c == "page"))
+            ctr = c in ("no", "mode", "status", "acc_no", "pass", "twofa", "created", "ip", "last", "group", "profile")
+            self.tree.heading(c, text=heads[c], anchor=("center" if ctr else "w"))
+            self.tree.column(c, width=int(widths[c] * k), minwidth=int(40 * k), anchor=("center" if ctr else "w"),
+                             stretch=(not detail))
         xs = ttk.Scrollbar(tf, orient="horizontal", command=self.tree.xview)
         ys = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
         self.tree.configure(xscrollcommand=xs.set, yscrollcommand=ys.set)
@@ -7175,6 +7229,11 @@ class AccountPanel:
             self.tree.bind("<Double-1>", lambda e: (lambda r: r and self.on_pick and get_account(r) and
                                                     self.on_pick(get_account(r)))(self.tree.identify_row(e.y)))
         self.tree.bind("<Button-1>", self._on_click)
+        # mouse daba kar kheencho = kai rows green (select); phir right-click → Select = sab par tick
+        self._drag_anchor = None
+        self.tree.bind("<ButtonPress-1>", lambda e: setattr(self, "_drag_anchor", self.tree.identify_row(e.y)), add="+")
+        self.tree.bind("<B1-Motion>", self._drag_select)
+        self.tree.bind("<Button-3>", self._rc_any, add="+") if not detail else None
 
         if show_pages:
             pb = ttk.LabelFrame(self._pw, text=T("PAGES OF CLICKED ID  (✔ = post on this page)  — drag the bar above to resize",
@@ -7216,6 +7275,79 @@ class AccountPanel:
         if a and self.on_pick:
             self.on_pick(a)
 
+    def _pv_name(self):
+        v = (self.pl_var.get() or "").replace("✔", "").strip()
+        a = get_account(self.cur_acc_id) if self.cur_acc_id else None
+        if not a or v == a.get("name", ""):
+            return None
+        return v if any(p.get("name") == v for p in (a.get("pages") or [])) else None
+
+    def _pv_pick(self, _e=None):
+        pg = self._pv_name()
+        self._pv_page = None
+        if not pg:
+            self.pv_var.set(""); self.pv_sp.config(state="disabled"); self.pv_def.config(state="disabled")
+            return
+        ov = (load_settings().get("page_videos", {}) or {}).get(pg)
+        self.pv_sp.config(state="normal"); self.pv_def.config(state="normal")
+        self.pv_var.set(str(ov if ov is not None else load_settings().get("post_per_page", 3)))
+        self.pv_lbl.config(text=T("Videos:", "Videos:") if ov is not None else T("Videos (default):", "Videos (default):"))
+        self._pv_page = pg
+
+    def _pv_save(self, *_):
+        pg = self._pv_page
+        if not pg:
+            return
+        try:
+            n = int(self.pv_var.get())
+        except Exception:
+            return
+        d = load_settings().get("page_videos", {}) or {}
+        d[pg] = max(0, n)
+        save_settings({"page_videos": d})
+        self.pv_lbl.config(text=T("Videos:", "Videos:"))
+
+    def _pv_default(self):
+        pg = self._pv_name()
+        if not pg:
+            return
+        d = load_settings().get("page_videos", {}) or {}
+        d.pop(pg, None); save_settings({"page_videos": d})
+        self._pv_pick()
+
+    def _drag_select(self, e):
+        a = self._drag_anchor
+        b = self.tree.identify_row(e.y)
+        if not a or not b:
+            return
+        ids = list(self.tree.get_children())
+        try:
+            i, j = sorted((ids.index(a), ids.index(b)))
+        except ValueError:
+            return
+        self.tree.selection_set(ids[i:j + 1])
+
+    def _sel_rows(self, row=None):
+        sel = list(self.tree.selection())
+        if row and row not in sel:
+            return [row]
+        return sel or ([row] if row else [])
+
+    def _rc_any(self, e):
+        """Posting / Active / Schedule ki table: right-click → Select / Unselect (green rows)."""
+        row = self.tree.identify_row(e.y)
+        if not row:
+            return
+        m = tk.Menu(self.tree, tearoff=0)
+        m.add_command(label="✔  Select", command=lambda: (self.checked.update(self._sel_rows(row)), self.refresh()))
+        m.add_command(label="☐  Unselect", command=lambda: ([self.checked.discard(x) for x in self._sel_rows(row)], self.refresh()))
+        m.add_command(label="✔✔  " + T("Select all", "Sab select"), command=self._select_all)
+        m.add_command(label="☐☐  " + T("Unselect all", "Sab unselect"), command=self._unselect_all)
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+
     def _row_menu(self, e):
         row = self.tree.identify_row(e.y)
         if not row:
@@ -7235,10 +7367,10 @@ class AccountPanel:
             ch = self.checked_accounts()
             return ch if (ch and row in self.checked) else ([a] if not ch else ch)
         m.add_command(label="🌐  " + T("Open in Browser", "Browser mein kholo"), command=lambda: app._open_browser_for(a))
-        m.add_command(label="✎  " + T("Edit", "Edit"), command=lambda: app._edit_popup(a))
+        m.add_command(label="✎  " + T("Edit", "Edit"), command=lambda: app._edit_popup(a, targets()))
         m.add_separator()
-        m.add_command(label="✔  Select", command=lambda: (self.checked.add(row), self.refresh()))
-        m.add_command(label="☐  Unselect", command=lambda: (self.checked.discard(row), self.refresh()))
+        m.add_command(label="✔  Select", command=lambda: (self.checked.update(self._sel_rows(row)), self.refresh()))
+        m.add_command(label="☐  Unselect", command=lambda: ([self.checked.discard(x) for x in self._sel_rows(row)], self.refresh()))
 
         def sel_to():
             ids = [i for i in self.tree.get_children()]
@@ -7284,19 +7416,22 @@ class AccountPanel:
         m.add_cascade(label="📋  " + T("Copy info", "Copy info"), menu=mc)
         m.add_separator()
         mr = mk(m)
-        mr.add_command(label=T("Check live", "Check live"), command=lambda: app._acc_action(targets(), "check_live"))
-        mr.add_command(label=T("Login", "Login"), command=lambda: app._start_login_job(targets()))
-        mr.add_command(label=T("Enable 2FA", "2FA ON"), command=lambda: app._acc_action(targets(), "enable_2fa"))
-        mr.add_command(label=T("View posts", "Posts dekho"), command=lambda: app._acc_action(targets(), "view_posts"))
-        mr.add_command(label=T("Active (start)", "Active (shuru)"), command=lambda: app._start_active_batch(targets()))
+
+        def citem(menu, label, cmd, color):
+            menu.add_command(label=label, command=cmd, foreground=color, activebackground=color, activeforeground="white")
+        citem(mr, "🟢  " + T("Check live", "Check live"), lambda: app._acc_action(targets(), "check_live"), "#128a3e")
+        citem(mr, "🔵  " + T("Login", "Login"), lambda: app._start_login_job(targets()), "#1667d9")
+        citem(mr, "🔐  " + T("Enable 2FA", "2FA ON"), lambda: app._acc_action(targets(), "enable_2fa"), "#7b3fd0")
+        citem(mr, "📰  " + T("View posts", "Posts dekho"), lambda: app._acc_action(targets(), "view_posts"), "#0e8fa3")
+        citem(mr, "❤  " + T("Active (start)", "Active (shuru)"), lambda: app._start_active_batch(targets()), "#d0336b")
         mp = mk(mr)
-        mp.add_command(label=T("Turn ON", "ON karo"), command=lambda: app._acc_action(targets(), "pro_on"))
-        mp.add_command(label=T("Turn OFF", "OFF karo"), command=lambda: app._acc_action(targets(), "pro_off"))
-        mr.add_cascade(label=T("Professional dashboard", "Professional dashboard"), menu=mp)
+        citem(mp, "✅  " + T("Turn ON", "ON karo"), lambda: app._acc_action(targets(), "pro_on"), "#128a3e")
+        citem(mp, "⛔  " + T("Turn OFF", "OFF karo"), lambda: app._acc_action(targets(), "pro_off"), "#c0392b")
+        mr.add_cascade(label="💼  " + T("Professional dashboard", "Professional dashboard"), menu=mp, foreground="#b8860b")
         mpg = mk(mr)
-        mpg.add_command(label=T("Create pages…", "Pages banao…"), command=lambda: app._create_pages_window(targets()))
-        mpg.add_command(label=T("Check primary location", "Primary location check"), command=lambda: app._acc_action(targets(), "primary_loc"))
-        mr.add_cascade(label=T("Pages", "Pages"), menu=mpg)
+        citem(mpg, "➕  " + T("Create pages…", "Pages banao…"), lambda: app._create_pages_window(targets()), "#1667d9")
+        mr.add_cascade(label="🚩  " + T("Pages", "Pages"), menu=mpg, foreground="#e67e22")
+        citem(mr, "📍  " + T("Check primary location", "Primary location check"), lambda: app._acc_action(targets(), "primary_loc"), "#16a085")
         m.add_cascade(label="▶  " + T("Action run", "Action run"), menu=mr)
         m.add_separator()
         m.add_command(label="✖  " + T("Close browser", "Browser band karo"), command=lambda: app._close_browsers_for(targets()))
@@ -7364,6 +7499,7 @@ class AccountPanel:
             self.pl_cb.config(values=vals)
             self.pl_var.set(vals[0])
             self.pl_lbl.config(text=f"{len(pg)} Page List")
+            self._pv_pick()
         except Exception:
             pass
         if not pg:
@@ -7975,25 +8111,6 @@ class ApiPagesMixin:
                 with _API_LOCK:
                     d_ = api_load(); d_["redirect"] = v; api_save(d_)
         self.api_redir.trace_add("write", _save_redir)
-        ttk.Label(con, text=T("ONE-TIME app setting: developers.facebook.com → your app → Facebook Login for Business → Settings → "
-                              "turn ON 'Client OAuth login' + 'Web OAuth login', paste the Redirect URI above into "
-                              "'Valid OAuth Redirect URIs' → Save changes.",
-                              "EK DAFA app setting: developers.facebook.com → app → Facebook Login for Business → Settings → "
-                              "'Client OAuth login' + 'Web OAuth login' ON, upar wala Redirect URI 'Valid OAuth Redirect URIs' "
-                              "mein paste → Save changes."),
-                  style="Muted.TLabel", wraplength=1200, justify="left").pack(anchor="w", padx=8)
-        ttk.Label(con, text=T("Several apps: one app takes about 50 IDs (testers). Add App 2, App 3... with '+ New app' — when an app "
-                              "is full, CONNECT automatically uses the next app. App ID / Secret are saved as you type.",
-                              "Kai apps: ek app mein takreeban 50 IDs (testers). '+ Nayi app' se App 2, App 3... daalein — jab ek app "
-                              "bhar jaye, CONNECT khud agli app use karega. App ID / Secret type karte hi save ho jate hain."),
-                  style="Muted.TLabel", wraplength=1200, justify="left").pack(anchor="w", padx=8)
-        ttk.Label(con, text=T("Tick IDs in Accounts (✔), then press CONNECT. For each ID the bot: adds it as Tester in your app → "
-                              "accepts the invite → presses Continue/Allow → saves a 60-day token → brings its pages here.\n"
-                              "App ID + App Secret: developers.facebook.com → My Apps → DK Uploader → App settings → Basic.",
-                              "Accounts mein IDs ✔ karein, phir CONNECT dabayein. Har ID par bot: app mein Tester banata hai → "
-                              "invite accept → Continue/Allow → 60 din ka token save → us ke pages yahan le aata hai.\n"
-                              "App ID + App Secret: developers.facebook.com → My Apps → DK Uploader → App settings → Basic."),
-                  style="Muted.TLabel", wraplength=1200, justify="left").pack(anchor="w", padx=8, pady=(0, 4))
 
         body = ttk.Frame(f); body.pack(fill="both", expand=True, padx=8)
         left = ttk.LabelFrame(body, text=T("PAGES AUTOMATION  (✔ = automation ON)", "PAGES AUTOMATION  (✔ = automation ON)"))
@@ -9342,6 +9459,11 @@ class ProUIMixin:
                 cellfg = {13: "#ffb020"} if bad_st and tag != "fail" else ({13: "#ffe0a0"} if bad_st else {})
                 if pst == "Good":
                     cellfg = {13: "#7dff9a"} if tag == "ok" else {}
+                try:
+                    if str(vals[8]).isdigit() and int(vals[8]) < (self._iv(load_settings().get("low_min", 3)) or 3):
+                        cellfg = dict(cellfg); cellfg[8] = "#ffb020"      # Files kam (low content)
+                except Exception:
+                    pass
                 trows.append((self._lv_key(e), [n] + list(vals), tag, {k + 1: c for k, c in cellfg.items()}))
                 shown.append((e, vals))
             for e, ps, vals in rows[:3000]:
@@ -11035,12 +11157,17 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.login_detect = tk.IntVar(value=1)
         ttk.Checkbutton(lr, text=T("Detect pages after login", "Login ke baad pages dhoondo"),
                         variable=self.login_detect).pack(side="left", padx=6)
-        lb = ttk.Frame(lg); lb.pack(fill="x", padx=8, pady=3)
-        ttk.Button(lb, text=T("LOGIN selected IDs", "LOGIN selected IDs"), command=self._login_selected).pack(side="left")
-        ttk.Button(lb, text="STOP", command=self._stop_all).pack(side="left", padx=4)
-        self._build_ipf_controls(lb)
-        self._build_show_browser_controls(lb)
-        ttk.Button(lb, text="Pages", style="Green.TButton", command=self._page_manager).pack(side="left", padx=(8, 0))
+        lb = ttk.Frame(lg); lb.pack(fill="x", padx=8, pady=(8, 4))
+        tk.Button(lb, text="▶  " + T("LOGIN selected IDs", "LOGIN selected IDs"), command=self._login_selected, bg="#1667d9",
+                  fg="white", relief="flat", font=("Segoe UI", 12, "bold"), padx=14, pady=5, cursor="hand2").pack(side="left")
+        tk.Button(lb, text="■  STOP", command=self._stop_all, bg="#8b1e2a", fg="white", relief="flat",
+                  font=("Segoe UI", 12, "bold"), padx=14, pady=5, cursor="hand2").pack(side="left", padx=10)
+        tk.Button(lb, text="📄  Pages", command=self._page_manager, bg="#18a058", fg="white", relief="flat",
+                  font=("Segoe UI", 12, "bold"), padx=14, pady=5, cursor="hand2").pack(side="left")
+        lb2 = ttk.Frame(lg); lb2.pack(fill="x", padx=8, pady=(4, 8))
+        self._build_ipf_controls(lb2)
+        ttk.Label(lb2, text="   ").pack(side="left")
+        self._build_show_browser_controls(lb2)
 
         form = ttk.LabelFrame(left, text=T("Add / edit ID", "ID add / edit karein"))
         self.a_form = form
@@ -11051,7 +11178,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.a_pass = self._row(form, T("Password:", "Password:"), show=None)
         # Page name / ixBrowser / LDPlayer khaane hata diye (purana data mehfooz — sirf nazar nahi aate)
         self.a_page = tk.StringVar(); self.a_ix = tk.StringVar(); self.a_ld = tk.StringVar()
-        self.a_proxy = self._row(form, T("Proxy (optional):", "Proxy (optional):"))
+        _hidp = ttk.Frame(form)        # chhupa — proxy ka kaam Proxy Management mein (Danish)
+        self.a_proxy = self._row(_hidp, T("Proxy (optional):", "Proxy (optional):"))
         self.a_twofa = self._row(form, T("2FA secret key (optional):", "2FA secret key (optional):"))
         self.a_uid = self._row(form, "UID:")
         pr_ = ttk.Frame(form)          # chhupa — profile table mein nazar aata hai (Danish)
@@ -11103,12 +11231,11 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.imp_profiles = tk.IntVar(value=1)
         ttk.Checkbutton(fr2, text=T("Put each ID in its own browser profile", "Har ID apne browser profile mein"),
                         variable=self.imp_profiles).pack(side="left", padx=6)
-        fr3 = ttk.Frame(imf); fr3.pack(fill="x", padx=8, pady=6)
-        ttk.Label(fr3, text=T("Group:", "Group:")).pack(side="left")
-        self.imp_group = tk.StringVar()
-        ttk.Entry(fr3, textvariable=self.imp_group, width=12).pack(side="left", padx=3)
-        ttk.Button(fr3, text=T("Choose .txt & ADD NOW", ".txt chuno aur ADD NOW"), style="Accent.TButton",
-                   command=self._import_accounts_file).pack(side="left", padx=4)
+        fr3 = ttk.Frame(imf); fr3.pack(fill="x", padx=8, pady=8)
+        self.imp_group = tk.StringVar()          # Group box hata diya (Danish) — groups ab Active & Groups mein
+        tk.Button(fr3, text="📄  " + T("Choose .txt & ADD NOW", ".txt chuno aur ADD NOW"), bg="#1667d9", fg="white",
+                  relief="flat", font=("Segoe UI", 12, "bold"), padx=16, pady=5, cursor="hand2",
+                  command=self._import_accounts_file).pack(side="left")
         fr4 = ttk.Frame(imf); fr4.pack(fill="x", padx=8, pady=6)
         ttk.Label(fr4, text=T("Browser profiles:", "Browser profiles:")).pack(side="left")
         self.prof_n = tk.StringVar(value="10")
@@ -11366,46 +11493,78 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         if not vids and folder:
             self.a_video_list.insert(tk.END, T("(folder empty or invalid path)", "(folder khali ya galat path)"))
 
-    def _edit_popup(self, a):
-        """Right-click → Edit: alag popup mein is ID ki saari cheezein (Bob Prime jaisa)."""
-        a = get_account(a["id"]) or a
-        w = tk.Toplevel(self); w.title(T(f"Edit — {a.get('name') or a.get('email')}", f"Edit — {a.get('name') or a.get('email')}"))
-        w.configure(bg=PAL["bg"]); w.transient(self); w.resizable(False, False)
-        fr = ttk.Frame(w); fr.pack(fill="both", expand=True, padx=14, pady=12)
+    def _edit_popup(self, a, many=None):
+        """Right-click → Edit: alag 'Edit Account' popup (Bob jaisa). Kai IDs tick hon to ◀ ▶ se aage peeche."""
+        lst = [x for x in (many or []) if x] or [a]
+        ids = [x["id"] for x in lst]
+        pos = {"i": ids.index(a["id"]) if a and a["id"] in ids else 0}
+        allacc = load_accounts()
+        num = {x["id"]: i for i, x in enumerate(allacc, 1)}
+        w = tk.Toplevel(self); w.title("Edit Account"); w.configure(bg="#23272f"); w.transient(self); w.resizable(False, False)
+        hdr = tk.Label(w, text="  👤  Edit Account", bg="#082c55", fg="#ffd34d", font=("Segoe UI", 15, "bold"), anchor="w")
+        hdr.pack(fill="x", ipady=8)
+        fr = tk.Frame(w, bg="#23272f"); fr.pack(fill="both", expand=True, padx=18, pady=12)
+        F = ("Segoe UI", 12); FB = ("Segoe UI", 12, "bold")
         vars_ = {}
-        for key, lab, show in (("name", "Name:", None), ("uid", "UID:", None), ("email", "Email / Phone:", None),
-                               ("password", "Password:", None), ("twofa", "2FA secret key:", None),
-                               ("proxy", "Proxy / VPN:", None)):
-            r = ttk.Frame(fr); r.pack(fill="x", pady=3)
-            ttk.Label(r, text=lab, width=16).pack(side="left")
-            v = tk.StringVar(value=a.get(key, "") or "")
-            ttk.Entry(r, textvariable=v, width=42, show=show).pack(side="left", fill="x", expand=True)
+        nolbl = tk.Label(fr, text="", bg="#23272f", fg="#ffd34d", font=("Segoe UI", 13, "bold"), anchor="w")
+        nolbl.pack(fill="x", pady=(0, 8))
+        for key, lab in (("name", "Name"), ("email", "Email / Phone"), ("password", "Password"),
+                         ("twofa", "2FA"), ("uid", "UID")):
+            r = tk.Frame(fr, bg="#23272f"); r.pack(fill="x", pady=5)
+            tk.Label(r, text=lab, width=14, anchor="w", bg="#23272f", fg="#e8edf7", font=FB).pack(side="left")
+            v = tk.StringVar()
+            tk.Entry(r, textvariable=v, width=44, font=F, bg="#2b2f3b", fg="white", insertbackground="white",
+                     relief="solid", bd=1).pack(side="left", fill="x", expand=True, ipady=4)
             vars_[key] = v
-        r = ttk.Frame(fr)              # chhupa (Danish)
-        ttk.Label(r, text=T("Browser profile:", "Browser profile:"), width=16).pack(side="left")
-        pv = tk.StringVar(value=a.get("profile", "") or "")
-        pcb = ttk.Combobox(r, textvariable=pv, values=list(self.a_profile_cb.cget("values") or []), width=40, state="readonly")
+        r = tk.Frame(fr, bg="#23272f"); r.pack(fill="x", pady=5)
+        tk.Label(r, text="Browser", width=14, anchor="w", bg="#23272f", fg="#e8edf7", font=FB).pack(side="left")
+        pv = tk.StringVar()
+        pcb = ttk.Combobox(r, textvariable=pv, values=[""] + profiles_list(), width=42, state="readonly", font=F)
         pcb.pack(side="left", fill="x", expand=True); _no_wheel(pcb)
-        r = ttk.Frame(fr); r.pack(fill="x", pady=3)
-        ttk.Label(r, text=T("Primary location:", "Primary location:"), width=16).pack(side="left")
-        ttk.Label(r, text=a.get("primary_loc", "") or "—", style="Muted.TLabel").pack(side="left")
-        b = ttk.Frame(fr); b.pack(fill="x", pady=(10, 0))
+        info = tk.Label(fr, text="", bg="#23272f", fg="#9fb0cc", font=("Segoe UI", 10), anchor="w", justify="left")
+        info.pack(fill="x", pady=(6, 0))
 
-        def save():
-            # main form ke zariye save (email badalne / profile check sab wahi)
-            self._load_account_into_form(a)
+        def load(i):
+            x = get_account(ids[i]) or lst[i]
+            for k_ in vars_:
+                vars_[k_].set(x.get(k_, "") or "")
+            pv.set(x.get("profile", "") or "")
+            nolbl.config(text=f"No. {num.get(x['id'], '?')}" + (f"     ({i + 1} / {len(ids)})" if len(ids) > 1 else ""))
+            info.config(text=T(f"Primary location: {x.get('primary_loc') or '—'}    ·    Status: {x.get('status') or '—'}",
+                               f"Primary location: {x.get('primary_loc') or '—'}    ·    Status: {x.get('status') or '—'}"))
+
+        def save_cur():
+            x = get_account(ids[pos["i"]]) or lst[pos["i"]]
+            self._load_account_into_form(x)
             self.a_name.set(vars_["name"].get()); self.a_email.set(vars_["email"].get())
             self.a_pass.set(vars_["password"].get()); self.a_twofa.set(vars_["twofa"].get())
-            self.a_proxy.set(vars_["proxy"].get()); self.a_uid.set(vars_["uid"].get()); self.a_profile.set(pv.get())
-            before = len(load_accounts())
+            self.a_uid.set(vars_["uid"].get()); self.a_profile.set(pv.get())
             self._save_account()
-            if getattr(self, "_editing_id", None) is None or len(load_accounts()) <= before:
+            new_id = (vars_["email"].get() or "").strip().lower() or ids[pos["i"]]
+            if get_account(new_id):
+                ids[pos["i"]] = new_id
+
+        def add_now():
+            save_cur()
+            if pos["i"] < len(ids) - 1:
+                pos["i"] += 1; load(pos["i"])
+            else:
                 try:
                     w.destroy()
                 except Exception:
                     pass
-        ttk.Button(b, text=T("Save Changes", "Save Changes"), style="Accent.TButton", command=save).pack(side="left")
-        ttk.Button(b, text=T("Cancel", "Cancel"), command=w.destroy).pack(side="left", padx=6)
+
+        def go(d):
+            pos["i"] = max(0, min(len(ids) - 1, pos["i"] + d)); load(pos["i"])
+        b = tk.Frame(w, bg="#1c2030"); b.pack(fill="x")
+        if len(ids) > 1:
+            tk.Button(b, text="◀", command=lambda: go(-1), bg="#3a4258", fg="white", relief="flat", font=FB, padx=12).pack(side="left", padx=(14, 4), pady=10)
+            tk.Button(b, text="▶", command=lambda: go(1), bg="#3a4258", fg="white", relief="flat", font=FB, padx=12).pack(side="left", pady=10)
+        tk.Button(b, text=T("Cancel", "Cancel"), command=w.destroy, bg="#5a6274", fg="white", relief="flat", font=FB,
+                  padx=16, pady=4).pack(side="right", padx=(6, 14), pady=10)
+        tk.Button(b, text="✔  Add Now", command=add_now, bg="#1667d9", fg="white", relief="flat",
+                  font=("Segoe UI", 13, "bold"), padx=18, pady=4, cursor="hand2").pack(side="right", pady=10)
+        load(pos["i"])
         w.update_idletasks()
         try:
             w.geometry(f"+{self.winfo_rootx() + 200}+{self.winfo_rooty() + 120}")
@@ -12430,12 +12589,12 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
         cfg = ttk.LabelFrame(f, text=T("CONFIGURE POST", "CONFIGURE POST")); cfg.pack(side="left", fill="y", padx=8, pady=8)
         BIG = ("Segoe UI", 13, "bold"); MID = ("Segoe UI", 12)
-        brow = ttk.Frame(cfg); brow.pack(fill="x", padx=8, pady=(14, 10))
+        brow = ttk.Frame(cfg); brow.pack(fill="x", padx=8, pady=(18, 14))
         ttk.Label(brow, text=T("Show browsers while working:", "Kaam ke waqt browser dikhayein:"), font=BIG).pack(side="left")
         self._build_show_browser_controls(brow)
 
         def big_spin(label, var, lo, hi, note=""):
-            row = ttk.Frame(cfg); row.pack(fill="x", padx=8, pady=10)
+            row = ttk.Frame(cfg); row.pack(fill="x", padx=8, pady=14)
             ttk.Label(row, text=label, width=28, font=BIG).pack(side="left")
             sp = tk.Spinbox(row, from_=lo, to=hi, textvariable=var, width=6, font=BIG, justify="center")
             sp.pack(side="left", padx=6, ipady=2); _no_wheel(sp)
@@ -12449,8 +12608,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         _iv_saved = load_settings().get("post_interval") or [40, 90, "sec"]
         self.p_interval = DurationRange(cfg, T("Interval between 2 posts:", "Do posts ke beech waqfa:"),
                                         _iv_saved[0], _iv_saved[1], _iv_saved[2] if len(_iv_saved) > 2 else "sec",
-                                        width=28, font=BIG, pady=10)
-        ttk.Separator(cfg).pack(fill="x", padx=8, pady=10)
+                                        width=28, font=BIG, pady=14)
+        ttk.Separator(cfg).pack(fill="x", padx=8, pady=16)
         self.p_scroll_between = tk.IntVar(value=0)
         self.p_allow_dup = tk.IntVar(value=0)
         self.p_delete_after = tk.IntVar(value=0)
@@ -12459,7 +12618,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                          (self.p_delete_after, T("Delete posted video from device", "Post hui video PC se delete karein"))):
             tk.Checkbutton(cfg, text=txt, variable=var, font=MID, bg=PAL["bg"], fg="#e8edf7", selectcolor=PAL["panel2"],
                            activebackground=PAL["bg"], activeforeground="white", anchor="w", bd=0, highlightthickness=0
-                           ).pack(anchor="w", padx=8, pady=6)
+                           ).pack(anchor="w", padx=8, pady=12)
         # rotation hata diya (Danish) — andar se sirf 1 round
         self.p_rotation_on = tk.IntVar(value=0)
         self.p_rotation = tk.StringVar(value="1")
@@ -12468,8 +12627,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             def seconds(self):
                 return 0
         self.p_rot_gap = _Zero()
-        ttk.Separator(cfg).pack(fill="x", padx=8, pady=10)
-        brow2 = ttk.Frame(cfg); brow2.pack(fill="x", padx=8, pady=8)
+        ttk.Separator(cfg).pack(fill="x", padx=8, pady=16)
+        brow2 = ttk.Frame(cfg); brow2.pack(fill="x", padx=8, pady=12)
         tk.Button(brow2, text="📊  " + T("Logs", "Logs"), command=self._lv_popout, bg="#2d7de0", fg="white",
                   activebackground="#1f5fb0", activeforeground="white", relief="flat", font=BIG, padx=16, pady=6,
                   cursor="hand2").pack(side="left", padx=(0, 8))
@@ -12487,8 +12646,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             else:
                 b.config(bg=PAL["panel2"], fg="#cfe0ff")
 
-    def _start_post_batch(self, accounts, only_pages=None, parent_batch=None):
-        kind = self.post_kind.get()
+    def _start_post_batch(self, accounts, only_pages=None, parent_batch=None, kind=None, per_page=None,
+                          quiet=False, prefix=None):
+        kind = kind or self.post_kind.get()
         cfg = {
             "interval": self.p_interval.seconds(),
             "upload_wait": None,
@@ -12499,8 +12659,12 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             "delete_after": bool(self.p_delete_after.get()),
             "per_page": max(0, self._iv(self.p_per_page.get())),
         }
-        save_settings({"post_per_page": cfg["per_page"], "post_threads": self._iv(self.p_threads.get()) or 5,
-                       "post_interval": [self.p_interval.vmin.get(), self.p_interval.vmax.get(), self.p_interval.unit.get()]})
+        if per_page is not None:
+            cfg["per_page"] = per_page
+            cfg["force_per_page"] = True
+        if not quiet:
+            save_settings({"post_per_page": cfg["per_page"], "post_threads": self._iv(self.p_threads.get()) or 5,
+                           "post_interval": [self.p_interval.vmin.get(), self.p_interval.vmax.get(), self.p_interval.unit.get()]})
         jobs = []
         for a in accounts:
             files = list_media_in_folder(a.get("folder", ""), kind)
@@ -12510,7 +12674,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             else:
                 self.log_q.put(T(f"[{a['name']}] folder not set/empty — skipped.", f"[{a['name']}] folder set/khali nahi — skip."))
         if not jobs:
-            messagebox.showwarning(T("Wait", "Ruko"), T("IDs have no folder set or it's empty (set a folder in Accounts).", "IDs ke folder set nahi ya khali hain (Accounts mein folder dein)."))
+            if quiet:
+                self.log_q.put(T("[Schedule] page folder empty — nothing to post.", "[Schedule] page ka folder khaali — post ko kuch nahi."))
+            else:
+                messagebox.showwarning(T("Wait", "Ruko"), T("IDs have no folder set or it's empty (set a folder in Accounts).", "IDs ke folder set nahi ya khali hain (Accounts mein folder dein)."))
             return
         ready = self._apply_ix_daily_limit([a for a, _ in jobs])
         rid = {a["id"] for a in ready}
@@ -12519,7 +12686,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             return
         limit = self._iv(self.p_threads.get()) or 1
         self.stop_flag.clear()
-        bid = new_log_batch("R" if parent_batch else "B")
+        bid = new_log_batch(prefix or ("R" if parent_batch else "B"))
         CUR_BATCH["parent"] = parent_batch or ""
         if only_pages:
             cfg["only_pages"] = {k: set(v) for k, v in only_pages.items()}
@@ -12530,200 +12697,211 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         mgr.start(); self.workers.append(mgr)
 
     # ---------- Interact page ----------
+    def _pw_split(self, pw, frac=0.58):
+        """PanedWindow ka divider shuru mein frac par (baayein hissa bada)."""
+        def go(n=0):
+            try:
+                W = pw.winfo_width()
+                if W < 200 and n < 20:
+                    return self.after(200, lambda: go(n + 1))
+                pw.sashpos(0, int(W * frac))
+            except Exception:
+                pass
+        pw.bind("<Map>", lambda e: self.after(150, go), add="+")
+        self.after(600, go)
+
     def _build_interact_page(self):
         f = self.pages["Interact"]
-        side = tk.Frame(f, bg=PAL["panel"], width=200); side.pack(side="left", fill="y"); side.pack_propagate(False)
-        tk.Label(side, text="INTERACT", bg=PAL["panel"], fg="white", font=("Segoe UI", 15, "bold")).pack(anchor="w", padx=14, pady=(14, 8))
-        tk.Label(side, text=T("Tick the activities on the\nright, then START.\nNO posting on your wall.",
-                              "Daayein activities ✔ karein,\nphir START. Wall par\nposting NAHI hogi."),
-                 bg=PAL["panel"], fg="#cfe0ff", font=("Segoe UI", 11, "bold"), justify="left").pack(anchor="w", padx=14)
-        body = ttk.Frame(f); body.pack(side="left", fill="both", expand=True)
+        pw = ttk.PanedWindow(f, orient="horizontal"); pw.pack(fill="both", expand=True)
+        body = ttk.Frame(pw); pw.add(body, weight=3)
+        rightf = ttk.Frame(pw); pw.add(rightf, weight=2)
         self._build_active_config(body)
-        self.interact_panel = AccountPanel(f, self, on_start=self._start_active_batch,
+        self.interact_panel = AccountPanel(rightf, self, on_start=self._start_active_batch,
                                            start_label="START", show_pages=False)
+        self._pw_split(pw, 0.68)
 
     def _build_active_config(self, f):
-        _sc = self._scroll_area(f, width=640)
+        """Activities — do hisson mein, bade aur khule (Danish)."""
+        try:
+            stl = ttk.Style()
+            stl.configure("Big.TCheckbutton", font=("Segoe UI", 12))
+            stl.configure("BigB.TCheckbutton", font=("Segoe UI", 12, "bold"))
+        except Exception:
+            pass
+        F = ("Segoe UI", 12)
+        _sc = self._scroll_area(f, width=500, full=True)
         grid = ttk.LabelFrame(_sc, text=T("ACTIVITIES", "ACTIVITIES")); grid.pack(fill="both", expand=True, padx=4, pady=4)
         self._active_grid = grid
-        ttk.Label(grid, text=T("Tick IDs in the table, then press START.\n"
-                               "These IDs will only scroll/like/comment etc. — they will NOT post anything.",
-                               "Table me IDs ✔ karein, phir START dabayein.\n"
-                               "Ye IDs sirf scroll/like/comment karengi — koi POSTING nahi hogi."),
-                  foreground="#8ea0bd").pack(anchor="w", padx=8, pady=(4, 2))
+        cols = ttk.Frame(grid); cols.pack(fill="both", expand=True, padx=4, pady=6)
+        cols.columnconfigure(0, weight=1, uniform="actcols"); cols.columnconfigure(1, weight=1, uniform="actcols")
+        L = ttk.Frame(cols); L.grid(row=0, column=0, sticky="nsew", padx=(4, 12))
+        R = ttk.Frame(cols); R.grid(row=0, column=1, sticky="nsew", padx=(12, 4))
         self.active_vars = {}
         saved = load_active_settings()
+        CW = 18
 
-        def count_row(key, label, d_on, d_c):
+        def sp(parent, var, lo=0, hi=100, w=5):
+            x = tk.Spinbox(parent, from_=lo, to=hi, textvariable=var, width=w, font=F, justify="center")
+            x.pack(side="left", padx=2); _no_wheel(x)
+            return x
+
+        def chk(parent, text, var, w=CW):
+            ttk.Checkbutton(parent, text=text, variable=var, width=w, style="Big.TCheckbutton").pack(side="left")
+
+        def rowf(parent):
+            r = ttk.Frame(parent); r.pack(fill="x", padx=4, pady=6)
+            return r
+
+        def count_row(parent, key, label, d_on, d_c):
             d = saved.get(key, {})
-            row = ttk.Frame(grid); row.pack(fill="x", padx=6, pady=2)
+            row = rowf(parent)
             onv = tk.IntVar(value=1 if d.get("on", d_on) else 0)
             cnt = tk.StringVar(value=str(d.get("count", d_c)))
-            ttk.Checkbutton(row, text=label, variable=onv, width=20).pack(side="left")
-            tk.Spinbox(row, from_=0, to=100, textvariable=cnt, width=5).pack(side="left")
+            chk(row, label, onv); sp(row, cnt)
             self.active_vars[key] = {"on": onv, "count": cnt}
 
-        def range_row(key, label, d_on, dmn, dmx):
+        def range_row(parent, key, label, d_on, dmn, dmx):
             d = saved.get(key, {})
-            row = ttk.Frame(grid); row.pack(fill="x", padx=6, pady=2)
+            row = rowf(parent)
             onv = tk.IntVar(value=1 if d.get("on", d_on) else 0)
             vmn = tk.StringVar(value=str(d.get("min", dmn))); vmx = tk.StringVar(value=str(d.get("max", dmx)))
-            ttk.Checkbutton(row, text=label, variable=onv, width=20).pack(side="left")
-            tk.Spinbox(row, from_=0, to=120, textvariable=vmn, width=4).pack(side="left")
-            ttk.Label(row, text="to").pack(side="left", padx=2)
-            tk.Spinbox(row, from_=0, to=120, textvariable=vmx, width=4).pack(side="left")
-            ttk.Label(row, text="min").pack(side="left")
+            chk(row, label, onv); sp(row, vmn, 0, 120, 4)
+            ttk.Label(row, text="to", font=F).pack(side="left", padx=4)
+            sp(row, vmx, 0, 120, 4)
+            ttk.Label(row, text="min", font=F).pack(side="left", padx=4)
             self.active_vars[key] = {"on": onv, "min": vmn, "max": vmx}
 
-        count_row("check_notification", "Check Notification", True, 3)
-        range_row("scroll_feed", "Scroll New Feed", True, 2, 3)
-        range_row("check_stories", "Check Stories", True, 1, 1)
-        range_row("scroll_videos", "Scroll Videos", True, 2, 3)
-        range_row("scroll_reels", "Scroll Reels", True, 1, 3)
-        count_row("confirm_friends", "Confirm Friends", True, 4)
-        count_row("reaction", "Reaction on Post", True, 2)
+        def head(parent, txt):
+            ttk.Label(parent, text=txt, font=("Segoe UI", 12, "bold"), foreground="#22c3e6").pack(anchor="w", padx=4, pady=(8, 2))
 
+        # ---------------- LEFT: roz ka kaam ----------------
+        head(L, T("Daily activity", "Roz ka kaam"))
+        count_row(L, "check_notification", "Check Notification", True, 3)
+        range_row(L, "scroll_feed", "Scroll New Feed", True, 2, 3)
+        range_row(L, "check_stories", "Check Stories", True, 1, 1)
+        range_row(L, "scroll_videos", "Scroll Videos", True, 2, 3)
+        range_row(L, "scroll_reels", "Scroll Reels", True, 1, 3)
+        count_row(L, "confirm_friends", "Confirm Friends", True, 4)
+        count_row(L, "reaction", "Reaction on Post", True, 2)
         d = saved.get("check_message", {})
-        mrow = ttk.Frame(grid); mrow.pack(fill="x", padx=6, pady=2)
+        mrow = rowf(L)
         self._m_on = tk.IntVar(value=1 if d.get("on", True) else 0)
         self._m_cnt = tk.StringVar(value=str(d.get("count", 2)))
         self._m_rep = tk.IntVar(value=1 if d.get("reply_on", True) else 0)
         self._m_txt = tk.StringVar(value=d.get("reply_text", "{Hi|Hey|Holla}{\U0001F642|\U0001F60D}"))
-        ttk.Checkbutton(mrow, text="Check message", variable=self._m_on, width=20).pack(side="left")
-        tk.Spinbox(mrow, from_=0, to=100, textvariable=self._m_cnt, width=5).pack(side="left")
-        ttk.Checkbutton(mrow, text="Reply", variable=self._m_rep).pack(side="left", padx=4)
-        ttk.Entry(mrow, textvariable=self._m_txt, width=22).pack(side="left")
-
+        chk(mrow, "Check message", self._m_on); sp(mrow, self._m_cnt)
+        ttk.Checkbutton(mrow, text="Reply", variable=self._m_rep, style="Big.TCheckbutton").pack(side="left", padx=6)
+        tk.Entry(mrow, textvariable=self._m_txt, width=10, font=F).pack(side="left", fill="x", expand=True, ipady=2)
         d = saved.get("comments", {})
-        crow = ttk.Frame(grid); crow.pack(fill="x", padx=6, pady=2)
+        crow = rowf(L)
         self._c_on = tk.IntVar(value=1 if d.get("on", True) else 0)
         self._c_cnt = tk.StringVar(value=str(d.get("count", 1)))
         self._c_txt = tk.StringVar(value=d.get("text", "good, I agree with you"))
-        ttk.Checkbutton(crow, text="Comments on Post", variable=self._c_on, width=20).pack(side="left")
-        tk.Spinbox(crow, from_=0, to=100, textvariable=self._c_cnt, width=5).pack(side="left")
-        ttk.Entry(crow, textvariable=self._c_txt, width=24).pack(side="left", padx=4)
+        chk(crow, "Comments on Post", self._c_on); sp(crow, self._c_cnt)
+        tk.Entry(crow, textvariable=self._c_txt, width=10, font=F).pack(side="left", padx=6, fill="x", expand=True, ipady=2)
+        head(L, T("ID info", "ID ki maloomat"))
+        di = saved.get("detect_info", {"on": True})
+        self._di_on = tk.IntVar(value=1 if di.get("on", True) else 0)
+        r_ = rowf(L); chk(r_, T("Detect name, DOB, gender, location", "Naam, DOB, gender, location khud lao"), self._di_on, 40)
+        pl = saved.get("primary_loc", {})
+        self._pl_on = tk.IntVar(value=1 if pl.get("on") else 0)
+        r_ = rowf(L); chk(r_, T("Check primary location", "Primary location check"), self._pl_on, 40)
+        pm = saved.get("pro_mode", {})
+        self._pm_on = tk.IntVar(value=1 if pm.get("on") else 0)
+        r_ = rowf(L); chk(r_, T("Turn ON Professional mode (ID)", "Professional mode ON (ID)"), self._pm_on, 40)
 
-        count_row("add_friends", T("Add friends (suggest)", "Friends add (suggest)"), False, 3)
+        # hata diye (Danish): add friends / follow pages; status+copyright ab posting ke baad khud
+        for key in ("add_friends", "add_friends_uid", "follow_pages"):
+            self.active_vars[key] = {"on": tk.IntVar(value=0), "count": tk.StringVar(value="0"), "src": tk.StringVar(value="")}
+        self._ps_on = tk.IntVar(value=0); self._ps_del = tk.IntVar(value=0)
 
-        def list_row(key, label, d_c, hint):
-            d = saved.get(key, {})
-            row = ttk.Frame(grid); row.pack(fill="x", padx=6, pady=2)
-            onv = tk.IntVar(value=1 if d.get("on") else 0)
-            cnt = tk.StringVar(value=str(d.get("count", d_c)))
-            src = tk.StringVar(value=d.get("src", ""))
-            ttk.Checkbutton(row, text=label, variable=onv, width=20).pack(side="left")
-            tk.Spinbox(row, from_=0, to=100, textvariable=cnt, width=5).pack(side="left")
-            ttk.Entry(row, textvariable=src, width=18).pack(side="left", padx=4)
-            ttk.Button(row, text="...", width=3, command=lambda: src.set(
-                filedialog.askopenfilename(title=hint, filetypes=[("Text", "*.txt"), ("All", "*.*")]) or src.get())
-                       ).pack(side="left")
-            self.active_vars[key] = {"on": onv, "count": cnt, "src": src}
-
-        list_row("add_friends_uid", T("Add friends (UID list)", "Friends add (UID list)"), 3, "UID / profile links .txt")
-        list_row("follow_pages", T("Follow pages (list)", "Pages follow (list)"), 3, "Page links / IDs .txt")
+        # ---------------- RIGHT: posts, story, groups ----------------
+        head(R, T("Posts & story", "Posts aur story"))
         ck = saved.get("checkin", {})
-        ckr = ttk.Frame(grid); ckr.pack(fill="x", padx=6, pady=2)
         self._ck_on = tk.IntVar(value=1 if ck.get("on") else 0)
         self._ck_photo = tk.IntVar(value=1 if ck.get("photo") else 0)
         self._ck_cap = tk.StringVar(value=ck.get("caption", ""))
         self._ck_folder = tk.StringVar(value=ck.get("folder", ""))
-        ttk.Checkbutton(ckr, text=T("Check-in post (IP city)", "Check-in post (IP city)"), variable=self._ck_on,
-                        width=20).pack(side="left")
-        ttk.Entry(ckr, textvariable=self._ck_cap, width=18).pack(side="left", padx=2)
-        ttk.Checkbutton(ckr, text=T("+ photo (from photo folder)", "+ photo (photo folder se)"),
-                        variable=self._ck_photo).pack(side="left", padx=2)
-
-        # ---- Photo post (bina check-in) + photo folder ----
+        ckr = rowf(R)
+        chk(ckr, T("Check-in post (IP city)", "Check-in post (IP city)"), self._ck_on)
+        tk.Entry(ckr, textvariable=self._ck_cap, width=10, font=F).pack(side="left", padx=4, fill="x", expand=True, ipady=2)
+        ckr2 = rowf(R)
+        ttk.Label(ckr2, text="", width=CW).pack(side="left")
+        ttk.Checkbutton(ckr2, text=T("+ photo (from photo folder)", "+ photo (photo folder se)"),
+                        variable=self._ck_photo, style="Big.TCheckbutton").pack(side="left")
         pp = saved.get("photo_post", {})
         self._pp_on = tk.IntVar(value=1 if pp.get("on") else 0)
         self._pp_cap = tk.StringVar(value=pp.get("caption", ""))
         if not self._ck_folder.get():
             self._ck_folder.set(pp.get("folder", ""))
-        ppr = ttk.Frame(grid); ppr.pack(fill="x", padx=6, pady=2)
-        ttk.Checkbutton(ppr, text=T("Photo post (no check-in)", "Photo post (bina check-in)"), variable=self._pp_on,
-                        width=20).pack(side="left")
-        ttk.Entry(ppr, textvariable=self._pp_cap, width=18).pack(side="left", padx=2)
-        pfr = ttk.Frame(grid); pfr.pack(fill="x", padx=6, pady=2)
-        ttk.Label(pfr, text=T("   Photo folder:", "   Photo folder:"), width=20).pack(side="left")
-        ttk.Entry(pfr, textvariable=self._ck_folder, width=30).pack(side="left", padx=2)
-        ttk.Button(pfr, text=T("Select folder", "Folder chuno"), command=lambda: self._ck_folder.set(
-            filedialog.askdirectory(title=T("Photo folder (one photo per ID)", "Photo folder (har ID ki alag photo)"))
-            or self._ck_folder.get())).pack(side="left", padx=2)
-
-        # ---- Create story (photo ya video) ----
+        ppr = rowf(R)
+        chk(ppr, T("Photo post (no check-in)", "Photo post (bina check-in)"), self._pp_on)
+        tk.Entry(ppr, textvariable=self._pp_cap, width=10, font=F).pack(side="left", padx=4, fill="x", expand=True, ipady=2)
+        pfr = rowf(R)
+        ttk.Label(pfr, text=T("Photo folder:", "Photo folder:"), width=CW, font=F).pack(side="left")
+        tk.Entry(pfr, textvariable=self._ck_folder, width=10, font=F).pack(side="left", padx=4, fill="x", expand=True, ipady=2)
+        tk.Button(pfr, text=T("Select folder", "Folder chuno"), font=("Segoe UI", 11, "bold"), bg="#2d7de0", fg="white",
+                  relief="flat", padx=10, command=lambda: self._ck_folder.set(
+                      filedialog.askdirectory(title=T("Photo folder (one photo per ID)", "Photo folder (har ID ki alag photo)"))
+                      or self._ck_folder.get())).pack(side="left", padx=4)
         sy = saved.get("story", {})
         self._sy_on = tk.IntVar(value=1 if sy.get("on") else 0)
         self._sy_cnt = tk.StringVar(value=str(sy.get("count", 1)))
         self._sy_folder = tk.StringVar(value=sy.get("folder", ""))
-        syr = ttk.Frame(grid); syr.pack(fill="x", padx=6, pady=2)
-        ttk.Checkbutton(syr, text=T("Create story", "Story lagao"), variable=self._sy_on, width=20).pack(side="left")
-        tk.Spinbox(syr, from_=1, to=10, textvariable=self._sy_cnt, width=5).pack(side="left")
-        ttk.Entry(syr, textvariable=self._sy_folder, width=22).pack(side="left", padx=4)
-        ttk.Button(syr, text=T("Select folder", "Folder chuno"), command=lambda: self._sy_folder.set(
-            filedialog.askdirectory(title=T("Story folder (photos or videos)", "Story folder (photo ya video)"))
-            or self._sy_folder.get())).pack(side="left", padx=2)
-        ps = saved.get("page_status", {})
-        psr = ttk.Frame(grid); psr.pack(fill="x", padx=6, pady=2)
-        self._ps_on = tk.IntVar(value=1 if ps.get("on") else 0)
-        self._ps_del = tk.IntVar(value=1 if ps.get("delete_copyright") else 0)
-        di = saved.get("detect_info", {"on": True})
-        dir_ = ttk.Frame(grid); dir_.pack(fill="x", padx=6, pady=2)
-        self._di_on = tk.IntVar(value=1 if di.get("on", True) else 0)
-        ttk.Checkbutton(dir_, text=T("Detect name, DOB, gender, location", "Naam, DOB, gender, location khud lao"),
-                        variable=self._di_on).pack(side="left")
-        pl = saved.get("primary_loc", {})
-        plr = ttk.Frame(grid); plr.pack(fill="x", padx=6, pady=2)
-        self._pl_on = tk.IntVar(value=1 if pl.get("on") else 0)
-        ttk.Checkbutton(plr, text=T("Check primary location", "Primary location check"),
-                        variable=self._pl_on).pack(side="left")
-        pm = saved.get("pro_mode", {})
-        pmr = ttk.Frame(grid); pmr.pack(fill="x", padx=6, pady=2)
-        self._pm_on = tk.IntVar(value=1 if pm.get("on") else 0)
-        ttk.Checkbutton(pmr, text=T("Turn ON Professional mode (ID)", "Professional mode ON (ID)"),
-                        variable=self._pm_on).pack(side="left")
-        ttk.Checkbutton(psr, text=T("Status + monetization (ID + pages)", "Status + monetization (ID + pages)"),
-                        variable=self._ps_on, width=26).pack(side="left")
-        ttk.Checkbutton(psr, text=T("Auto-delete copyright flagged", "Copyright flagged khud delete"),
-                        variable=self._ps_del).pack(side="left", padx=4)
+        syr = rowf(R)
+        chk(syr, T("Create story", "Story lagao"), self._sy_on); sp(syr, self._sy_cnt, 1, 10)
+        syr2 = rowf(R)
+        ttk.Label(syr2, text=T("Story folder:", "Story folder:"), width=CW, font=F).pack(side="left")
+        tk.Entry(syr2, textvariable=self._sy_folder, width=10, font=F).pack(side="left", padx=4, fill="x", expand=True, ipady=2)
+        tk.Button(syr2, text=T("Select folder", "Folder chuno"), font=("Segoe UI", 11, "bold"), bg="#2d7de0", fg="white",
+                  relief="flat", padx=10, command=lambda: self._sy_folder.set(
+                      filedialog.askdirectory(title=T("Story folder (photos or videos)", "Story folder (photo ya video)"))
+                      or self._sy_folder.get())).pack(side="left", padx=4)
 
-        # ---- GROUP activities (ab isi list me) ----
-        ttk.Separator(grid, orient="horizontal").pack(fill="x", padx=6, pady=4)
+        head(R, T("Groups", "Groups"))
         gj = saved.get("group_join", {})
-        jr = ttk.Frame(grid); jr.pack(fill="x", padx=6, pady=2)
         self._gj_on = tk.IntVar(value=1 if gj.get("on") else 0)
         self._gj_cnt = tk.StringVar(value=str(gj.get("count", 5)))
-        ttk.Checkbutton(jr, text=T("Join trending groups", "Trending groups join"), variable=self._gj_on, width=20).pack(side="left")
-        tk.Spinbox(jr, from_=1, to=50, textvariable=self._gj_cnt, width=5).pack(side="left")
-
+        self._gj_file = tk.StringVar(value=gj.get("file", ""))
+        jr = rowf(R)
+        chk(jr, T("Join groups", "Groups join"), self._gj_on); sp(jr, self._gj_cnt, 1, 50)
+        jr2 = rowf(R)
+        ttk.Label(jr2, text=T("Groups file (.txt):", "Groups file (.txt):"), width=CW, font=F).pack(side="left")
+        tk.Entry(jr2, textvariable=self._gj_file, width=10, font=F).pack(side="left", padx=4, fill="x", expand=True, ipady=2)
+        tk.Button(jr2, text=T("Choose file", "File chuno"), font=("Segoe UI", 11, "bold"), bg="#2d7de0", fg="white",
+                  relief="flat", padx=10, command=lambda: self._gj_file.set(
+                      filedialog.askopenfilename(title=T("Group links, one per line", "Group links, har line ek"),
+                                                 filetypes=[("Text", "*.txt"), ("All", "*.*")]) or self._gj_file.get())
+                  ).pack(side="left", padx=4)
+        ttk.Label(R, text=T("   Empty = trending groups. With a file = joins those groups (one link per line).",
+                            "   Khaali = trending groups. File ho to wahi groups join (har line ek link)."),
+                  style="Muted.TLabel").pack(anchor="w", padx=4)
         ga = saved.get("group_active", {})
-        gar = ttk.Frame(grid); gar.pack(fill="x", padx=6, pady=2)
         self._ga_on = tk.IntVar(value=1 if ga.get("on") else 0)
         self._ga_min = tk.StringVar(value=str(ga.get("min", 3)))
-        ttk.Checkbutton(gar, text=T("Active in groups (min)", "Groups me active (min)"), variable=self._ga_on, width=20).pack(side="left")
-        tk.Spinbox(gar, from_=1, to=120, textvariable=self._ga_min, width=5).pack(side="left")
         self._ga_like = tk.IntVar(value=1 if ga.get("like", True) else 0)
-        ttk.Checkbutton(gar, text="Like", variable=self._ga_like).pack(side="left", padx=4)
         self._ga_comment = tk.IntVar(value=1 if ga.get("comment", True) else 0)
-        ttk.Checkbutton(gar, text=T("Comment", "Comment"), variable=self._ga_comment).pack(side="left")
-
+        gar = rowf(R)
+        chk(gar, T("Active in groups (min)", "Groups me active (min)"), self._ga_on); sp(gar, self._ga_min, 1, 120)
+        ttk.Checkbutton(gar, text="Like", variable=self._ga_like, style="Big.TCheckbutton").pack(side="left", padx=8)
+        ttk.Checkbutton(gar, text=T("Comment", "Comment"), variable=self._ga_comment, style="Big.TCheckbutton").pack(side="left")
         gp = saved.get("group_post", {})
-        gpr = ttk.Frame(grid); gpr.pack(fill="x", padx=6, pady=2)
         self._gp_on = tk.IntVar(value=1 if gp.get("on") else 0)
-        ttk.Checkbutton(gpr, text=T("Post in groups (text →)", "Groups me post (text →)"), variable=self._gp_on, width=20).pack(side="left")
         self._gp_txt = tk.StringVar(value=gp.get("text", ""))
-        ttk.Entry(gpr, textvariable=self._gp_txt, width=24).pack(side="left", padx=4)
-        ttk.Label(grid, text=T("Groups: bot writes relevant comments & skips hate/nudity (AI key in Settings = better).",
-                               "Groups: bot relevant comment likhta hai aur hate/nudity skip karta hai (AI key = behtar)."),
-                  foreground="#8ea0bd").pack(anchor="w", padx=8, pady=(2, 0))
+        gpr = rowf(R)
+        chk(gpr, T("Post in groups (text)", "Groups me post (text)"), self._gp_on)
+        tk.Entry(gpr, textvariable=self._gp_txt, width=10, font=F).pack(side="left", padx=4, fill="x", expand=True, ipady=2)
 
-        opt = ttk.Frame(grid); opt.pack(fill="x", padx=6, pady=4)
-        ttk.Label(opt, text="Loops:").pack(side="left")
+        bottom = ttk.Frame(grid); bottom.pack(fill="x", padx=8, pady=(10, 8))
+        ttk.Label(bottom, text="Loops:", font=("Segoe UI", 12, "bold")).pack(side="left")
         self.active_loops = tk.StringVar(value=str(saved.get("loops", 1)))
-        tk.Spinbox(opt, from_=1, to=50, textvariable=self.active_loops, width=5).pack(side="left", padx=4)
-        ttk.Label(opt, text="Threads:").pack(side="left", padx=(10, 2))
+        sp(bottom, self.active_loops, 1, 50)
+        ttk.Label(bottom, text="Threads:", font=("Segoe UI", 12, "bold")).pack(side="left", padx=(16, 2))
         self.active_threads = tk.StringVar(value="5")
-        tk.Spinbox(opt, from_=1, to=50, textvariable=self.active_threads, width=5).pack(side="left")
-        ttk.Button(grid, text=T("Save settings", "Save settings"), command=self._save_active_settings).pack(anchor="e", padx=8, pady=4)
+        sp(bottom, self.active_threads, 1, 50)
+        tk.Button(bottom, text="💾  " + T("Save settings", "Save settings"), command=self._save_active_settings,
+                  bg="#18a058", fg="white", relief="flat", font=("Segoe UI", 12, "bold"), padx=14, pady=4,
+                  cursor="hand2").pack(side="right")
 
     def _collect_active_settings(self):
         v = self.active_vars
@@ -12739,7 +12917,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             "check_message": {"on": bool(self._m_on.get()), "count": iv(self._m_cnt.get()),
                                "reply_on": bool(self._m_rep.get()), "reply_text": self._m_txt.get()},
             "comments": {"on": bool(self._c_on.get()), "count": iv(self._c_cnt.get()), "text": self._c_txt.get()},
-            "group_join": {"on": bool(self._gj_on.get()), "count": iv(self._gj_cnt.get()) or 5},
+            "group_join": {"on": bool(self._gj_on.get()), "count": iv(self._gj_cnt.get()) or 5,
+                           "file": self._gj_file.get().strip()},
             "group_active": {"on": bool(self._ga_on.get()), "min": iv(self._ga_min.get()) or 3,
                              "like": bool(self._ga_like.get()), "comment": bool(self._ga_comment.get())},
             "group_post": {"on": bool(self._gp_on.get()), "text": self._gp_txt.get()},
@@ -12980,89 +13159,314 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             log(f"LD[{idx}] error: {e}")
 
     # ---------- Schedule page ----------
+    # ---------- SCHEDULE (har page ka apna time, 7 din ek saath) ----------
     def _build_schedule_page(self):
-        f = self.pages["Schedule"]
-        cfg = ttk.LabelFrame(f, text="SCHEDULE"); cfg.pack(side="left", fill="y", padx=8, pady=8)
-        ttk.Label(cfg, text=T("Action:", "Kaam:")).pack(anchor="w", padx=8, pady=(8, 2))
-        self.sch_action = tk.StringVar(value="post")
-        for v, t in [("post", T("Post (video/reel/photo)", "Post (video/reel/photo)")), ("active", T("Active / warm-up", "Active / warm-up"))]:
-            ttk.Radiobutton(cfg, text=t, value=v, variable=self.sch_action).pack(anchor="w", padx=12)
-        ttk.Label(cfg, text=T("Post kind:", "Post kind:")).pack(anchor="w", padx=8, pady=(8, 2))
-        self.sch_kind = tk.StringVar(value="reel")
-        for v, t in [("reel", T("Reels", "Reels")), ("video", T("Videos", "Videos")), ("photo", T("Photos", "Photos"))]:
-            ttk.Radiobutton(cfg, text=t, value=v, variable=self.sch_kind).pack(anchor="w", padx=12)
+        f0 = self.pages["Schedule"]
+        BIG = ("Segoe UI", 13, "bold"); MID = ("Segoe UI", 12)
+        pw = ttk.PanedWindow(f0, orient="horizontal"); pw.pack(fill="both", expand=True)
+        left = ttk.Frame(pw); pw.add(left, weight=3)
+        f = ttk.Frame(pw); pw.add(f, weight=2)
+        self._pw_split(pw, 0.55)
+        cfg = ttk.LabelFrame(left, text=T("SCHEDULE — each page posts by itself at its times", "SCHEDULE — har page apne time par khud post")); cfg.pack(fill="x")
+        st = load_settings()
+        r0 = ttk.Frame(cfg); r0.pack(fill="x", padx=10, pady=(12, 8))
+        self.sch_on_btn = tk.Button(r0, font=BIG, relief="flat", padx=18, pady=6, cursor="hand2", fg="white",
+                                    command=self._sch_toggle)
+        self.sch_on_btn.pack(side="left")
+        self.sch_status = ttk.Label(r0, text="", font=("Segoe UI", 11)); self.sch_status.pack(side="left", padx=12)
+        self._sch_paint()
+        r1 = ttk.Frame(cfg); r1.pack(fill="x", padx=10, pady=8)
+        ttk.Label(r1, text=T("Times every day:", "Roz ke times:"), width=20, font=BIG).pack(side="left")
+        self.sch_times = tk.StringVar(value=st.get("sch_times", "21:00, 21:30"))
+        tk.Entry(r1, textvariable=self.sch_times, font=BIG, width=22).pack(side="left", ipady=3)
+        ttk.Label(r1, text=T("  (24h, comma: 09:30, 21:00)", "  (24 ghante, comma: 09:30, 21:00)"), style="Muted.TLabel").pack(side="left")
+        r2 = ttk.Frame(cfg); r2.pack(fill="x", padx=10, pady=8)
+        ttk.Label(r2, text=T("For how many days:", "Kitne din:"), width=20, font=BIG).pack(side="left")
+        self.sch_days = tk.StringVar(value=str(st.get("sch_days", 7)))
+        sp = tk.Spinbox(r2, from_=1, to=60, textvariable=self.sch_days, width=5, font=BIG, justify="center",
+                        command=self._sch_upd_until)
+        sp.pack(side="left"); _no_wheel(sp)
+        self.sch_until_lbl = ttk.Label(r2, text="", font=MID); self.sch_until_lbl.pack(side="left", padx=10)
+        self.sch_days.trace_add("write", lambda *_: self._sch_upd_until())
+        r3 = ttk.Frame(cfg); r3.pack(fill="x", padx=10, pady=8)
+        ttk.Label(r3, text=T("Post kind:", "Kya post ho:"), width=20, font=BIG).pack(side="left")
+        self.sch_kind = tk.StringVar(value=st.get("sch_kind", "reel"))
+        for v_, t_ in (("reel", "Reels"), ("video", "Video")):
+            tk.Radiobutton(r3, text=t_, value=v_, variable=self.sch_kind, font=MID, bg=PAL["bg"], fg="#e8edf7",
+                           selectcolor=PAL["panel2"], activebackground=PAL["bg"]).pack(side="left", padx=6)
+        r4 = ttk.Frame(cfg); r4.pack(fill="x", padx=10, pady=8)
+        ttk.Label(r4, text=T("Low content:", "Low content:"), width=20, font=BIG).pack(side="left")
+        ttk.Label(r4, text=T("auto-fetch new videos when fewer than", "jab videos is se kam hon to khud Fetch:"), font=MID).pack(side="left")
+        self.low_min = tk.StringVar(value=str(st.get("low_min", 3)))
+        sp2 = tk.Spinbox(r4, from_=1, to=50, textvariable=self.low_min, width=4, font=BIG, justify="center")
+        sp2.pack(side="left", padx=6); _no_wheel(sp2)
+        self.low_min.trace_add("write", lambda *_: save_settings({"low_min": self._iv(self.low_min.get()) or 3}))
+        r5 = ttk.Frame(cfg); r5.pack(fill="x", padx=10, pady=(10, 14))
+        tk.Button(r5, text="✔  " + T("Apply to ticked pages", "Tick pages par lagao"), command=self._sch_apply,
+                  bg="#1667d9", fg="white", relief="flat", font=BIG, padx=16, pady=6, cursor="hand2").pack(side="left")
+        tk.Button(r5, text="✖  " + T("Remove ticked pages", "Tick pages hatao"), command=self._sch_remove_ticked,
+                  bg="#8b1e2a", fg="white", relief="flat", font=BIG, padx=16, pady=6, cursor="hand2").pack(side="left", padx=8)
+        ttk.Label(left, text=T("Scheduled pages  (double-click 'Times' to change · right-click for more)",
+                               "Schedule wale pages  ('Times' par double-click se badlein · right-click se aur)"),
+                  font=BIG).pack(anchor="w", pady=(12, 4))
+        cols = [("no", "No."), ("idn", "ID"), ("acc", "Account"), ("page", "Page"), ("times", "Times"),
+                ("until", "Until"), ("next", "Next post"), ("last", "Last result"), ("left", "Videos left")]
+        self.sch_tbl = LVTable(left, cols, font_size=12, checkbox=False, on_double=self._sch_edit,
+                               on_menu=self._sch_menu)
+        self.sch_tbl.pack(fill="both", expand=True)
+        self.schedule_panel = AccountPanel(f, self, on_start=None, show_startstop=False)
+        self._sch_upd_until()
+        self.after(1500, self._sch_refresh)
+        threading.Thread(target=self._sch_loop, daemon=True).start()
 
-        tr = ttk.Frame(cfg); tr.pack(fill="x", padx=8, pady=8)
-        ttk.Label(tr, text=T("Time (for all IDs):", "Time (sab IDs ke liye):")).pack(side="left")
-        self.sch_timepicker = TimePicker(tr, 8, 0, "PM")
-        self.sch_timepicker.pack(side="left", padx=6)
+    def _sch_data(self):
+        return load_settings().get("page_sched", {}) or {}
 
-        self.sch_diff = tk.IntVar(value=0)
-        ttk.Checkbutton(cfg, text=T("DIFFERENT time per ID (set below)", "Har ID ke liye ALAG time (neeche set karein)"),
-                        variable=self.sch_diff, command=self._toggle_sch_diff).pack(anchor="w", padx=8, pady=2)
-        self.sch_diff_frame = ttk.LabelFrame(cfg, text=T("Per-ID time (checked IDs)", "Per-ID time (checked IDs)"))
-        self._sch_time_pickers = {}
+    def _sch_save(self, d):
+        save_settings({"page_sched": d})
 
-        pr = ttk.Frame(cfg); pr.pack(fill="x", padx=8, pady=4)
-        ttk.Label(pr, text="Threads:").pack(side="left")
-        self.sch_threads = tk.StringVar(value="5")
-        tk.Spinbox(pr, from_=1, to=50, textvariable=self.sch_threads, width=5).pack(side="left", padx=4)
+    def _sch_paint(self):
+        on = bool(load_settings().get("sch_on", False))
+        self.sch_on_btn.config(text=("⏰  Schedule: ON" if on else "⏸  Schedule: OFF"),
+                               bg=("#18a058" if on else "#5a6274"), activebackground=("#128047" if on else "#454c5c"))
+        self.sch_status.config(text=T("Keep the PC and this app ON — posts go at their times.",
+                                      "PC aur app ON rakhein — posts apne time par khud jayengi.") if on else
+                               T("OFF — nothing will post by itself.", "OFF — khud kuch post nahi hoga."))
 
-        self.schedule_panel = AccountPanel(f, self, on_start=self._start_schedule_batch, start_label="SCHEDULE START", show_pages=False)
+    def _sch_toggle(self):
+        save_settings({"sch_on": not bool(load_settings().get("sch_on", False))})
+        self._sch_paint()
+        self.log_q.put("[Schedule] " + ("ON" if load_settings().get("sch_on") else "OFF"))
 
-    def _toggle_sch_diff(self):
-        if self.sch_diff.get():
-            self.sch_diff_frame.pack(fill="x", padx=8, pady=4)
-            self._rebuild_sch_time_rows()
+    def _sch_upd_until(self):
+        import datetime as _dt
+        try:
+            n = max(1, int(self.sch_days.get()))
+        except Exception:
+            n = 7
+        until = (_dt.date.today() + _dt.timedelta(days=n - 1)).strftime("%a %d %b")
+        try:
+            self.sch_until_lbl.config(text=T(f"today → {until}", f"aaj se → {until}"))
+        except Exception:
+            pass
+
+    @staticmethod
+    def _sch_parse_times(txt):
+        import re as _re
+        out = []
+        for part in _re.split(r"[,;\s]+", txt or ""):
+            m = _re.match(r"^(\d{1,2})[:.](\d{2})$", part.strip())
+            if m and int(m.group(1)) < 24 and int(m.group(2)) < 60:
+                out.append(f"{int(m.group(1)):02d}:{m.group(2)}")
+        return sorted(set(out))
+
+    def _sch_apply(self):
+        import datetime as _dt
+        times = self._sch_parse_times(self.sch_times.get())
+        if not times:
+            messagebox.showwarning("Schedule", T("Write times like 21:00, 21:30", "Times aise likhein: 21:00, 21:30")); return
+        accs = self.schedule_panel.checked_accounts()
+        if not accs:
+            messagebox.showwarning("Schedule", T("Tick IDs on the right (their ticked pages get the schedule).",
+                                                 "Daayein IDs tick karein (un ke tick pages par schedule lagega).")); return
+        try:
+            n = max(1, int(self.sch_days.get()))
+        except Exception:
+            n = 7
+        today = _dt.date.today()
+        d = self._sch_data(); cnt = 0
+        for a in accs:
+            for p_ in [p for p in (a.get("pages") or []) if p.get("enabled")]:
+                old = d.get(p_["name"], {})
+                d[p_["name"]] = {"acc_id": a["id"], "times": times, "kind": self.sch_kind.get(),
+                                 "from": today.isoformat(), "until": (today + _dt.timedelta(days=n - 1)).isoformat(),
+                                 "done": old.get("done", {}), "last": old.get("last", "")}
+                cnt += 1
+        self._sch_save(d)
+        save_settings({"sch_times": self.sch_times.get(), "sch_days": n, "sch_kind": self.sch_kind.get()})
+        if cnt == 0:
+            messagebox.showwarning("Schedule", T("The ticked IDs have no ticked pages.", "Tick IDs ke koi page tick nahi."))
         else:
-            self.sch_diff_frame.pack_forget()
+            if not load_settings().get("sch_on"):
+                save_settings({"sch_on": True}); self._sch_paint()
+            self.log_q.put(T(f"[Schedule] {cnt} page(s): {', '.join(times)} daily for {n} day(s).",
+                             f"[Schedule] {cnt} page: roz {', '.join(times)} — {n} din."))
+        self._sch_refresh()
 
-    def _rebuild_sch_time_rows(self):
-        for w in self.sch_diff_frame.winfo_children():
-            w.destroy()
-        self._sch_time_pickers = {}
-        chosen = self.schedule_panel.checked_accounts() if hasattr(self, "schedule_panel") else []
-        if not chosen:
-            ttk.Label(self.sch_diff_frame, text=T("(First tick IDs in the right table, then re-check this)", "(Pehle right table mein IDs ✔ karein, phir ye dobara tick karein)")).pack(anchor="w", padx=6)
+    def _sch_remove_ticked(self):
+        d = self._sch_data(); n = 0
+        for a in self.schedule_panel.checked_accounts():
+            for p_ in (a.get("pages") or []):
+                if p_.get("enabled") and p_["name"] in d:
+                    d.pop(p_["name"]); n += 1
+        self._sch_save(d); self._sch_refresh()
+        self.log_q.put(T(f"[Schedule] removed {n} page(s).", f"[Schedule] {n} page hataye."))
+
+    def _sch_next(self, sc):
+        import datetime as _dt
+        now = _dt.datetime.now()
+        try:
+            d0 = max(_dt.date.fromisoformat(sc["from"]), now.date()); d1 = _dt.date.fromisoformat(sc["until"])
+        except Exception:
+            return ""
+        day = d0
+        while day <= d1:
+            for t in sc.get("times", []):
+                slot = f"{day.isoformat()} {t}"
+                dt = _dt.datetime.fromisoformat(slot)
+                if dt >= now - _dt.timedelta(minutes=1) and slot not in sc.get("done", {}):
+                    return dt.strftime("%a %H:%M")
+            day += _dt.timedelta(days=1)
+        return T("finished", "khatam")
+
+    def _sch_refresh(self):
+        try:
+            d = self._sch_data()
+            num = {a["id"]: i for i, a in enumerate(load_accounts(), 1)}
+            rows = []
+            for i, (pg, sc) in enumerate(sorted(d.items()), 1):
+                a = get_account(sc.get("acc_id")) or {}
+                left = count_unposted(pg, page_files(pg, sc.get("kind", "reel")))
+                lm = self._iv(load_settings().get("low_min", 3)) or 3
+                tag = "fail" if str(sc.get("last", "")).startswith(("Fail", "Missed")) else "ok"
+                rows.append((pg, [i, num.get(sc.get("acc_id"), ""), a.get("name", "?"), pg, ", ".join(sc.get("times", [])),
+                                  sc.get("until", ""), self._sch_next(sc), sc.get("last", ""), left], tag,
+                             {8: "#ffb020"} if left < lm else {}))
+            self.sch_tbl.set_rows(rows)
+        except Exception:
+            pass
+        self.after(30000, self._sch_refresh)
+
+    def _sch_edit(self, row, col=None, e=None):
+        pg = row[0]
+        if col != "times":
             return
-        for a in chosen:
-            row = ttk.Frame(self.sch_diff_frame); row.pack(fill="x", padx=6, pady=2)
-            ttk.Label(row, text=a["name"][:18], width=18).pack(side="left")
-            tp = TimePicker(row, 8, 0, "PM"); tp.pack(side="left")
-            self._sch_time_pickers[a["id"]] = tp
-
-    def _start_schedule_batch(self, accounts):
-        ready = self._apply_ix_daily_limit(accounts)
-        if not ready:
+        from tkinter import simpledialog
+        d = self._sch_data(); sc = d.get(pg)
+        if not sc:
             return
-        limit = self._iv(self.sch_threads.get()) or 1
-        self.stop_flag.clear()
+        v = simpledialog.askstring("Schedule", T(f"Times for {pg} (e.g. 21:00, 21:30):", f"{pg} ke times (jaise 21:00, 21:30):"),
+                                   initialvalue=", ".join(sc.get("times", [])), parent=self)
+        if v is None:
+            return
+        t = self._sch_parse_times(v)
+        if t:
+            sc["times"] = t; self._sch_save(d); self._sch_refresh()
 
-        def time_for(acc):
-            if self.sch_diff.get() and acc["id"] in self._sch_time_pickers:
-                return self._sch_time_pickers[acc["id"]].hhmm24()
-            return self.sch_timepicker.hhmm24()
+    def _sch_menu(self, row, e):
+        pg = row[0]
+        m = tk.Menu(self, tearoff=0)
+        m.add_command(label="▶  " + T("Post now (1 video)", "Abhi post karo (1 video)"), command=lambda: self._sch_fire(pg, manual=True))
+        m.add_command(label="⏰  " + T("Change times…", "Times badlo…"), command=lambda: self._sch_edit(row, "times"))
+        m.add_command(label="⬇  " + T("Fetch new videos now", "Abhi nayi videos Fetch"), command=lambda: self._low_content(pg, force=True))
+        m.add_separator()
+        m.add_command(label="✖  " + T("Remove from schedule", "Schedule se hatao"),
+                      command=lambda: (self._sch_save({k: v for k, v in self._sch_data().items() if k != pg}), self._sch_refresh()))
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
 
-        if self.sch_action.get() == "active":
-            s = self._collect_active_settings()
-            self.log_q.put(T(f"=== SCHEDULE ACTIVE: {len(ready)} IDs ===", f"=== SCHEDULE ACTIVE: {len(ready)} IDs ==="))
-            for a in ready:
-                t = threading.Thread(target=self._run_active, args=(a, s, time_for(a)), daemon=True)
-                t.start(); self.workers.append(t)
-        else:
-            kind = self.sch_kind.get()
-            cfg = {"interval": (40, 90), "upload_wait": None, "rotation": 1, "rot_gap": 0,
-                   "allow_dup": False, "scroll_between": False, "delete_after": False}
-            self.log_q.put(T(f"=== SCHEDULE POST: {len(ready)} IDs ===", f"=== SCHEDULE POST: {len(ready)} IDs ==="))
-            count = 0
-            for a in ready:
-                files = list_media_in_folder(a.get("folder", ""), kind)
-                if not files:
-                    self.log_q.put(T(f"[{a['name']}] folder empty — skipped.", f"[{a['name']}] folder khali — skip."))
-                    continue
-                t = threading.Thread(target=self._run_post, args=(a, files, kind, time_for(a), cfg), daemon=True)
-                t.start(); self.workers.append(t); count += 1
-            self.log_q.put(T(f"{count} IDs scheduled.", f"{count} IDs schedule ho gayin."))
+    def _sch_fire(self, pages_by_acc, manual=False):
+        """pages_by_acc = {acc_id: set(pages)} ya ek page ka naam."""
+        if isinstance(pages_by_acc, str):
+            sc = self._sch_data().get(pages_by_acc, {})
+            pages_by_acc = {sc.get("acc_id"): {pages_by_acc}}
+        kind = "reel"
+        d = self._sch_data()
+        for acc_id, pgs in pages_by_acc.items():
+            a = get_account(acc_id)
+            if not a:
+                continue
+            kind = d.get(next(iter(pgs)), {}).get("kind", "reel")
+            SCHED_STARTING[acc_id] = time.time()
+            self._start_post_batch([a], only_pages={acc_id: set(pgs)}, kind=kind, per_page=1, quiet=True, prefix="S")
+
+    def _sch_loop(self):
+        """Har 30 second: jis page ka time aa gaya, us par 1 video post (PC + app on hon)."""
+        import datetime as _dt
+        last_low = 0
+        while True:
+            try:
+                st = load_settings()
+                if st.get("sch_on"):
+                    now = _dt.datetime.now(); today = now.date().isoformat()
+                    d = st.get("page_sched", {}) or {}
+                    due, changed = {}, False
+                    for pg, sc in d.items():
+                        if not (sc.get("from", "") <= today <= sc.get("until", "")):
+                            continue
+                        for t in sc.get("times", []):
+                            slot = f"{today} {t}"
+                            if slot in sc.setdefault("done", {}):
+                                continue
+                            dt = _dt.datetime.fromisoformat(slot)
+                            late = (now - dt).total_seconds()
+                            if late < 0:
+                                continue
+                            if late > 45 * 60:
+                                sc["done"][slot] = "missed"; sc["last"] = T(f"Missed {t} (PC/app was off)", f"Missed {t} (PC/app band tha)")
+                                changed = True
+                                continue
+                            acc_id = sc.get("acc_id")
+                            if acc_id in BUSY_ACCS or time.time() - SCHED_STARTING.get(acc_id, 0) < 120:
+                                continue                     # ID abhi kaam mein — agle chakkar mein
+                            due.setdefault(acc_id, set()).add(pg)
+                            sc["done"][slot] = "started"; sc["last"] = T(f"Posting {t}…", f"Post ho rahi {t}…")
+                            changed = True
+                    for sc in d.values():                     # purane din ka hisaab saaf
+                        for k in [k for k in sc.get("done", {}) if k[:10] < (now.date() - _dt.timedelta(days=3)).isoformat()]:
+                            sc["done"].pop(k, None); changed = True
+                    if changed:
+                        save_settings({"page_sched": d})
+                    if due:
+                        self.log_q.put(T(f"[Schedule] time reached → posting on {sum(len(v) for v in due.values())} page(s)",
+                                         f"[Schedule] time aa gaya → {sum(len(v) for v in due.values())} page par post"))
+                        self.after(0, lambda dd=due: self._sch_fire(dd))
+                    if time.time() - last_low > 3600:        # ghante mein ek dafa low content check
+                        last_low = time.time()
+                        for pg, sc in d.items():
+                            if sc.get("from", "") <= today <= sc.get("until", ""):
+                                self._low_content(pg, kind=sc.get("kind", "reel"))
+            except Exception as e:
+                self.log_q.put(f"[Schedule] {e}")
+            time.sleep(30)
+
+    def _low_content(self, page, kind="reel", force=False):
+        """Folder mein nayi videos kam hon to Content Sources se khud Fetch."""
+        try:
+            n = count_unposted(page, page_files(page, kind))
+            lm = self._iv(load_settings().get("low_min", 3)) or 3
+            if n >= lm and not force:
+                return n
+            srcs = [x for x in sources_list() if (x.get("page") or "").strip().lower() == page.strip().lower()]
+            if not srcs:
+                self.log_q.put(T(f"⚠ Low content: {page} — only {n} new video(s) left. No Content Source set for this page (add it in Content Sources).",
+                                 f"⚠ Low content: {page} — sirf {n} nayi video bachi. Is page ka Content Source set nahi (Content Sources mein add karein)."))
+                return n
+            if _FETCH_LOCK.locked():
+                self.log_q.put(T(f"Low content: {page} ({n} left) — a fetch is running, will retry.",
+                                 f"Low content: {page} ({n} bachi) — fetch chal raha hai, baad mein."))
+                return n
+            self.log_q.put(T(f"⬇ Low content: {page} — only {n} new video(s) left → fetching new videos…",
+                             f"⬇ Low content: {page} — sirf {n} nayi video → nayi videos Fetch ho rahi hain…"))
+
+            def work():
+                with _FETCH_LOCK:
+                    allsrc = sources_list()
+                    for src in allsrc:
+                        if (src.get("page") or "").strip().lower() == page.strip().lower():
+                            fetch_tiktok(src, lambda m: self.log_q.put(m)); src["last_ts"] = time.time()
+                    sources_save(allsrc)
+                try:
+                    self.after(0, self._src_refresh)
+                except Exception:
+                    pass
+            threading.Thread(target=work, daemon=True).start()
+            return n
+        except Exception as e:
+            self.log_q.put(f"[Low content] {e}")
+            return None
 
     # ---------- Guide page (in-app help, English) ----------
     GUIDE_TEXT = """
@@ -13307,9 +13711,13 @@ downloads and replaces itself, then restarts. No manual download needed.
     def _build_settings_page(self):
         f = self._scroll_area(self.pages["Settings"], full=True)
         s = load_settings()
+        _two = ttk.Frame(f); _two.pack(fill="both", expand=True)
+        _two.columnconfigure(0, weight=1, uniform="setcols"); _two.columnconfigure(1, weight=1, uniform="setcols")
+        colL = ttk.Frame(_two); colL.grid(row=0, column=0, sticky="nsew")
+        colR = ttk.Frame(_two); colR.grid(row=0, column=1, sticky="nsew")
 
         # Update section (sab se upar)
-        upd = ttk.LabelFrame(f, text=T("Update", "Update"))
+        upd = ttk.LabelFrame(colL, text=T("Update", "Update"))
         upd.pack(fill="x", padx=12, pady=(12, 0))
         ur = ttk.Frame(upd); ur.pack(fill="x", padx=10, pady=6)
         ttk.Label(ur, text=T(f"Current version: {APP_VERSION}", f"Mojooda version: {APP_VERSION}"),
@@ -13326,7 +13734,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                               "Aik click GitHub se check kar ke update kar deta hai — dobara download nahi."),
                   foreground="#8ea0bd").pack(anchor="w", padx=10, pady=(0, 6))
 
-        lang = ttk.LabelFrame(f, text="Language")
+        lang = ttk.LabelFrame(colL, text="Language")
         lang.pack(fill="x", padx=12, pady=(12, 0))
         lr0 = ttk.Frame(lang); lr0.pack(fill="x", padx=10, pady=6)
         ttk.Label(lr0, text="Language:").pack(side="left")
@@ -13350,7 +13758,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                 pass
         zc.bind("<<ComboboxSelected>>", _zoom_now)
 
-        box = ttk.LabelFrame(f, text=T("Browser (default: FB Browser — built-in)", "Browser (default: FB Browser — built-in)"))
+        box = ttk.LabelFrame(colL, text=T("Browser (default: FB Browser — built-in)", "Browser (default: FB Browser — built-in)"))
         box.pack(fill="x", padx=12, pady=12)
         self.set_browser = tk.StringVar(value=s.get("browser", "fbbrowser"))
         for val, text in [("fbbrowser", T("FB Browser (built-in anti-detect: own fingerprint + proxy timezone per ID) — recommended",
@@ -13398,7 +13806,7 @@ downloads and replaces itself, then restarts. No manual download needed.
         ttk.Label(lr, text=T("profiles/day (OFF = no limit)", "profile/din (OFF = koi limit nahi)"), foreground="#8ea0bd").pack(side="left")
 
         # AI (relevant comments + hate/nudity skip)
-        aib = ttk.LabelFrame(f, text=T("AI (smart comments + skip hate/nudity)",
+        aib = ttk.LabelFrame(colL, text=T("AI (smart comments + skip hate/nudity)",
                                        "AI (smart comments + hate/nudity skip)"))
         aib.pack(fill="x", padx=12, pady=10)
         # FREE providers preset
@@ -13432,7 +13840,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                   foreground="#8ea0bd").pack(anchor="w", padx=10, pady=(0, 6))
 
         # Captcha solver
-        cap = ttk.LabelFrame(f, text=T("Captcha solver", "Captcha solver"))
+        cap = ttk.LabelFrame(colR, text=T("Captcha solver", "Captcha solver"))
         cap.pack(fill="x", padx=12, pady=10)
         self.set_local_ocr = tk.IntVar(value=1 if s.get("local_ocr", True) else 0)
         ttk.Checkbutton(cap, text=T("Solve text captcha locally for FREE (OCR) — 'Enter the characters you see'",
@@ -13450,7 +13858,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                   foreground="#8ea0bd").pack(anchor="w", padx=10, pady=(0, 4))
 
         # Our own API keys (doosre software ke liye)
-        ap = ttk.LabelFrame(f, text=T("Your OCR API keys (use in other software)",
+        ap = ttk.LabelFrame(colR, text=T("Your OCR API keys (use in other software)",
                                       "Aapki OCR API keys (doosre software me use karein)"))
         ap.pack(fill="both", padx=12, pady=10)
         arow = ttk.Frame(ap); arow.pack(fill="x", padx=10, pady=4)
@@ -13480,7 +13888,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                   foreground="#8ea0bd").pack(anchor="w", padx=10, pady=(0, 6))
 
         # Remote access from anywhere: Telegram + Tunnel
-        rem = ttk.LabelFrame(f, text=T("Remote access (control from anywhere)",
+        rem = ttk.LabelFrame(colR, text=T("Remote access (control from anywhere)",
                                        "Remote access (kahin se control)"))
         rem.pack(fill="x", padx=12, pady=10)
         t1 = ttk.Frame(rem); t1.pack(fill="x", padx=10, pady=4)
@@ -13502,7 +13910,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                         variable=self.set_tunnel_on).pack(anchor="w", padx=10, pady=4)
 
         # LDPlayer
-        ld = ttk.LabelFrame(f, text=T("LDPlayer (Android emulator)", "LDPlayer (Android emulator)"))
+        ld = ttk.LabelFrame(colR, text=T("LDPlayer (Android emulator)", "LDPlayer (Android emulator)"))
         ld.pack(fill="x", padx=12, pady=10)
         lr = ttk.Frame(ld); lr.pack(fill="x", padx=10, pady=6)
         ttk.Label(lr, text=T("ldconsole.exe path:", "ldconsole.exe path:")).pack(side="left")
@@ -13516,7 +13924,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                   foreground="#8ea0bd").pack(anchor="w", padx=10, pady=(0, 6))
 
         # Daily auto-upload
-        da = ttk.LabelFrame(f, text=T("Daily auto-upload (runs automatically at this time)", "Daily auto-upload (roz isi time khud chale)"))
+        da = ttk.LabelFrame(colR, text=T("Daily auto-upload (runs automatically at this time)", "Daily auto-upload (roz isi time khud chale)"))
         da.pack(fill="x", padx=12, pady=10)
         self.set_daily_auto = tk.IntVar(value=1 if s.get("daily_auto") else 0)
         ttk.Checkbutton(da, text=T("Auto-upload on all IDs every day at this time", "Har roz isi waqt sab IDs par auto-upload karein"),
@@ -13559,7 +13967,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                   foreground="#8ea0bd").pack(anchor="w", padx=10)
 
         ttk.Button(box, text=T("Save settings", "Settings save"), command=self._save_settings).pack(anchor="e", padx=12, pady=8)
-        ttk.Label(f, text=T("Hashtags and daily limit are now set per ID/page on the Accounts page.", "Hashtags, daily limit ab har ID/page ke saath Accounts page par set hote hain."),
+        ttk.Label(colR, text=T("Hashtags and daily limit are now set per ID/page on the Accounts page.", "Hashtags, daily limit ab har ID/page ke saath Accounts page par set hote hain."),
                   foreground="#8ea0bd").pack(anchor="w", padx=14)
 
     def _ai_apply_preset(self):
@@ -13942,6 +14350,7 @@ downloads and replaces itself, then restarts. No manual download needed.
             bot.upload_wait = cfg["upload_wait"]
         panel = getattr(self, "post_panel", None)
         page = account.get("page_name", "")
+        BUSY_ACCS.add(account["id"])
         try:
             bot.start(account)
             if not bot.login(wait_for_2fa_callback=self._wait_2fa):
@@ -13999,7 +14408,12 @@ downloads and replaces itself, then restarts. No manual download needed.
                         n_done += 1
                         continue
                     seen.add(h); todo.append((path, h))
-                    if cfg.get("per_page") and len(todo) >= cfg["per_page"]:
+                    _pp = cfg.get("per_page")
+                    if not cfg.get("force_per_page"):
+                        _ov = (load_settings().get("page_videos", {}) or {}).get(page)
+                        if _ov is not None:
+                            _pp = _ov                          # is page ki apni ginti (Page List se)
+                    if _pp and len(todo) >= _pp:
                         break                                  # har page par sirf itni videos
                     if len(todo) >= remaining_daily:
                         log(T(f"[{account['name']}] page daily limit reached.", f"[{account['name']}] page daily limit poori."))
@@ -14104,9 +14518,23 @@ downloads and replaces itself, then restarts. No manual download needed.
             if panel: panel.set_status(account["id"], "Error")
         finally:
             time.sleep(3); bot.stop()
+            BUSY_ACCS.discard(account["id"])
 
     def _page_check_after(self, bot, tgt, page, account, log):
         """Har page ke baad uski haalat check (status / monetize / reach / followers / engage) — Logs Viewer bharta hai."""
+        try:
+            # schedule wale page ka 'Last result' + low content (videos kam hon to khud Fetch)
+            d = load_settings().get("page_sched", {}) or {}
+            if page in d:
+                e = next((x for x in post_log_load() if x.get("page") == page), None)
+                if e:
+                    d[page]["last"] = (f"Posted ✔ {e.get('t', '')[11:16]}" if e.get("ok")
+                                       else f"Failed: {str(e.get('err', ''))[:50]}")
+                    save_settings({"page_sched": d})
+            if tgt.get("name") and not tgt.get("_deactivated"):
+                self._low_content(page, kind=d.get(page, {}).get("kind", "reel"))
+        except Exception:
+            pass
         if self.stop_flag.is_set() or not tgt.get("name") or tgt.get("_deactivated"):
             return
         try:

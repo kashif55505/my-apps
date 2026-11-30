@@ -25,3 +25,4 @@ vault/.gradle/
 vault/build/
 vault/app/build/
 __pycache__/
+facebook-uploader/data/
