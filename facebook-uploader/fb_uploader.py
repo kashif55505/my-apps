@@ -1956,16 +1956,49 @@ def acc_city(acc_id):
     return ii.get("city") or ii.get("countryCode") or ""
 
 
-def post_log_add(page, ok, posted="", files="", err="", acc_id="", via="", city=""):
-    """Har post ki ek line (browser + API)."""
+CUR_BATCH = {"id": ""}
+
+
+def new_log_batch(prefix="B"):
+    """Har START = naya run (batch). Logs Viewer mein dropdown se chuna ja sakta hai."""
+    import datetime as _dt
+    CUR_BATCH["id"] = f"{prefix}-" + _dt.datetime.now().strftime("%Y-%m-%d-%H-%M-%S-%f")
+    return CUR_BATCH["id"]
+
+
+def post_log_add(page, ok, posted="", files="", err="", acc_id="", via="", city="", activity="", batch=None):
+    """Har run (batch) mein har page ki EK line — har post par wahi line update hoti hai (Posted 2|3 -> 3|3)."""
     try:
-        e = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "acc": acc_number(acc_id) if acc_id else "",
-             "page": page, "ip": city or (acc_city(acc_id) if acc_id else ""), "ok": bool(ok),
-             "posted": posted, "files": files, "err": str(err or "")[:200], "via": via}
+        if batch is None:
+            batch = CUR_BATCH.get("id") or ""
+            if not batch:
+                batch = new_log_batch("A" if via == "API" else "B")
+        if not activity:
+            activity = "Post (API)" if via == "API" else "Post"
+        acc_no = acc_number(acc_id) if acc_id else ""
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
         with _PLOG_LOCK:
             lst = post_log_load()
+            prev = None
+            for k, x in enumerate(lst[:400]):
+                if x.get("batch") == batch and x.get("page") == page and str(x.get("acc", "")) == str(acc_no) \
+                        and x.get("via") == via:
+                    prev = lst.pop(k)
+                    break
+            e = {"id": f"{batch}|{acc_no}|{page}|{via}", "batch": batch, "t": now, "acc": acc_no, "page": page,
+                 "ip": city or (acc_city(acc_id) if acc_id else ""), "ok": bool(ok), "posted": posted,
+                 "files": files, "err": str(err or "")[:200], "via": via, "activity": activity,
+                 "n_ok": (prev or {}).get("n_ok", 0) + (1 if ok else 0),
+                 "n_fail": (prev or {}).get("n_fail", 0) + (0 if ok else 1)}
+            if prev:
+                e["start"] = prev.get("start", prev.get("t"))
+                if ok and not err and prev.get("err"):
+                    e["err"] = prev["err"]            # pehle wali galti dikhti rahe
+                e["ok"] = e["n_ok"] > 0
+            else:
+                e["start"] = now
             lst.insert(0, e)
-            json.dump(lst[:3000], open(_plog_path(), "w", encoding="utf-8"))
+            json.dump(lst[:5000], open(_plog_path(), "w", encoding="utf-8"))
     except Exception:
         pass
 
@@ -2050,6 +2083,13 @@ def api_page_stats(pid, page):
         vals = ((j.get("data") or [{}])[0].get("values") or [])
         if vals:
             out["reach"] = vals[-1].get("value", 0)
+    except Exception:
+        pass
+    try:
+        j = graph_get(f"{pid}/insights", tok, metric="page_post_engagements", period="days_28")
+        vals = ((j.get("data") or [{}])[0].get("values") or [])
+        if vals:
+            out["engage"] = vals[-1].get("value", 0)
     except Exception:
         pass
     try:
@@ -7339,7 +7379,7 @@ def api_run_page(pid, log=print, file_path=None, prog=""):
             _left = len(api_fresh_files(page))
         except Exception:
             _left = ""
-        post_log_add(page.get("name"), True, prog_ok, _left, "", page.get("owner", ""), "API")
+        post_log_add(page.get("name"), True, prog_ok, _left, "", page.get("owner", ""), "API", activity=f"{kind.title()} Post (API)")
         log(T(f"[API] {page.get('name')}: done ✔ ({rid})", f"[API] {page.get('name')}: ho gaya ✔ ({rid})"))
         if file_path and page.get("delete_after"):
             try:
@@ -7351,7 +7391,7 @@ def api_run_page(pid, log=print, file_path=None, prog=""):
     except Exception as e:
         api_add_history(pid, page.get("name"), kind, file_path or "", False, e, prog)
         api_update_page(pid, status="Error")
-        post_log_add(page.get("name"), False, prog, "", e, page.get("owner", ""), "API")
+        post_log_add(page.get("name"), False, prog, "", e, page.get("owner", ""), "API", activity=f"{kind.title()} Post (API)")
         log(T(f"[API] {page.get('name')}: FAILED — {e}", f"[API] {page.get('name')}: FAIL — {e}"))
         return False
 
@@ -8480,46 +8520,243 @@ class ProUIMixin:
         nb = ttk.Notebook(f); nb.pack(fill="both", expand=True, padx=12, pady=6)
         lv = ttk.Frame(nb)
         nb.add(lv, text="  Logs Viewer  ")
-        tb = ttk.Frame(lv); tb.pack(fill="x", padx=4, pady=4)
-        self.lg_q = tk.StringVar()
-        ttk.Entry(tb, textvariable=self.lg_q, width=28).pack(side="left")
-        ttk.Label(tb, text=T(" ← search", " ← search")).pack(side="left")
-        self.lg_q.trace_add("write", lambda *_: self._logs_refresh())
-        self.lg_day = tk.StringVar(value="All days")
-        self.lg_day_cb = ttk.Combobox(tb, textvariable=self.lg_day, width=14, state="readonly")
-        self.lg_day_cb.pack(side="left", padx=6)
-        self.lg_day_cb.bind("<<ComboboxSelected>>", lambda e: self._logs_refresh())
+        self._lv_views = []
+        self._lv_checked = set()
         self._lg_err_top = False
-        ttk.Button(tb, text=T("Errors ↑↓", "Errors ↑↓"), command=self._logs_toggle_err).pack(side="left", padx=4)
-        ttk.Button(tb, text=T("Refresh", "Refresh"), command=self._logs_refresh).pack(side="left", padx=4)
-        ttk.Button(tb, text=T("Clear log", "Log saaf"), command=self._logs_clear).pack(side="left", padx=4)
-        ttk.Button(tb, text="Pages", style="Green.TButton", command=self._page_manager).pack(side="right")
-        cols = (("no", "No.", 4), ("t", "Time", 10), ("acc", "ID", 4), ("page", "Page", 13), ("ip", "IP", 7),
-                ("st", "✔ / ✘", 6), ("posted", "Posted", 5), ("files", "Files", 5), ("mon", "Monetization", 9),
-                ("reach", "Reach", 6), ("fol", "Followers", 6), ("pst", "Page status", 11), ("err", "Error", 14))
-        tf = ttk.Frame(lv); tf.pack(fill="both", expand=True, padx=4)
-        self.lg_posts = ttk.Treeview(tf, columns=[c for c, _, _ in cols], show="headings")
-        for c, t, w in cols:
-            self.lg_posts.heading(c, text=t)
-            self.lg_posts.column(c, width=w * 12, minwidth=36,
-                                 anchor=("center" if c in ("no", "acc", "st", "posted", "files", "reach", "fol", "ip") else "w"),
-                                 stretch=False)
-        fit_tree_columns(self.lg_posts, {c: w for c, _, w in cols},
-                         {"no": 3, "t": 18, "acc": 3, "page": 16, "ip": 8, "st": 7, "posted": 4, "files": 4,
-                          "mon": 10, "reach": 5, "fol": 5, "pst": 10, "err": 16})
-        ys = ttk.Scrollbar(tf, orient="vertical", command=self.lg_posts.yview)
-        xs = ttk.Scrollbar(tf, orient="horizontal", command=self.lg_posts.xview)
-        self.lg_posts.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
-        self.lg_posts.grid(row=0, column=0, sticky="nsew"); ys.grid(row=0, column=1, sticky="ns"); xs.grid(row=1, column=0, sticky="ew")
-        tf.grid_rowconfigure(0, weight=1); tf.grid_columnconfigure(0, weight=1)
-        self.lg_posts.tag_configure("mon", background="#0f7a3a", foreground="white")
-        self.lg_posts.tag_configure("issue", background="#7a6a00", foreground="white")
-        self.lg_posts.tag_configure("fail", foreground="#ff6b6b")
-        self.lg_posts.tag_configure("ok", foreground="#3ee07a")
-        self.lg_posts.bind("<Double-1>", lambda e: self._page_detail(self.lg_posts.set(self.lg_posts.identify_row(e.y), "page"))
-                           if self.lg_posts.identify_row(e.y) else None)
+        self._lv_build(lv, popup=False)
         self.lg_act = tk.Text(nb, font=("Consolas", 10), relief="flat")
         nb.add(self.lg_act, text="  Activity Log  ")
+        self._lv_mtime = 0
+
+        def _tick():
+            try:
+                m = os.path.getmtime(_plog_path()) if os.path.exists(_plog_path()) else 0
+                if m != self._lv_mtime:
+                    self._lv_mtime = m
+                    vis = any(v.get("popup") for v in self._lv_views) or getattr(self, "_cur_page", "") == "Logs"
+                    if vis:
+                        self._logs_refresh()
+            except Exception:
+                pass
+            self.after(4000, _tick)
+        self.after(4000, _tick)
+
+    # ---- Logs Viewer (Bob jaisa): run dropdown, checkbox, delete, export, folder, pop-out ----
+    _LV_COLS = (("no", "No.", 5), ("t", "Timestamp", 19), ("acc", "ID", 4), ("page", "Account/Page", 20),
+                ("ip", "IP Location", 14), ("act", "Activity", 13), ("st", "Status", 8), ("err", "Error", 24),
+                ("posted", "Posted", 7), ("files", "Files", 6), ("mon", "Monetize", 14), ("reach", "Reach", 9),
+                ("fol", "Followers", 9), ("eng", "Engage", 9), ("pst", "Page Status", 12))
+
+    def _lv_style(self):
+        try:
+            st = ttk.Style()
+            st.configure("LV.Treeview", rowheight=30, font=("Segoe UI", 11),
+                         background="#262a36", fieldbackground="#262a36", foreground="#e8edf7", borderwidth=0)
+            st.configure("LV.Treeview.Heading", font=("Segoe UI", 11, "bold"), background="#1c2030",
+                         foreground="#e8edf7", relief="flat", padding=(4, 8))
+            st.map("LV.Treeview", background=[("selected", "#2d7de0")], foreground=[("selected", "white")])
+        except Exception:
+            pass
+
+    def _lv_build(self, parent, popup=False):
+        self._lv_style()
+        v = {"popup": popup}
+        tb = tk.Frame(parent, bg="#1c2030"); tb.pack(fill="x", padx=0, pady=0)
+        v["q"] = tk.StringVar()
+        ent = tk.Entry(tb, textvariable=v["q"], width=20, font=("Segoe UI", 12), bg="#e9edf5", fg="#555",
+                       relief="flat", insertbackground="#222")
+        ent.pack(side="left", padx=(10, 8), pady=10, ipady=5)
+        ph = "Search ..."
+        ent.insert(0, ph)
+
+        def _fin(_e):
+            if ent.get() == ph:
+                ent.delete(0, "end"); ent.config(fg="#111")
+
+        def _fout(_e):
+            if not ent.get():
+                ent.insert(0, ph); ent.config(fg="#555")
+        ent.bind("<FocusIn>", _fin); ent.bind("<FocusOut>", _fout)
+        v["ph"] = ph
+        v["q"].trace_add("write", lambda *_: self._logs_refresh())
+        v["batch"] = tk.StringVar(value="Latest run")
+        cb = ttk.Combobox(tb, textvariable=v["batch"], width=27, state="readonly", font=("Segoe UI", 11))
+        cb.pack(side="left", padx=4, pady=10, ipady=3)
+        cb.bind("<<ComboboxSelected>>", lambda e: self._logs_refresh())
+        _no_wheel(cb)
+        v["batch_cb"] = cb
+
+        def btn(txt, cmd, bg="#2d7de0", tip=None):
+            b = tk.Button(tb, text=txt, command=cmd, bg=bg, fg="white", activebackground="#1f5fb0",
+                          activeforeground="white", relief="flat", font=("Segoe UI", 12, "bold"),
+                          padx=10, pady=3, cursor="hand2")
+            return b
+        btn("🗑", lambda: self._lv_delete(v)).pack(side="left", padx=(8, 3))
+        btn("➦", lambda: self._lv_export(v)).pack(side="left", padx=3)
+        btn(T("Errors ↑↓", "Errors ↑↓"), self._logs_toggle_err, bg="#3a4258").pack(side="left", padx=(12, 3))
+        btn("⟳", self._logs_refresh, bg="#3a4258").pack(side="left", padx=3)
+        if not popup:
+            btn("⇱", self._lv_popout, bg="#3a4258").pack(side="right", padx=(3, 10))
+            btn("Pages", self._page_manager, bg="#18a058").pack(side="right", padx=3)
+        btn("📁 Logs Folder", self._lv_folder).pack(side="right", padx=(3, 10 if popup else 3))
+        v["count"] = tk.Label(tb, text="", bg="#1c2030", fg="#9fb0cc", font=("Segoe UI", 10))
+        v["count"].pack(side="left", padx=10)
+
+        tf = tk.Frame(parent, bg="#262a36"); tf.pack(fill="both", expand=True)
+        cols = self._LV_COLS
+        tv = ttk.Treeview(tf, columns=[c for c, _, _ in cols], show="tree headings", style="LV.Treeview")
+        tv.heading("#0", text="")
+        tv.column("#0", width=44, minwidth=44, stretch=False, anchor="center")
+        for c, t, w in cols:
+            tv.heading(c, text=t)
+            tv.column(c, width=w * 9, minwidth=40, anchor="center", stretch=False)
+        ys = ttk.Scrollbar(tf, orient="vertical", command=tv.yview)
+        xs = ttk.Scrollbar(tf, orient="horizontal", command=tv.xview)
+        tv.configure(yscrollcommand=ys.set, xscrollcommand=xs.set)
+        tv.grid(row=0, column=0, sticky="nsew"); ys.grid(row=0, column=1, sticky="ns"); xs.grid(row=1, column=0, sticky="ew")
+        tf.grid_rowconfigure(0, weight=1); tf.grid_columnconfigure(0, weight=1)
+        tv.tag_configure("mon", background="#0a8a12", foreground="white")
+        tv.tag_configure("issue", background="#8a6d00", foreground="white")
+        tv.tag_configure("fail", background="#3a1f25", foreground="#ff8a8a")
+        tv.tag_configure("ok", background="#262a36", foreground="#e8edf7")
+
+        def _click(e):
+            row = tv.identify_row(e.y)
+            if row and tv.identify_column(e.x) == "#0":
+                if row in self._lv_checked:
+                    self._lv_checked.discard(row)
+                else:
+                    self._lv_checked.add(row)
+                tv.item(row, image=(self.img_check if row in self._lv_checked else self.img_empty))
+                return "break"
+        tv.bind("<Button-1>", _click)
+        tv.bind("<Double-1>", lambda e: self._page_detail(tv.set(tv.identify_row(e.y), "page"))
+                if tv.identify_row(e.y) and tv.identify_column(e.x) != "#0" else None)
+        v["tv"] = tv
+        self._lv_views.append(v)
+        if not popup:
+            self.lg_posts = tv
+        return v
+
+    def _lv_fit(self, tv, shown):
+        """Har column ki chaurai us ke text ke mutabiq (Bob jaisa — kuch kata hua na ho)."""
+        try:
+            import tkinter.font as tkfont
+            fb = tkfont.Font(family="Segoe UI", size=11, weight="bold")
+            fn = tkfont.Font(family="Segoe UI", size=11)
+            caps = {"err": 420, "page": 300, "mon": 220, "pst": 200, "ip": 200}
+            for ci, (c, t, _w) in enumerate(self._LV_COLS):
+                w = fb.measure(t) + 28
+                for k, (_e, vals) in enumerate(shown[:300]):
+                    txt = str(k + 1) if c == "no" else str(vals[ci - 1])
+                    w = max(w, fn.measure(txt) + 24)
+                tv.column(c, width=min(w, caps.get(c, 260)))
+        except Exception:
+            pass
+
+    def _lv_popout(self):
+        for v in list(self._lv_views):
+            if v.get("popup") and v.get("win") and v["win"].winfo_exists():
+                v["win"].deiconify(); v["win"].lift(); return
+        w = tk.Toplevel(self)
+        w.title("Logs Viewer")
+        w.configure(bg="#1c2030")
+        try:
+            w.geometry(f"{min(1600, self.winfo_screenwidth() - 80)}x{min(800, self.winfo_screenheight() - 120)}+40+40")
+        except Exception:
+            pass
+        hdr = tk.Label(w, text="  📊  Logs Viewer", bg="#16497a", fg="#ffd34d", font=("Segoe UI", 16, "bold"), anchor="w")
+        hdr.pack(fill="x", ipady=8)
+        v = self._lv_build(w, popup=True)
+        v["win"] = w
+
+        def _close():
+            try:
+                self._lv_views.remove(v)
+            except ValueError:
+                pass
+            w.destroy()
+        w.protocol("WM_DELETE_WINDOW", _close)
+        self._logs_refresh()
+
+    def _lv_folder(self):
+        d = os.path.join(DATA_DIR, "logs")
+        os.makedirs(d, exist_ok=True)
+        try:
+            os.startfile(d)
+        except Exception as e:
+            messagebox.showinfo("Logs", d + "\n" + str(e))
+
+    def _lv_shown_rows(self, v):
+        return getattr(self, "_lv_rows_cache", {}).get(id(v), [])
+
+    def _lv_export(self, v):
+        rows = self._lv_shown_rows(v)
+        if not rows:
+            messagebox.showinfo("Logs", T("Nothing to export.", "Export ke liye kuch nahi.")); return
+        d = os.path.join(DATA_DIR, "logs"); os.makedirs(d, exist_ok=True)
+        b = v["batch"].get().replace(" ", "_") or "logs"
+        from tkinter import filedialog
+        path = filedialog.asksaveasfilename(parent=v.get("win") or self, initialdir=d, initialfile=f"{b}.csv",
+                                            defaultextension=".csv", filetypes=[("CSV", "*.csv")])
+        if not path:
+            return
+        import csv
+        with open(path, "w", newline="", encoding="utf-8-sig") as fh:
+            wr = csv.writer(fh)
+            wr.writerow([t for _, t, _ in self._LV_COLS])
+            for i, (_e, vals) in enumerate(rows, 1):
+                wr.writerow([i] + list(vals))
+        self.log_q.put(T(f"[Logs] Exported {len(rows)} rows → {path}", f"[Logs] {len(rows)} lines export → {path}"))
+        try:
+            os.startfile(os.path.dirname(path))
+        except Exception:
+            pass
+
+    def _lv_delete(self, v):
+        lst = post_log_load()
+        if self._lv_checked:
+            ids = set(self._lv_checked)
+            if not messagebox.askyesno("Logs", T(f"Delete {len(ids)} ticked row(s)?", f"{len(ids)} tick lines delete karein?"),
+                                       parent=v.get("win") or self):
+                return
+            keep = [e for e in lst if self._lv_key(e) not in ids]
+            self._lv_checked.clear()
+        else:
+            b = self._lv_cur_batch(v, lst)
+            if b == "__all__":
+                if not messagebox.askyesno("Logs", T("Delete ALL logs?", "SAARE logs delete karein?"), parent=v.get("win") or self):
+                    return
+                keep = []
+            else:
+                if not messagebox.askyesno("Logs", T(f"Delete run {b}?", f"Run {b} delete karein?"), parent=v.get("win") or self):
+                    return
+                keep = [e for e in lst if (e.get("batch") or "") != b]
+        with _PLOG_LOCK:
+            json.dump(keep, open(_plog_path(), "w", encoding="utf-8"))
+        self._logs_refresh()
+
+    @staticmethod
+    def _lv_key(e):
+        return e.get("id") or f"{e.get('t')}|{e.get('acc')}|{e.get('page')}|{e.get('via')}"
+
+    @staticmethod
+    def _lv_batches(lst):
+        seen, out = set(), []
+        for e in sorted(lst, key=lambda x: x.get("t", ""), reverse=True):
+            b = e.get("batch") or ""
+            if b and b not in seen:
+                seen.add(b); out.append(b)
+        return out
+
+    def _lv_cur_batch(self, v, lst):
+        sel = v["batch"].get()
+        if sel in ("All runs", ""):
+            return "__all__"
+        if sel == "Latest run":
+            bs = self._lv_batches(lst)
+            return bs[0] if bs else "__all__"
+        return sel
 
     def _logs_toggle_err(self):
         self._lg_err_top = not self._lg_err_top
@@ -8533,43 +8770,86 @@ class ProUIMixin:
 
     def _logs_refresh(self):
         lst = post_log_load()
-        days = sorted({e["t"][:10] for e in lst}, reverse=True)
+        stats = page_stats_load()
+        batches = self._lv_batches(lst)
+        if not hasattr(self, "_lv_rows_cache"):
+            self._lv_rows_cache = {}
+        for v in list(getattr(self, "_lv_views", [])):
+            try:
+                tv = v["tv"]
+                if not tv.winfo_exists():
+                    continue
+            except Exception:
+                continue
+            try:
+                v["batch_cb"].config(values=["Latest run", "All runs"] + batches)
+            except Exception:
+                pass
+            b = self._lv_cur_batch(v, lst)
+            q = v["q"].get().strip().lower()
+            if q == v["ph"].lower():
+                q = ""
+            rows = []
+            for e in lst:
+                if b != "__all__" and (e.get("batch") or "") != b:
+                    continue
+                ps = stats.get(e.get("page", ""), {})
+                via = e.get("via", "")
+                act = e.get("activity") or ("Post (API)" if via == "API" else "Post")
+                vals = [e.get("t", ""), e.get("acc", ""), e.get("page", ""), e.get("ip", ""), act,
+                        "OK" if e.get("ok") else "FAIL", e.get("err", ""), e.get("posted", ""), e.get("files", ""),
+                        ps.get("monetization", ""),
+                        f"{int(ps['reach']):,}" if str(ps.get("reach", "")).isdigit() else (ps.get("reach") or ""),
+                        f"{int(ps['followers']):,}" if str(ps.get("followers", "")).isdigit() else (ps.get("followers") or ""),
+                        f"{int(ps['engage']):,}" if str(ps.get("engage", "")).isdigit() else (ps.get("engage") or ""),
+                        ps.get("status", "") or ("Good" if e.get("ok") else "")]
+                if q and q not in " ".join(str(x) for x in vals).lower():
+                    continue
+                rows.append((e, ps, vals))
+            if self._lg_err_top:
+                rows.sort(key=lambda r: r[0].get("t", ""), reverse=True)
+                rows.sort(key=lambda r: 0 if (not r[0].get("ok") or (r[1].get("status") not in (None, "", "Good"))) else 1)
+            else:
+                rows.sort(key=lambda r: r[0].get("start") or r[0].get("t", ""))   # Bob jaisa: run ki tarteeb, pehla page upar
+                if b == "__all__":
+                    rows.sort(key=lambda r: r[0].get("t", ""), reverse=True)
+            try:
+                ypos = tv.yview()[0]
+            except Exception:
+                ypos = 0
+            tv.delete(*tv.get_children())
+            shown = []
+            for i, (e, ps, vals) in enumerate(rows[:3000], 1):
+                tag = "ok"
+                if not e.get("ok"):
+                    tag = "fail"
+                elif ps.get("status") and ps.get("status") not in ("Good", "Unknown", "OK"):
+                    tag = "issue"
+                elif ps.get("monetization"):
+                    tag = "mon"
+                key = self._lv_key(e)
+                try:
+                    tv.insert("", "end", iid=key, values=[i] + vals, tags=(tag,),
+                              image=(self.img_check if key in self._lv_checked else self.img_empty))
+                except Exception:
+                    tv.insert("", "end", values=[i] + vals, tags=(tag,), image=self.img_empty)
+                shown.append((e, vals))
+            self._lv_rows_cache[id(v)] = shown
+            self._lv_fit(tv, shown)
+            try:
+                tv.yview_moveto(ypos)
+            except Exception:
+                pass
+            n_ok = sum(1 for e, _ in shown if e.get("ok"))
+            try:
+                v["count"].config(text=f"{len(shown)} rows  ·  ✔ {n_ok}  ✘ {len(shown) - n_ok}")
+            except Exception:
+                pass
         try:
-            self.lg_day_cb.config(values=["All days"] + days)
+            self.lg_act.delete("1.0", "end")
+            self.lg_act.insert("end", "\n".join(self.log_buffer[-300:]))
         except Exception:
             pass
-        day = self.lg_day.get() if hasattr(self, "lg_day") else "All days"
-        q = (self.lg_q.get() if hasattr(self, "lg_q") else "").strip().lower()
-        stats = page_stats_load()
-        rows = []
-        for e in lst:
-            if day not in ("", "All days") and not e["t"].startswith(day):
-                continue
-            ps = stats.get(e.get("page", ""), {})
-            vals = [e["t"], e.get("acc", ""), e.get("page", ""), e.get("ip", ""), "✔  OK" if e.get("ok") else "✘  FAIL",
-                    e.get("posted", ""), e.get("files", ""), ps.get("monetization", ""),
-                    short_num(ps["reach"]) if ps.get("reach") not in (None, "") else "",
-                    short_num(ps["followers"]) if ps.get("followers") not in (None, "") else "",
-                    ps.get("status", ""), e.get("err", "")]
-            if q and q not in " ".join(str(v) for v in vals).lower():
-                continue
-            rows.append((e, ps, vals))
-        if self._lg_err_top:
-            rows.sort(key=lambda r: 0 if (not r[0].get("ok") or (r[1].get("status") not in (None, "", "Good"))) else 1)
-        else:
-            rows.sort(key=lambda r: r[0].get("t", ""), reverse=True)     # asal waqt ki tarteeb (naya upar)
-        self.lg_posts.delete(*self.lg_posts.get_children())
-        for i, (e, ps, vals) in enumerate(rows[:1500], 1):
-            tag = ("ok",)
-            if not e.get("ok"):
-                tag = ("fail",)
-            elif ps.get("status") and ps.get("status") not in ("Good", "Unknown"):
-                tag = ("issue",)
-            elif ps.get("monetization"):
-                tag = ("mon",)
-            self.lg_posts.insert("", "end", values=[i] + vals, tags=tag)
-        self.lg_act.delete("1.0", "end")
-        self.lg_act.insert("end", "\n".join(self.log_buffer[-300:]))
 
     # ---------- PAGE MANAGER (Bob Prime jaisa) ----------
     def _pm_rows(self):
@@ -11246,7 +11526,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             return
         limit = self._iv(self.p_threads.get()) or 1
         self.stop_flag.clear()
-        self.log_q.put(T(f"=== POST START: {len(jobs)} IDs, threads {limit}, {kind} ===", f"=== POST START: {len(jobs)} IDs, threads {limit}, {kind} ==="))
+        bid = new_log_batch("B")
+        cfg["activity"] = {"reel": "Reel Post", "video": "Video Post", "photo": "Photo Post"}.get(kind, "Post")
+        self.log_q.put(T(f"=== POST START: {len(jobs)} IDs, threads {limit}, {kind} — run {bid} ===",
+                         f"=== POST START: {len(jobs)} IDs, threads {limit}, {kind} — run {bid} ==="))
         mgr = threading.Thread(target=self._run_pool, args=(jobs, kind, None, limit, cfg), daemon=True)
         mgr.start(); self.workers.append(mgr)
 
@@ -12739,7 +13022,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                         if not ok and getattr(bot, "last_post_state", "") == "noswitch":
                             # video bilkul theek hai — sirf page switch nahi hua: file wahin rahe, is page ko chhoro
                             add_page_history(page, path, "fail", bot.last_error or "")
-                            post_log_add(page, False, f"{n_ok_pg}|{len(todo)}", len(todo), bot.last_error or "", account["id"], "Browser")
+                            post_log_add(page, False, f"{n_ok_pg}|{len(todo)}", len(todo), bot.last_error or "", account["id"], "Browser", activity=cfg.get("activity", ""))
                             break
                         if ok:
                             if not allow_dup:
@@ -12747,7 +13030,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                             inc_page_posted(page)
                             add_page_history(page, path, "success", "")
                             n_ok_pg += 1
-                            post_log_add(page, True, f"{n_ok_pg}|{len(todo)}", max(0, len(todo) - i), "", account["id"], "Browser")
+                            post_log_add(page, True, f"{n_ok_pg}|{len(todo)}", max(0, len(todo) - i), "", account["id"], "Browser", activity=cfg.get("activity", ""))
                             if cfg.get("delete_after") and tgt is targets[-1]:
                                 try:
                                     os.remove(path); log(T(f"[{account['name']}] deleted from device: {os.path.basename(path)}", f"[{account['name']}] device se delete: {os.path.basename(path)}"))
@@ -12760,7 +13043,8 @@ downloads and replaces itself, then restarts. No manual download needed.
                         else:
                             add_page_history(page, path, "fail", bot.last_error or T("post did not happen", "post nahi hui"))
                             post_log_add(page, False, f"{n_ok_pg}|{len(todo)}",
-                                         max(0, len(todo) - i), bot.last_error or "", account["id"], "Browser")
+                                         max(0, len(todo) - i), bot.last_error or "", account["id"], "Browser",
+                                         activity=cfg.get("activity", ""))
                             # fail -> delete NAHI, page folder ke andar 'Failed' folder mein
                             # ('confirm nahi hui' wali shayad lag chuki ho — usay 'Unconfirmed' folder mein, dobara na lage)
                             if getattr(bot, "last_post_state", "") == "unconfirmed" and not allow_dup:
