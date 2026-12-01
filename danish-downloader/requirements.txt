@@ -3,3 +3,4 @@ customtkinter
 imageio-ffmpeg
 playwright
 deno
+pillow

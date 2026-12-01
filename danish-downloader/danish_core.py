@@ -42,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.33"
+VERSION = "1.34"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -384,7 +384,8 @@ class Engine:
         self.running = False
         self._recent = {}
         self._plocks = {}
-        self.notify = lambda kind, msg: None      # GUI isay set karta hai (awaaz + popup)
+        self.notify = lambda kind, msg: None
+        self.item_factory = None      # GUI isay set karta hai (awaaz + popup)
 
     def _recent_names(self, folder):
         try:
@@ -525,6 +526,8 @@ class Engine:
             self._recent.setdefault(src["folder"], []).append(stem)
         self.store.mark_done(src, vid, entry["id"])
         self.log(f"   🖼 {stem}  [{saved} photo{'s' if saved != 1 else ''} → {PHOTOS_DIR}]")
+        if entry.get("_cb"):
+            entry["_cb"]("skipped", f"🖼 Photo post — {saved} photo(s) saved in {PHOTOS_DIR}")
         return "photo"
 
     @staticmethod
@@ -1188,6 +1191,15 @@ class Engine:
             opts = self.download_opts(temp)
             if max_mb > 0:
                 opts["max_filesize"] = int(max_mb * 1048576)
+            cb = entry.get("_cb")
+            if not cb and getattr(self, "item_factory", None):
+                try:
+                    cb = self.item_factory(src, entry)          # Downloads screen par line
+                    entry["_cb"] = cb
+                except Exception:
+                    cb = None
+            if cb:                                         # screen par % / MB / speed dikhane ke liye
+                opts["progress_hooks"] = list(opts["progress_hooks"]) + [lambda d: cb("progress", d)]
             if "tiktok" not in entry["url"].lower():
                 opts.pop("impersonate", None)              # browser-mode sirf TikTok ke liye (YouTube dheema hota hai)
             variants = [opts]
@@ -1203,12 +1215,16 @@ class Engine:
                 try:
                     with yt_dlp.YoutubeDL(vopts) as ydl:
                         info = ydl.extract_info(entry["url"], download=False)
+                        if cb:
+                            cb("info", info)
                         if self._is_photo_post(info, entry["url"]):
                             return self._download_photos(ydl, src, entry, info)
                         size = self._chosen_size(info)
                         if max_mb > 0 and size and size > max_mb * 1048576:
                             self.store.mark_done(src, str(info.get("id") or entry["id"]), entry["id"])
                             self.log(f"   ⏭ Skipped (too big: {size / 1048576:.0f} MB > {max_mb:.0f} MB): {entry['url']}")
+                            if cb:
+                                cb("skipped", f"Skipped — too big ({size / 1048576:.0f} MB > {max_mb:.0f} MB)")
                             return False
                         info = ydl.process_ie_result(info, download=True)
                     break
@@ -1237,6 +1253,8 @@ class Engine:
                 if max_mb > 0:
                     self.store.mark_done(src, vid, entry["id"])
                     self.log(f"   ⏭ Skipped (bigger than {max_mb:.0f} MB or not a video): {entry['url']}")
+                    if cb:
+                        cb("skipped", f"Skipped — bigger than {max_mb:.0f} MB or not a video")
                     return False
                 raise RuntimeError("Output file not found (maybe a photo post, not a video)")
             dl_secs = time.time() - t0
@@ -1273,11 +1291,15 @@ class Engine:
             spd = mb / dl_secs if dl_secs > 0 else 0
             meta = (f"{q}p, " if q else "") + f"{mb:.1f} MB, {dl_secs:.0f}s, {spd:.1f} MB/s" + (", AI name" if title else "")
             self.log(f"   ✓ {os.path.basename(final)}  [{meta}]")
+            if cb:
+                cb("done", {"path": final, "mb": mb, "q": q, "secs": dl_secs})
             return True
         except DownloadCancelled:
             return False
         except Exception as e:
             msg = str(e).replace("ERROR: ", "").strip().splitlines()[0][:160]
+            if entry.get("_cb"):
+                entry["_cb"]("error", msg)
             key = entry["id"] or entry["url"]
             with self.store.lock:
                 fc = src.setdefault("fail_counts", {})

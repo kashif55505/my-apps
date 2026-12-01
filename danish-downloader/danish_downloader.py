@@ -189,13 +189,164 @@ class SourceDialog(ctk.CTkToplevel):
         self.destroy()
 
 
+def _fmt_dur(sec):
+    try:
+        sec = int(sec)
+    except (TypeError, ValueError):
+        return ""
+    h, r = divmod(sec, 3600)
+    m, s_ = divmod(r, 60)
+    return f"{h}:{m:02d}:{s_:02d}" if h else f"{m:02d}:{s_:02d}"
+
+
+def _mb(b):
+    return f"{(b or 0) / 1048576:.1f} MB"
+
+
+class _RowProxy:
+    """Row banne se pehle aaye events rakh lo, row bante hi de do."""
+    def __init__(self):
+        self.row, self.pending, self.lock = None, [], threading.Lock()
+
+    def attach(self, row):
+        with self.lock:
+            self.row = row
+            pend, self.pending = self.pending, []
+        for k, d in pend:
+            row.callback(k, d)
+
+    def callback(self, kind, d):
+        with self.lock:
+            if self.row is None:
+                if kind != "progress" or d.get("status") != "downloading":
+                    self.pending.append((kind, d))
+                return
+        self.row.callback(kind, d)
+
+
+class LinkRow(ctk.CTkFrame):
+    """4K Downloader jaisi line: thumbnail, naam, %, MB, waqt, speed, Show in Folder."""
+    def __init__(self, parent, dlg, link, folder, label=""):
+        super().__init__(parent, fg_color=PANEL, corner_radius=10, border_width=1, border_color=BORDER)
+        self.dlg, self.link, self.folder, self.path = dlg, link, folder, None
+        self.finished, self.ok, self.label = False, False, label
+        self._last = 0.0
+        self.thumb = ctk.CTkLabel(self, text="⏳", width=128, height=72, fg_color=PANEL2, corner_radius=8,
+                                  font=(FONT, 20))
+        self.thumb.grid(row=0, column=0, rowspan=3, padx=10, pady=10)
+        self.title = ctk.CTkLabel(self, text=link, font=(FONT, 14, "bold"), text_color=TEXT, anchor="w")
+        self.title.grid(row=0, column=1, sticky="we", padx=(0, 10), pady=(10, 0))
+        self.sub = ctk.CTkLabel(self, text="retrieving information...", font=(FONT, 12), text_color=MUTED, anchor="w")
+        self.sub.grid(row=1, column=1, sticky="we", padx=(0, 10))
+        self.bar = ctk.CTkProgressBar(self, height=6, progress_color=GREEN, fg_color=PANEL2)
+        self.bar.set(0)
+        self.bar.grid(row=2, column=1, sticky="we", padx=(0, 10), pady=(4, 10))
+        self.bf = ctk.CTkButton(self, text="📂", width=44, height=36, fg_color=SEC, hover_color=SEC_H, text_color=SEC_TEXT,
+                                font=(FONT, 16), command=self.show, state="disabled")
+        self.bf.grid(row=0, column=2, rowspan=3, padx=10)
+        if label:
+            ctk.CTkLabel(self, text=label, font=(FONT, 11, "bold"), text_color=SEC_TEXT, fg_color=SEC,
+                         corner_radius=6).grid(row=0, column=3, rowspan=3, padx=(0, 10))
+        self.grid_columnconfigure(1, weight=1)
+        self.meta = ""
+
+    # worker thread se aata hai -> UI thread
+    def callback(self, kind, d):
+        if kind == "progress" and d.get("status") == "downloading":
+            now = time.time()
+            if now - self._last < 0.3:
+                return
+            self._last = now
+        try:
+            self.dlg.after(0, lambda: self._update(kind, d))
+        except Exception:
+            pass
+        if kind == "info" and d.get("thumbnail"):
+            threading.Thread(target=self._load_thumb, args=(d["thumbnail"],), daemon=True).start()
+
+    def _load_thumb(self, url):
+        try:
+            from PIL import Image
+            import io
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://www.tiktok.com/"})
+            im = Image.open(io.BytesIO(urllib.request.urlopen(req, timeout=20).read())).convert("RGB")
+            w, h = im.size
+            tw, th = 128, 72
+            k = max(tw / w, th / h)
+            im = im.resize((max(1, int(w * k)), max(1, int(h * k))))
+            l, t = (im.width - tw) // 2, (im.height - th) // 2
+            im = im.crop((l, t, l + tw, t + th))
+            cimg = ctk.CTkImage(light_image=im, dark_image=im, size=(tw, th))
+            self.dlg.after(0, lambda: self.thumb.configure(image=cimg, text=""))
+        except Exception:
+            pass
+
+    def _update(self, kind, d):
+        if not self.winfo_exists():
+            return
+        if kind == "info":
+            t = (d.get("title") or d.get("description") or self.link).replace("\n", " ")
+            self.title.configure(text=t[:90])
+            hgt, wid = d.get("height"), d.get("width")
+            q = min(hgt, wid) if hgt and wid else hgt
+            size = d.get("filesize") or d.get("filesize_approx")
+            parts = [_fmt_dur(d.get("duration")), _mb(size) if size else "", "MP4", f"{q}p" if q else "",
+                     f"{int(d['fps'])}fps" if d.get("fps") else ""]
+            self.meta = " · ".join(p for p in parts if p)
+            self.sub.configure(text=self.meta + "  — starting...", text_color=MUTED)
+        elif kind == "progress":
+            st = d.get("status")
+            if st == "downloading":
+                tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                got = d.get("downloaded_bytes") or 0
+                pct = got / tot if tot else 0
+                self.bar.set(pct)
+                spd = d.get("speed") or 0
+                eta = d.get("eta")
+                txt = f"{pct * 100:.0f}% downloaded · {_mb(got)} of {_mb(tot)}" if tot else f"{_mb(got)} downloaded"
+                if eta is not None:
+                    txt += f" · {int(eta)} second(s) left"
+                if spd:
+                    txt += f" · {spd * 8 / 1e6:.0f} Mbps"
+                self.sub.configure(text=txt, text_color=ACCENT)
+            elif st == "finished":
+                self.bar.set(1)
+                self.sub.configure(text="Processing...", text_color=ACCENT)
+        elif kind == "done":
+            self.path = d.get("path")
+            self.bar.set(1)
+            self.title.configure(text=os.path.splitext(os.path.basename(self.path))[0][:90])
+            parts = [p for p in self.meta.split(" · ") if not p.endswith("MB")] if self.meta else []
+            q = f"{d.get('q')}p" if d.get("q") else ""
+            info = " · ".join([x for x in (parts[:1] + [f"{d.get('mb', 0):.1f} MB", "MP4", q]) if x])
+            self.sub.configure(text=f"✓ {info}", text_color=GREEN_H)
+            self.bf.configure(state="normal")
+            self.finished, self.ok = True, True
+        elif kind == "error":
+            self.bar.configure(progress_color=RED)
+            self.sub.configure(text=f"✗ {str(d)[:110]}", text_color=RED)
+            self.finished = True
+        elif kind == "skipped":
+            self.sub.configure(text=f"⏭ {str(d)[:110]}", text_color=MUTED)
+            self.finished = True
+
+    def show(self):
+        try:
+            if self.path and os.path.exists(self.path):
+                subprocess.Popen(["explorer", "/select,", os.path.normpath(self.path)])
+            else:
+                os.startfile(self.folder)
+        except Exception:
+            pass
+
+
 class LinksDialog(ctk.CTkToplevel):
     """4K Downloader jaisa: link paste karo -> foran download (folder pehle chuno)."""
     def __init__(self, app):
         super().__init__(app)
         self.app = app
         self.title("Download from Links")
-        self.geometry("760x700")
+        self.geometry("980x820")
         self.configure(fg_color=PANEL)
         self.transient(app)
         self.started = set()
@@ -217,16 +368,14 @@ class LinksDialog(ctk.CTkToplevel):
         ctk.CTkLabel(self, text="2. Paste links — each link starts downloading right away (Ctrl+V, a new line is added "
                      "automatically).", font=(FONT, 12), text_color=MUTED, wraplength=700, justify="left").pack(
             anchor="w", padx=18, pady=(12, 0))
-        self.t = ctk.CTkTextbox(self, fg_color=PANEL2, border_color=BORDER, border_width=2, font=(FONT, 12))
-        self.t.pack(fill="both", expand=True, padx=18, pady=8)
+        self.t = ctk.CTkTextbox(self, height=110, fg_color=PANEL2, border_color=BORDER, border_width=2, font=(FONT, 12))
+        self.t.pack(fill="x", padx=18, pady=8)
         self.t._textbox.bind("<<Paste>>", self.on_paste)
         self.t._textbox.bind("<Control-KeyPress>", self.on_ctrl, add="+")
         self.l = ctk.CTkLabel(self, text="", font=(FONT, 13, "bold"), text_color=ACCENT, anchor="w")
         self.l.pack(fill="x", padx=18)
-        self.res = ctk.CTkTextbox(self, height=110, fg_color="#F7FCF9", text_color=ACCENT_H, font=("Consolas", 11),
-                                  border_width=1, border_color=BORDER)
-        self.res.pack(fill="x", padx=18, pady=(4, 0))
-        self.res.configure(state="disabled")
+        self.rows_box = ctk.CTkScrollableFrame(self, height=330, fg_color=BG, corner_radius=12)
+        self.rows_box.pack(fill="both", expand=True, padx=18, pady=(4, 0))
         bar = ctk.CTkFrame(self, fg_color="transparent")
         bar.pack(fill="x", padx=18, pady=12)
         btn(bar, "⬇  Download all links", self.go, color=PINK, hover=PINK_H, width=200).pack(side="right")
@@ -283,9 +432,11 @@ class LinksDialog(ctk.CTkToplevel):
         for l in links:
             self.started.add(l)
             self.app.log(f"▶ Link: {l}")
-            fut = self.pool.submit(self.app.engine.download_one, src, {"id": core.id_from_url(l), "url": l})
+            row = LinkRow(self.rows_box, self, l, folder)
+            row.pack(fill="x", pady=4, padx=4)
+            entry = {"id": core.id_from_url(l), "url": l, "_cb": row.callback}
+            fut = self.pool.submit(self.app.engine.download_one, src, entry)
             fut.add_done_callback(lambda f, l=l: self._done(f, l))
-            self._line(f"⏳ {l}")
         self._status()
 
     def _line(self, text):
@@ -305,8 +456,7 @@ class LinksDialog(ctk.CTkToplevel):
         self.n_done += 1
         self.n_ok += bool(ok)
         try:
-            self.after(0, lambda: (self._line(("✓ Downloaded  " if ok else "✗ Failed (see Activity Log)  ") + link),
-                                   self._status()))
+            self.after(0, self._status)
         except Exception:
             pass
 
@@ -818,9 +968,30 @@ class App(ctk.CTk):
         btn(tools, "⚡  Fill Selected", self.fill_selected, color=PINK, hover=PINK_H, width=150).pack(side="right", padx=6)
         btn(tools, "⟳  Check All", self.check_all, width=130).pack(side="right")
 
-        # table
-        tf = ctk.CTkFrame(self, fg_color=PANEL, corner_radius=14)
-        tf.pack(fill="both", expand=True, padx=18, pady=6)
+        # screens: Creators / Downloads
+        sw = ctk.CTkFrame(self, fg_color="transparent")
+        sw.pack(fill="x", padx=18, pady=(2, 0))
+        self.screen = ctk.CTkSegmentedButton(sw, values=["📋  Creators", "⬇  Downloads"], command=self._show_screen,
+                                             selected_color=GREEN, selected_hover_color=GREEN_H, font=(FONT, 14, "bold"),
+                                             height=38)
+        self.screen.set("📋  Creators")
+        self.screen.pack(side="left")
+        self.l_dl = ctk.CTkLabel(sw, text="", font=(FONT, 13), text_color=MUTED)
+        self.l_dl.pack(side="left", padx=14)
+        self.screens_holder = ctk.CTkFrame(self, fg_color="transparent")
+        self.screens_holder.pack(fill="both", expand=True, padx=18, pady=6)
+        tf = ctk.CTkFrame(self.screens_holder, fg_color=PANEL, corner_radius=14)
+        tf.pack(fill="both", expand=True)
+        self.tf = tf
+        self.dl_frame = ctk.CTkFrame(self.screens_holder, fg_color=PANEL, corner_radius=14)
+        dbar = ctk.CTkFrame(self.dl_frame, fg_color="transparent")
+        dbar.pack(fill="x", padx=10, pady=(10, 0))
+        ctk.CTkLabel(dbar, text="All downloads (newest on top)", font=(FONT, 14, "bold"), text_color=TEXT).pack(side="left")
+        btn(dbar, "Clear finished", self._clear_finished, color=SEC, hover=SEC_H, width=130).pack(side="right")
+        self.dl_box = ctk.CTkScrollableFrame(self.dl_frame, fg_color=BG, corner_radius=12)
+        self.dl_box.pack(fill="both", expand=True, padx=10, pady=10)
+        self.dl_rows = []
+        self.engine.item_factory = self._new_dl_item
         st = ttk.Style(self)
         st.theme_use("clam")
         self._style = st
@@ -1059,6 +1230,54 @@ class App(ctk.CTk):
             self._select_all(e.widget)
             return "break"
 
+    # ---- Downloads screen
+    def _show_screen(self, v):
+        if v.startswith("⬇"):
+            self.tf.pack_forget()
+            self.dl_frame.pack(fill="both", expand=True)
+        else:
+            self.dl_frame.pack_forget()
+            self.tf.pack(fill="both", expand=True)
+
+    def _new_dl_item(self, src, entry):
+        """Worker thread se: har video ki line Downloads screen par. Callback foran milta hai."""
+        proxy = _RowProxy()
+        folder = src.get("folder", "")
+        name = os.path.basename(os.path.normpath(folder)) if folder else ""
+
+        def make():
+            try:
+                kids = self.dl_box.winfo_children()
+                row = LinkRow(self.dl_box, self, entry["url"], folder, label=name)
+                if kids:
+                    row.pack(fill="x", pady=4, padx=4, before=kids[0])     # nayi upar
+                else:
+                    row.pack(fill="x", pady=4, padx=4)
+                self.dl_rows.insert(0, row)
+                for old in self.dl_rows[300:]:                              # zyada purani hata do
+                    old.destroy()
+                del self.dl_rows[300:]
+                proxy.attach(row)
+            except Exception:
+                pass
+        self.after(0, make)
+        return proxy.callback
+
+    def _clear_finished(self):
+        keep = []
+        for r in self.dl_rows:
+            if r.finished:
+                r.destroy()
+            else:
+                keep.append(r)
+        self.dl_rows = keep
+
+    def _dl_counts(self):
+        act = sum(1 for r in self.dl_rows if not r.finished)
+        ok = sum(1 for r in self.dl_rows if r.finished and r.ok)
+        txt = f"⬇ {act} downloading • ✓ {ok} done" if self.dl_rows else ""
+        self.l_dl.configure(text=txt)
+
     # ---- checkbox / drag select (tick = selection; click kabhi purane tick nahi mitata)
     def _apply_checks(self):
         items = self.tree.get_children()
@@ -1238,6 +1457,10 @@ class App(ctk.CTk):
 
     def _tick(self):
         self.refresh()
+        try:
+            self._dl_counts()
+        except Exception:
+            pass
         # an auto update finished while a job was running -> restart as soon as idle
         if self.restart_pending and not self.engine.running:
             v, self.restart_pending = self.restart_pending, None
@@ -1383,7 +1606,7 @@ class App(ctk.CTk):
         self.log("⬇ Installing helpers for TikTok + YouTube (one time, 1-3 minutes)...")
         try:
             r = subprocess.run([self._python(), "-m", "pip", "install", "--upgrade", "yt-dlp[default,curl-cffi]",
-                                "playwright", "deno"],
+                                "playwright", "deno", "pillow"],
                                capture_output=True, text=True, creationflags=NO_WINDOW)
             if r.returncode == 0:
                 self.log("✓ Browser-mode installed. Restarting to use it...")
