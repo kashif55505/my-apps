@@ -1,5 +1,5 @@
 {
-  "version": "1.44",
+  "version": "1.45",
   "files": [
     "ed25519_min.py",
     "danish_license.py",
@@ -8,5 +8,5 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Fixed: clicking in the Creators table froze the app."
+  "notes": "Fits small screens/laptops: all table columns visible, settings and log always shown."
 }

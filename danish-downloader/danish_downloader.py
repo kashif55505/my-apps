@@ -925,6 +925,12 @@ class App(ctk.CTk):
         self._upd_lock = threading.Lock()
         self.restart_pending = None
 
+        self.small = self._small_screen()
+        if self.small:                               # chhoti screen (laptop) par sab kuch thora chhota
+            try:
+                ctk.set_widget_scaling(0.85)
+            except Exception:
+                pass
         self._build()
         self._counts, self._rowvals, self._logfq = {}, {}, queue.Queue()
         self.refresh()
@@ -1028,7 +1034,8 @@ class App(ctk.CTk):
         st.map("D.Treeview.Heading", background=[("active", SEC_H)])
         self.checked = set()
         cols = ("chk", "folder", "platform", "stock", "status", "done", "last", "link")
-        self.tree = ttk.Treeview(tf, columns=cols, show="headings", style="D.Treeview", selectmode="extended")
+        self.tree = ttk.Treeview(tf, columns=cols, show="headings", style="D.Treeview", selectmode="extended",
+                                 height=3)
         self.tree.heading("chk", text="☐", command=self._toggle_all)
         self.tree.column("chk", width=46, anchor="center", stretch=False)
         for c, t, w in (("folder", "Folder / Page", 160), ("platform", "Platform", 80),
@@ -1043,6 +1050,7 @@ class App(ctk.CTk):
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=10)
         sb.pack(side="right", fill="y", pady=10, padx=(0, 6))
+        self.tree.bind("<Configure>", self._fit_columns, add="+")
         self.tree.bind("<Double-1>", self._tree_double)
         self.tree.bind("<Button-3>", self._tree_menu)
         self.tree.bind("<ButtonPress-1>", self._tree_press, add="+")
@@ -1119,7 +1127,7 @@ class App(ctk.CTk):
         lf = ctk.CTkFrame(self, fg_color=PANEL, corner_radius=14)
         lf.pack(fill="both", padx=18, pady=(6, 16))
         ctk.CTkLabel(lf, text="Activity Log", font=(FONT, 12, "bold"), text_color=HEAD).pack(anchor="w", padx=14, pady=(8, 0))
-        self.t_log = ctk.CTkTextbox(lf, height=170, fg_color="#F7FCF9", text_color=ACCENT_H, border_width=1, border_color=BORDER,
+        self.t_log = ctk.CTkTextbox(lf, height=90 if self.small else 170, fg_color="#F7FCF9", text_color=ACCENT_H, border_width=1, border_color=BORDER,
                                     font=("Consolas", 11), corner_radius=10)
         self.t_log.pack(fill="both", expand=True, padx=10, pady=(4, 10))
         self.t_log.configure(state="disabled")
@@ -1193,19 +1201,48 @@ class App(ctk.CTk):
                      font=(FONT, 13), text_color="#78350F").pack()
         self._toast = t
 
+    def _small_screen(self):
+        try:
+            self.update_idletasks()
+            k = ctk.ScalingTracker.get_window_dpi_scaling(self) or 1.0
+        except Exception:
+            k = 1.0
+        h = self.winfo_screenheight() / k
+        w = self.winfo_screenwidth() / k
+        return h < 900 or w < 1500
+
+    def _fit_columns(self, e=None):
+        """Saare columns table ki chaurai mein fit (kuch bahar na kate)."""
+        if not hasattr(self, "tree"):
+            return
+        total = (e.width if e else self.tree.winfo_width()) - 4
+        if total < 200:
+            return
+        size = getattr(self, "_tsize", 12)
+        chk = int(46 * size / 11)
+        weights = (("folder", 160), ("platform", 80), ("stock", 150), ("status", 300),
+                   ("done", 90), ("last", 150), ("link", 260))
+        if getattr(self, "_last_fit", None) == (total, size):
+            return
+        self._last_fit = (total, size)
+        rest = max(total - chk, 300)
+        tw = sum(w for _, w in weights)
+        self.tree.column("chk", width=chk, minwidth=20)
+        for c, w in weights:
+            self.tree.column(c, width=int(rest * w / tw), minwidth=30, stretch=False)
+
     def _apply_text_size(self, size):
         """Creator list ka text size (dur se nazar aaye)."""
         st = self._style
+        if getattr(self, "small", False):
+            size = min(size, 12)
+        self._tsize = size
         st.configure("D.Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT,
                      rowheight=int(size * 2.6), borderwidth=0, font=(FONT, size))
         st.configure("D.Treeview.Heading", background="#DCFCE7", foreground=HEAD,
                      font=(FONT, size, "bold"), relief="flat", padding=8)
-        if hasattr(self, "tree"):
-            k = size / 11
-            self.tree.column("chk", width=int(46 * k))
-            for c, w in (("folder", 160), ("platform", 80), ("stock", 150), ("status", 300),
-                         ("done", 90), ("last", 150), ("link", 260)):
-                self.tree.column(c, width=int(w * k))
+        self._last_fit = None
+        self._fit_columns()
 
     # ------------------------------------------------------------ right-click / copy-paste everywhere
     def _install_clipboard_menus(self):
