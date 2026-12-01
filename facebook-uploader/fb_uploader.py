@@ -479,7 +479,11 @@ def wg_import_files(paths):
             continue
         if "[Interface]" not in txt or "[Peer]" not in txt:
             continue
-        name = os.path.splitext(os.path.basename(p))[0][:40]
+        name = os.path.basename(p)
+        for _ext in (".txt", ".conf"):                 # WhatsApp "us-mia.conf.txt" -> "us-mia"
+            if name.lower().endswith(_ext):
+                name = name[:-len(_ext)]
+        name = name[:40]
         base, k = name, 2
         while name in have:
             name = f"{base}-{k}"; k += 1
@@ -995,6 +999,45 @@ def ip_filter_verdict(cc, cfg=None):
     return "blocked" if cc in lst else ""
 
 
+def _browser_ip_check(pg, log=print, who=""):
+    """Browser ke andar se IP check — 3 alag services, har ek 2 dafa (tunnel pehli dafa der se judta hai).
+    Sab ka jawab ip-api jaisa: status/query/city/regionName/country/countryCode/timezone/isp."""
+    def _ipapi(j):
+        return j
+    def _ipwho(j):
+        if not j.get("success"):
+            return {}
+        return {"status": "success", "query": j.get("ip"), "city": j.get("city"), "regionName": j.get("region"),
+                "country": j.get("country"), "countryCode": j.get("country_code"),
+                "timezone": (j.get("timezone") or {}).get("id"), "isp": (j.get("connection") or {}).get("isp", "")}
+    def _ipinfo2(j):
+        if not j.get("ip"):
+            return {}
+        cc = (j.get("country") or "").upper()
+        name = dict(COUNTRIES).get(cc, cc)
+        return {"status": "success", "query": j.get("ip"), "city": j.get("city"), "regionName": j.get("region"),
+                "country": name, "countryCode": cc, "timezone": j.get("timezone"), "isp": j.get("org", "")}
+    svcs = [("http://ip-api.com/json/?fields=status,query,city,regionName,country,countryCode,timezone,isp", _ipapi),
+            ("https://ipwho.is/", _ipwho),
+            ("https://ipinfo.io/json", _ipinfo2)]
+    last = ""
+    for rnd in range(2):
+        for url, conv in svcs:
+            try:
+                pg.goto(url, timeout=20000 if rnd == 0 else 30000)
+                j = json.loads(pg.inner_text("body"))
+                out = conv(j) or {}
+                if out.get("status") == "success" and out.get("query"):
+                    return out
+                last = "bad answer"
+            except Exception as e:
+                last = e.__class__.__name__
+        if rnd == 0:
+            log(T(f"[{who}] IP check slow ({last}) — trying again...", f"[{who}] IP check slow ({last}) — dobara koshish..."))
+            time.sleep(4)
+    raise RuntimeError(last or "ip check failed")
+
+
 def fb_browser_launch(pw, account, cfg, headless=False, log=print):
     """Apna browser kholo. Return (context, slot)."""
     acc = get_account(account["id"]) or account
@@ -1093,9 +1136,7 @@ def fb_browser_launch(pw, account, cfg, headless=False, log=print):
     ip_ok = False
     try:
         _pg = ctx.pages[0] if ctx.pages else ctx.new_page()
-        _pg.goto("http://ip-api.com/json/?fields=status,query,city,regionName,country,countryCode,timezone,isp",
-                 timeout=25000)
-        info = json.loads(_pg.inner_text("body"))
+        info = _browser_ip_check(_pg, log=log, who=acc["name"])
         if info.get("status") == "success":
             ip_ok = True
             update_account(acc["id"], ip_info=info, last_ip=info.get("query"))
@@ -1129,7 +1170,10 @@ def fb_browser_launch(pw, account, cfg, headless=False, log=print):
                         ctx.route(pat, _block)
         _pg.goto("about:blank")
     except Exception as e:
-        log(T(f"[{acc['name']}] CHECK IP failed: {e.__class__.__name__}", f"[{acc['name']}] CHECK IP nahi hua."))
+        log(T(f"[{acc['name']}] CHECK IP failed: {str(e)[:80]} — the tunnel/VPN of this ID may not be working "
+              f"(Proxy Management → Check tunnels).",
+              f"[{acc['name']}] CHECK IP nahi hua ({str(e)[:80]}) — is ID ka tunnel/VPN shayad nahi chal raha "
+              f"(Proxy Management → Check tunnels)."))
         try:
             time.sleep(1)
             (ctx.pages[0] if ctx.pages else ctx.new_page()).goto("about:blank")
@@ -9016,7 +9060,7 @@ class ProUIMixin:
                                 st.get(t_["name"], "-"), ", ".join(used.get(t_["name"], [])) or "-"))
 
     def _wg_import(self):
-        paths = filedialog.askopenfilenames(title="WireGuard .conf", filetypes=[("WireGuard", "*.conf"), ("All", "*.*")])
+        paths = filedialog.askopenfilenames(title="WireGuard .conf", filetypes=[("WireGuard (.conf / WhatsApp .txt)", "*.conf *.txt"), ("All", "*.*")])
         if paths:
             n = wg_import_files(paths)
             self.log_q.put(T(f"[VPN] {n} tunnel(s) added.", f"[VPN] {n} tunnel add hue."))
