@@ -362,11 +362,24 @@ def _save(path, data):
 
 
 def load_accounts():
-    return _load(ACCOUNTS_FILE, [])
+    accs = _load(ACCOUNTS_FILE, [])
+    for a in accs:
+        # naam abhi Facebook se nahi aaya: logs mein pehchan ke liye email dikhao (save nahi hota)
+        if isinstance(a, dict) and not a.get("empty") and not (a.get("name") or "").strip():
+            a["name"] = a.get("email") or a.get("uid") or a.get("id", "")
+            a["_noname"] = True
+    return accs
 
 
 def save_accounts(accounts):
-    _save(ACCOUNTS_FILE, accounts)
+    out = []
+    for a in accounts:
+        if isinstance(a, dict) and a.get("_noname"):
+            a = dict(a); a.pop("_noname", None)
+            if a.get("name") in (a.get("email"), a.get("uid"), a.get("id")):
+                a["name"] = ""
+        out.append(a)
+    _save(ACCOUNTS_FILE, out)
 
 
 def add_account(name, email, password, page_name, proxy="", ix_profile="", folder="", twofa="", ld_index=""):
@@ -385,7 +398,7 @@ def add_account(name, email, password, page_name, proxy="", ix_profile="", folde
     ix_profile = ix_profile or old.get("ix_profile", "")
     rec = {
         "id": acc_id,
-        "name": name.strip(),
+        "name": name.strip() or old.get("name", ""),     # import par apna naam na banao (Danish)
         "email": email.strip(),
         "password": password,
         "page_name": page_name.strip(),
@@ -1437,6 +1450,8 @@ def account_row(a, i):
     on = [p["name"] for p in pg if p.get("enabled")]
     pages = f"{len(on)}/{len(pg)}" + (f" ✔ {on[0]}" if on else "") if pg else (a.get("page_name") or "-")
     vals = {"no": i, "ip": ip or "-", "pages": pages, "profile": prof_disp(a.get("profile"))}
+    if a.get("_noname"):
+        vals["name"] = ""                      # asli naam login par aayega
     return [vals.get(k, a.get(k, "")) for k, _, _ in ACCOUNT_FIELDS]
 
 
@@ -5634,7 +5649,7 @@ class Automation:
             uid = self._fb_uid()
             if uid:
                 upd["uid"] = uid
-            for slug in ("about_contact_and_basic_info", "about_places", "about_overview"):
+            for slug in ("about_contact_and_basic_info", "about_places", "about_overview", "about_profile_transparency"):
                 try:
                     if uid:
                         self._goto(f"https://www.facebook.com/profile.php?id={uid}&sk={slug}", wait_until="domcontentloaded")
@@ -5662,8 +5677,9 @@ class Automation:
                         upd["city"] = l[9:].strip()
                     elif low == "hometown" and prv and "hometown" not in upd:
                         upd["hometown"] = prv
-                    if low.startswith(("joined facebook", "joined on")) and "created" not in upd:
-                        m = _re.search(r"(\w+ \d{4}|\d{4})", l)
+                    if (low.startswith(("joined facebook", "joined on", "joined ")) or low in ("date created", "account created", "created")) \
+                            and "created" not in upd:
+                        m = _re.search(r"(\w+ \d{1,2}, \d{4}|\w+ \d{4}|\d{4})", l + " " + (nxt if low in ("date created", "account created", "created") else ""))
                         if m:
                             upd["created"] = m.group(1)
             if upd.get("city") and not upd.get("country"):
@@ -6126,7 +6142,7 @@ class Automation:
                 tasks.append(("profile info", self.detect_profile_info))
             if s.get("primary_loc", {}).get("on") and lp == 1:
                 tasks.append(("primary location", self.check_primary_location))
-            if s.get("pro_mode", {}).get("on") and not (get_account(acc["id"]) or {}).get("pro_mode"):
+            if s.get("pro_mode", {}).get("on"):          # har dafa check — ON ho to kuch nahi chhedta
                 tasks.append(("professional mode", self.act_professional_mode))
             if s.get("checkin", {}).get("on"):
                 ck = s["checkin"]
@@ -11659,7 +11675,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             lst = [x for x in allacc if x.get("empty")]
         w = tk.Toplevel(self); w.title("Edit Account"); w.configure(bg="#23272f")
         try:
-            w.geometry("1300x720+60+60")
+            w.geometry("900x600+80+60"); w.minsize(640, 360)
         except Exception:
             pass
         tk.Label(w, text="  ✚  Edit Account", bg="#0b5cb8", fg="white", font=("Segoe UI", 16), anchor="w").pack(fill="x", ipady=8)
@@ -11677,10 +11693,22 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         status = tk.Label(w, text="", bg="#23272f", fg="#9fb0cc", font=("Segoe UI", 10), anchor="w")
 
         def draw():
-            tbl.set_rows([(f"r{i}", [i + 1, r["browser"] or "—", r["uid"], r["email"], r["password"], r["twofa"]],
-                           "mon" if r["dirty"] else "ok") for i, r in enumerate(rows)])
-            status.config(text=T(f"{len(rows)} row(s) · {sum(1 for r in rows if r['dirty'])} changed — press Add Now to save",
-                                 f"{len(rows)} rows · {sum(1 for r in rows if r['dirty'])} badli — Add Now se save"))
+            try:
+                sel = set(tree.selection())
+            except Exception:
+                sel = set()
+            tree.delete(*tree.get_children())
+            for i, r in enumerate(rows):
+                tree.insert("", "end", iid=f"r{i}", values=(i + 1, r["browser"] or "—", r["uid"], r["email"],
+                                                           r["password"], r["twofa"]),
+                            tags=("dirty",) if r["dirty"] else ())
+            keep = [x for x in sel if tree.exists(x)]
+            if keep:
+                tree.selection_set(keep)
+            status.config(text=T(f"{len(rows)} row(s) · {len(tree.selection())} selected · "
+                                 f"{sum(1 for r in rows if r['dirty'])} changed — press Add Now to save",
+                                 f"{len(rows)} rows · {len(tree.selection())} select · "
+                                 f"{sum(1 for r in rows if r['dirty'])} badli — Add Now se save"))
 
         def parse_lines(text):
             import re as _re
@@ -11703,22 +11731,65 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                     if key and k_ < len(parts):
                         rec[key] = parts[k_]
                 if rec.get("email", "").isdigit() and not rec.get("uid"):
-                    rec["uid"] = rec["email"]           # UID email ki jagah diya
+                    rec["uid"] = rec["email"]; rec["email"] = ""     # UID email ki jagah diya
                 out.append(rec)
             return out
 
+        def sel_idx():
+            return sorted(int(x[1:]) for x in tree.selection())
+
+        def new_row():
+            return {"acc": None, "browser": "", "uid": "", "email": "", "password": "", "twofa": "", "dirty": False}
+
         def fill(recs):
+            """Pehle chuni hui rows (upar se), warna khaali rows, phir nayi rows."""
+            si = sel_idx()
+            if si:
+                order = [rows[i] for i in range(si[0], len(rows))]
+            else:
+                order = [r for r in rows if not (r["email"] or r["uid"])]
             i = 0
-            empties = [r for r in rows if not (r["email"] or r["uid"])] + [r for r in rows if (r["email"] or r["uid"])]
             for rec in recs:
-                if i < len(empties):
-                    r = empties[i]
+                if i < len(order):
+                    r = order[i]
                 else:
-                    r = {"acc": None, "browser": "", "uid": "", "email": "", "password": "", "twofa": "", "dirty": False}
-                    rows.append(r)
+                    r = new_row(); rows.append(r)
                 for k_, v_ in rec.items():
                     r[k_] = v_
                 r["dirty"] = True; i += 1
+            draw()
+
+        def paste_field(key):
+            try:
+                vals = [x.strip() for x in w.clipboard_get().splitlines() if x.strip()]
+            except Exception:
+                vals = []
+            si = sel_idx() or [0]
+            start = si[0]
+            for k_, v_ in enumerate(vals):
+                j = start + k_
+                while j >= len(rows):
+                    rows.append(new_row())
+                rows[j][key] = v_; rows[j]["dirty"] = True
+            draw()
+
+        def add_rows(n):
+            for _ in range(n):
+                rows.append(new_row())
+            draw()
+            tree.see(f"r{len(rows) - 1}")
+
+        def remove_rows():
+            for i in reversed(sel_idx()):
+                rows.pop(i)
+            tree.selection_set(()); draw()
+
+        def clear_field(key):
+            for i in sel_idx():
+                r = rows[i]
+                for k_ in (("uid", "email", "password", "twofa") if key == "all" else (key,)):
+                    r[k_] = ""
+                r["dirty"] = True
             draw()
 
         def do_import():
@@ -11753,7 +11824,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                             continue                     # ye ID pehle se kisi aur row mein hai
                         rec.pop("empty", None)
                         rec["id"] = new_id; rec["status"] = ""
-                        rec["name"] = rec.get("name") or (email.split("@")[0] if email else uid)
+                        rec["name"] = ""                  # naam login par Facebook se aayega (Danish)
                     rec["email"] = email; rec["uid"] = uid
                     rec["password"] = r["password"]; rec["twofa"] = (r["twofa"] or "").replace(" ", "")
                     if r["browser"]:
@@ -11761,7 +11832,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                     n += 1
                 else:
                     save_accounts(accs)
-                    add_account(email.split("@")[0] if email else uid, email or uid, r["password"], "",
+                    add_account("", email or uid, r["password"], "",
                                 twofa=(r["twofa"] or "").replace(" ", ""))
                     if uid:
                         update_account((email or uid).lower(), uid=uid)
@@ -11775,42 +11846,109 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             messagebox.showinfo("Edit Account", T(f"{n} ID(s) added / saved.", f"{n} IDs add / save ho gayin."), parent=w)
 
         def btn(parent, text, cmd, bg="#1667d9"):
-            return tk.Button(parent, text=text, command=cmd, bg=bg, fg="white", relief="flat", font=FB, padx=14, pady=4,
+            return tk.Button(parent, text=text, command=cmd, bg=bg, fg="white", relief="flat", font=FB, padx=12, pady=3,
                              cursor="hand2", activebackground="#0f4fa8", activeforeground="white")
-        btn(tb, "📄  Import .txt", do_import).pack(side="left")
-        sc = ttk.Combobox(tb, textvariable=sepv, values=["|", ":", ";", ",", "Tab", "Space"], width=6, state="readonly", font=F)
-        sc.pack(side="left", padx=10); _no_wheel(sc)
-        tk.Label(tb, text=T("Select Format :", "Select Format :"), bg="#23272f", fg="white", font=F).pack(side="left", padx=(16, 6))
+        btn(tb, "⬇ Add Now", add_now).pack(side="right")     # pehle pack — chhoti khidki mein bhi nazar aaye
+        btn(tb, "📄 Import .txt", do_import).pack(side="left")
+        sc = ttk.Combobox(tb, textvariable=sepv, values=["|", ":", ";", ",", "Tab", "Space"], width=5, state="readonly", font=F)
+        sc.pack(side="left", padx=8); _no_wheel(sc)
+        tk.Label(tb, text=T("Format:", "Format:"), bg="#23272f", fg="white", font=F).pack(side="left", padx=(8, 4))
         for k_, fv in enumerate(fmt):
-            cb_ = ttk.Combobox(tb, textvariable=fv, values=["Email", "UID", "Pass", "2FA", "—"], width=8, state="readonly", font=F)
+            cb_ = ttk.Combobox(tb, textvariable=fv, values=["Email", "UID", "Pass", "2FA", "—"], width=6, state="readonly", font=F)
             cb_.pack(side="left"); _no_wheel(cb_)
             if k_ < 2:
-                tk.Label(tb, text="  |  ", bg="#23272f", fg="white", font=FB).pack(side="left")
-        btn(tb, "⬇  Add Now", add_now).pack(side="right")
-        tk.Label(w, text=T("Import a .txt, or copy lines and press Ctrl+V here · double-click a cell to change it",
-                           ".txt import karein, ya lines copy karke yahan Ctrl+V · khane par double-click se badlein"),
-                 bg="#23272f", fg="#9fb0cc", font=("Segoe UI", 10)).pack(anchor="w", padx=14)
+                tk.Label(tb, text=" | ", bg="#23272f", fg="white", font=FB).pack(side="left")
+        tk.Label(w, text=T("Ctrl+V pastes lines · double-click a cell to edit · right-click for more · drag / Shift / Ctrl to select",
+                           "Ctrl+V se lines paste · khane par double-click se badlein · right-click se aur options · drag / Shift / Ctrl se select"),
+                 bg="#23272f", fg="#9fb0cc", font=("Segoe UI", 10), wraplength=860, justify="left").pack(anchor="w", padx=12)
 
-        def edit(row, col, e=None):
-            if col in (None, "no"):
+        # --- table: halki ttk.Treeview (hang nahi hoti), No. aur Browser patle ---
+        try:
+            _st = ttk.Style()
+            _st.configure("Ed.Treeview", rowheight=30, font=("Segoe UI", 11), background="#2b303a",
+                          fieldbackground="#2b303a", foreground="#e8edf5")
+            _st.configure("Ed.Treeview.Heading", font=("Segoe UI", 11, "bold"))
+            _st.map("Ed.Treeview", background=[("selected", "#1f6fd1")], foreground=[("selected", "white")])
+        except Exception:
+            pass
+        tf = tk.Frame(w, bg="#23272f"); tf.pack(fill="both", expand=True, padx=10, pady=(6, 4))
+        cols = ("no", "browser", "uid", "email", "password", "twofa")
+        tree = ttk.Treeview(tf, columns=cols, show="headings", selectmode="extended", style="Ed.Treeview")
+        for c, h, wd, st in (("no", "No", 48, False), ("browser", "LD", 48, False), ("uid", "UID", 150, True),
+                             ("email", "Email", 230, True), ("password", "Pass", 140, True), ("twofa", "2FA", 210, True)):
+            tree.heading(c, text=h)
+            tree.column(c, width=wd, minwidth=34 if not st else 70, stretch=st,
+                        anchor="center" if c in ("no", "browser") else "w")
+        tree.tag_configure("dirty", foreground="#7dff9a")
+        vs = ttk.Scrollbar(tf, orient="vertical", command=tree.yview); tree.configure(yscrollcommand=vs.set)
+        tree.pack(side="left", fill="both", expand=True); vs.pack(side="right", fill="y")
+        tree.bind("<<TreeviewSelect>>", lambda e: status.config(text=status.cget("text").split(" · ")[0] +
+                                                               f" · {len(tree.selection())} selected"))
+
+        # drag se kai rows select
+        _drag = {"start": None}
+        def _press(e):
+            _drag["start"] = tree.identify_row(e.y)
+        def _motion(e):
+            r0, r1 = _drag["start"], tree.identify_row(e.y)
+            if r0 and r1:
+                i0, i1 = sorted((int(r0[1:]), int(r1[1:])))
+                tree.selection_set([f"r{i}" for i in range(i0, i1 + 1)])
+        tree.bind("<ButtonPress-1>", _press, add="+"); tree.bind("<B1-Motion>", _motion, add="+")
+
+        def edit(e):
+            iid = tree.identify_row(e.y); col = tree.identify_column(e.x)
+            if not iid or not col:
                 return
-            i = int(row[0][1:]); r = rows[i]
-            x, y, cw, chh = tbl.cell_box(i, col)
-            var = tk.StringVar(value=r[col])
-            ent = tk.Entry(tbl.body, textvariable=var, font=F, justify="center")
-
+            key = cols[int(col[1:]) - 1]
+            if key == "no":
+                return
+            i = int(iid[1:]); r = rows[i]
+            bx = tree.bbox(iid, col)
+            if not bx:
+                return
+            x, y, cw, chh = bx
+            var = tk.StringVar(value=r[key])
+            ent = tk.Entry(tree, textvariable=var, font=("Segoe UI", 11))
             def save(_e=None):
-                if var.get() != r[col]:
-                    r[col] = var.get().strip(); r["dirty"] = True
+                if var.get().strip() != r[key]:
+                    r[key] = var.get().strip(); r["dirty"] = True
                 ent.destroy(); draw()
             ent.bind("<Return>", save); ent.bind("<FocusOut>", save); ent.bind("<Escape>", lambda _e: ent.destroy())
-            ent.place(x=x + 2, y=y + 2, width=cw - 4, height=chh - 4); ent.focus_set(); ent.select_range(0, "end")
-        tbl = LVTable(w, cols, font_size=12, checkbox=False, on_double=edit)
-        tbl.pack(fill="both", expand=True, padx=12, pady=(6, 4))
-        status.pack(fill="x", padx=14, pady=(0, 8))
+            ent.place(x=x, y=y, width=cw, height=chh); ent.focus_set(); ent.select_range(0, "end")
+        tree.bind("<Double-1>", edit)
+
+        def menu(e):
+            iid = tree.identify_row(e.y)
+            if iid and iid not in tree.selection():
+                tree.selection_set(iid)
+            m = tk.Menu(w, tearoff=0, font=("Segoe UI", 11))
+            m.add_command(label="📋  Paste Clipboard", command=do_paste)
+            pm = tk.Menu(m, tearoff=0, font=("Segoe UI", 11))
+            for lab, k_ in (("UID", "uid"), ("Email", "email"), ("Password", "password"), ("2FA", "twofa")):
+                pm.add_command(label=lab, command=lambda k_=k_: paste_field(k_))
+            m.add_cascade(label="📋  Paste", menu=pm)
+            m.add_separator()
+            am = tk.Menu(m, tearoff=0, font=("Segoe UI", 11))
+            for n_ in (1, 5, 10, 20):
+                am.add_command(label=f"{n_} row(s)", command=lambda n_=n_: add_rows(n_))
+            m.add_cascade(label="➕  Add", menu=am)
+            m.add_command(label="⊖  Remove", command=remove_rows)
+            cm = tk.Menu(m, tearoff=0, font=("Segoe UI", 11))
+            for lab, k_ in (("UID", "uid"), ("Email", "email"), ("Password", "password"), ("2FA", "twofa"), ("All", "all")):
+                cm.add_command(label=lab, command=lambda k_=k_: clear_field(k_))
+            m.add_cascade(label="🗑  Clear", menu=cm)
+            m.add_separator()
+            m.add_command(label=T("Select all", "Sab select"), command=lambda: tree.selection_set(tree.get_children()))
+            try:
+                m.tk_popup(e.x_root, e.y_root)
+            finally:
+                m.grab_release()
+        tree.bind("<Button-3>", menu)
+        status.pack(fill="x", padx=12, pady=(0, 8))
         w.bind("<Control-v>", do_paste); w.bind("<Control-V>", do_paste)
+        w.bind("<Control-a>", lambda e: (tree.selection_set(tree.get_children()), "break")[1])
         draw()
-        w.after(400, draw)   # khidki khulne ke baad poori chaurai bharo
 
     def _auto_row(self, parent, label):
         """Sirf dikhane ke liye — bot khud bharta hai."""
@@ -11893,7 +12031,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             carry = {k: v for k, v in old.items() if k not in ("id", "email")}
         else:
             carry = {}
-        aid = add_account(self.a_name.get() or self.a_email.get(), self.a_email.get(),
+        aid = add_account(self.a_name.get(), self.a_email.get(),
                           self.a_pass.get(), page, self.a_proxy.get(), self.a_ix.get(),
                           self.a_folder.get(), self.a_twofa.get(), self.a_ld.get())
         _upd = {"email2": self.a_email2.get().strip(), "last_update": _now_str()[:16]}
@@ -12721,7 +12859,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                         skipped += 1
                     continue
                 email, password, twofa, rest = r
-                name = rest[0] if rest else (email.split("@")[0] if "@" in email else email)
+                name = valid_fb_name(rest[0]) if rest else ""      # naam login par Facebook se aayega
                 page = rest[1] if len(rest) > 1 else ""
                 ixp = rest[2] if len(rest) > 2 else ""
                 proxy = rest[3] if len(rest) > 3 else ""
@@ -12734,7 +12872,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 if not email or not password:
                     skipped += 1; continue
                 twofa = d.get("2FA", "")
-                name = d.get("Name") or (email.split("@")[0] if "@" in email else email)
+                name = d.get("Name") or ""
                 page = ixp = proxy = ""
                 if d.get("UID"):
                     extra["uid"] = d["UID"]
