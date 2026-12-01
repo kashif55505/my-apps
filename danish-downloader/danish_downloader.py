@@ -737,6 +737,7 @@ class App(ctk.CTk):
         self._apply_text_size(int(self.store.settings.get("text_size", 15)))
         st.map("D.Treeview", background=[("selected", GREEN)], foreground=[("selected", "white")])
         st.map("D.Treeview.Heading", background=[("active", SEC_H)])
+        self.checked = set()
         cols = ("chk", "folder", "platform", "stock", "status", "done", "last", "link")
         self.tree = ttk.Treeview(tf, columns=cols, show="headings", style="D.Treeview", selectmode="extended")
         self.tree.heading("chk", text="☐", command=self._toggle_all)
@@ -753,7 +754,7 @@ class App(ctk.CTk):
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=10)
         sb.pack(side="right", fill="y", pady=10, padx=(0, 6))
-        self.tree.bind("<Double-1>", lambda e: self.edit_src())
+        self.tree.bind("<Double-1>", self._tree_double)
         self.tree.bind("<Button-3>", self._tree_menu)
         self.tree.bind("<ButtonPress-1>", self._tree_press, add="+")
         self.tree.bind("<B1-Motion>", self._tree_drag, add="+")
@@ -968,72 +969,106 @@ class App(ctk.CTk):
             self._select_all(e.widget)
             return "break"
 
-    # ---- checkbox / drag select
-    def _update_checks(self):
-        sel = set(self.tree.selection())
+    # ---- checkbox / drag select (tick = selection; click kabhi purane tick nahi mitata)
+    def _apply_checks(self):
         items = self.tree.get_children()
+        self.checked &= set(items)
+        self._syncing = True
+        self.tree.selection_set(list(self.checked))
+        self._syncing = False
         for i in items:
-            want = "☑" if i in sel else "☐"
+            want = "☑" if i in self.checked else "☐"
             if self.tree.set(i, "chk") != want:
                 self.tree.set(i, "chk", want)
-        self.tree.heading("chk", text="☑" if items and len(sel) == len(items) else "☐")
+        self.tree.heading("chk", text="☑" if items and len(self.checked) == len(items) else "☐")
+
+    def _update_checks(self):
+        if getattr(self, "_syncing", False):
+            return
+        self.checked = set(self.tree.selection())      # keyboard (Shift+arrows) se select kiya ho
+        self._apply_checks()
 
     def _toggle_all(self):
-        items = self.tree.get_children()
-        if items and len(self.tree.selection()) == len(items):
-            self.tree.selection_remove(*items)
-        else:
-            self.tree.selection_set(items)
+        items = set(self.tree.get_children())
+        self.checked = set() if items and self.checked >= items else set(items)
+        self._apply_checks()
 
     def _tree_press(self, e):
-        self._drag_anchor = None
-        if self.tree.identify_region(e.x, e.y) != "cell":
+        self._drag = None
+        if self.tree.identify_region(e.x, e.y) not in ("cell", "tree"):
             return
         row = self.tree.identify_row(e.y)
         if not row:
-            return
-        if self.tree.identify_column(e.x) == "#1":          # checkbox: sirf is row ko on/off
-            self.tree.selection_toggle(row)
             return "break"
-        self._drag_anchor = row
-        self._drag_base = set(self.tree.selection()) if (e.state & 0x0004) else set()   # Ctrl ke saath purani rakho
+        base = set(self.checked)
+        self.checked ^= {row}                           # sirf isi row ka tick on/off
+        self._drag = (row, base, row not in base)       # ghaseetne par: tick lagao (ya hatao)
+        self._apply_checks()
+        return "break"
 
     def _tree_drag(self, e):
-        a = getattr(self, "_drag_anchor", None)
-        if not a:
+        d = getattr(self, "_drag", None)
+        if not d:
             return
+        anchor, base, adding = d
         h = self.tree.winfo_height()
         if e.y > h - 25:
-            self.tree.yview_scroll(1, "units")               # neeche khud scroll
+            self.tree.yview_scroll(1, "units")
         elif e.y < 25:
             self.tree.yview_scroll(-1, "units")
         row = self.tree.identify_row(max(5, min(e.y, h - 5)))
-        if not row:
-            return
+        if not row or row == anchor:
+            return "break"
         items = list(self.tree.get_children())
-        i, j = items.index(a), items.index(row)
-        lo, hi = min(i, j), max(i, j)
-        self.tree.selection_set(list(self._drag_base | set(items[lo:hi + 1])))
+        i, j = items.index(anchor), items.index(row)
+        rng = set(items[min(i, j):max(i, j) + 1])
+        self.checked = (base | rng) if adding else (base - rng)
+        self._apply_checks()
         return "break"
+
+    def _tree_double(self, e):
+        row = self.tree.identify_row(e.y)
+        if row and self.tree.identify_column(e.x) != "#1":
+            self.checked ^= {row}                         # double-click ke doosre click ka tick wapas
+            self._apply_checks()
+            self._only = [row]
+            try:
+                self.edit_src()
+            finally:
+                self._only = None
+        return "break"
+
+    def selected(self):
+        only = getattr(self, "_only", None)
+        ids = only if only else [i for i in self.tree.get_children() if i in self.checked]
+        return [self.store.get(i) for i in ids if self.store.get(i)]
 
     def _tree_menu(self, e):
         row = self.tree.identify_row(e.y)
         if not row:
             return
-        def on_row(cmd):                                     # right-click wali row par kaam (ticks na mitao)
+        def on_row(cmd):            # right-click: tick wali row par sab tick wale, warna sirf yehi row (tick na badlo)
             def f():
-                if row not in self.tree.selection():
-                    self.tree.selection_set(row)
-                cmd()
+                self._only = None if row in self.checked else [row]
+                try:
+                    cmd()
+                finally:
+                    self._only = None
+            return f
+
+        def chk(fn):
+            def f():
+                fn()
+                self._apply_checks()
             return f
         src = self.store.get(row)
         m = tk.Menu(self, tearoff=0, font=(FONT, 11))
         items = self.tree.get_children()
-        m.add_command(label="☑  Select", command=lambda: self.tree.selection_add(row))
-        m.add_command(label="☐  Unselect", command=lambda: self.tree.selection_remove(row))
-        m.add_command(label="☑  Select All", command=lambda: self.tree.selection_set(items))
-        m.add_command(label="☐  Unselect All", command=lambda: self.tree.selection_remove(*items))
-        m.add_command(label="⇄  Invert selection", command=lambda: self.tree.selection_toggle(items))
+        m.add_command(label="☑  Select", command=chk(lambda: self.checked.add(row)))
+        m.add_command(label="☐  Unselect", command=chk(lambda: self.checked.discard(row)))
+        m.add_command(label="☑  Select All", command=chk(lambda: self.checked.update(items)))
+        m.add_command(label="☐  Unselect All", command=chk(lambda: self.checked.clear()))
+        m.add_command(label="⇄  Invert selection", command=chk(lambda: setattr(self, "checked", set(items) - self.checked)))
         m.add_separator()
         m.add_command(label="📋  Copy creator link", command=lambda: (self.clipboard_clear(), self.clipboard_append(src["url"])))
         m.add_command(label="📋  Copy folder path", command=lambda: (self.clipboard_clear(), self.clipboard_append(src["folder"])))
@@ -1122,7 +1157,6 @@ class App(ctk.CTk):
 
     def refresh(self):
         ids = {s["id"] for s in self.store.sources}
-        sel = set(self.tree.selection())
         for i in self.tree.get_children():
             if i not in ids:
                 self.tree.delete(i)
@@ -1133,7 +1167,7 @@ class App(ctk.CTk):
             tags = ("off",) if not s.get("enabled", True) else (("low",) if low else ())
             status = self.engine.status.get(s["id"]) or s.get("last_result") or "—"
             days_left = have / max(int(s["per_day"]), 1)
-            vals = ("☑" if s["id"] in sel else "☐", os.path.basename(os.path.normpath(s["folder"])), core.platform_of(s["url"]),
+            vals = ("☑" if s["id"] in self.checked else "☐", os.path.basename(os.path.normpath(s["folder"])), core.platform_of(s["url"]),
                     f"{have} / {target}  ({days_left:.0f} days)", status, len(s.get("done_ids", [])),
                     s.get("last_check") or "—", s["url"])
             if self.tree.exists(s["id"]):
@@ -1148,8 +1182,6 @@ class App(ctk.CTk):
         else:
             self.l_state.configure(text="● Ready", text_color=GREEN)
 
-    def selected(self):
-        return [self.store.get(i) for i in self.tree.selection() if self.store.get(i)]
 
     # ------------------------------------------------------------ actions
     def add_src(self):

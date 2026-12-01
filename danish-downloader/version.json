@@ -1,5 +1,5 @@
 {
-  "version": "1.30",
+  "version": "1.31",
   "files": [
     "ed25519_min.py",
     "danish_license.py",
@@ -8,5 +8,5 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Checkboxes for creators, drag to select many, right-click Select / Select All / Invert."
+  "notes": "Checkbox fix: click toggles only that creator, others stay ticked; drag adds ticks; right-click Select/Unselect."
 }
