@@ -42,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.37"
+VERSION = "1.38"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -472,7 +472,7 @@ class Engine:
                 imgs.append(urls)
         if not imgs:
             raise RuntimeError("Photo post: no images found")
-        cap = caption_of(info)
+        cap = caption_of(info) or ((data or {}).get("desc") or "").strip()
         title = None
         st = self.store.settings
         if st.get("ai_names") and danish_ai.has_key(st) and is_hashtag_only(cap):
@@ -1214,6 +1214,11 @@ class Engine:
             for vi, vopts in enumerate(variants):
                 try:
                     with yt_dlp.YoutubeDL(vopts) as ydl:
+                        if "/photo/" in entry["url"]:       # yt-dlp photo link nahi pehchanta: seedha tasveerein
+                            pid = re.search(r"/photo/(\d+)", entry["url"]).group(1)
+                            if cb:
+                                cb("info", {"title": "Photo post", "id": pid})
+                            return self._download_photos(ydl, src, entry, {"id": pid})
                         info = ydl.extract_info(entry["url"], download=False)
                         if cb:
                             cb("info", info)
@@ -1231,6 +1236,8 @@ class Engine:
                 except DownloadCancelled:
                     raise
                 except Exception as e:
+                    if "IP address is blocked" in str(e):
+                        raise RuntimeError("Blocked in your country by TikTok — connect a VPN (e.g. USA) and paste again")
                     if vi < len(variants) - 1 and not isinstance(e, DownloadCancelled) and \
                             "Requested format" not in str(e):
                         continue

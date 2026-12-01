@@ -1,5 +1,5 @@
 {
-  "version": "1.37",
+  "version": "1.38",
   "files": [
     "ed25519_min.py",
     "danish_license.py",
@@ -8,5 +8,5 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Faster video downloads (fast mode first, browser-mode only if TikTok refuses)."
+  "notes": "TikTok /photo/ links download images; clear 'use VPN' message for country-blocked videos."
 }
