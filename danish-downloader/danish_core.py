@@ -42,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.38"
+VERSION = "1.39"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -404,8 +404,8 @@ class Engine:
             "noprogress": True,
             "retries": 5,
             "fragment_retries": 5,
-            "extractor_retries": 2,
-            "socket_timeout": 30,
+            "extractor_retries": 1,
+            "socket_timeout": 15,
             "noplaylist": True,
         }
         if IMPERSONATE is not None:
@@ -1219,7 +1219,9 @@ class Engine:
                             if cb:
                                 cb("info", {"title": "Photo post", "id": pid})
                             return self._download_photos(ydl, src, entry, {"id": pid})
+                        t_i = time.time()
                         info = ydl.extract_info(entry["url"], download=False)
+                        info_secs = time.time() - t_i
                         if cb:
                             cb("info", info)
                         if self._is_photo_post(info, entry["url"]):
@@ -1297,7 +1299,11 @@ class Engine:
             q = min(w, h) if w and h else h
             mb = os.path.getsize(final) / 1048576
             spd = mb / dl_secs if dl_secs > 0 else 0
-            meta = (f"{q}p, " if q else "") + f"{mb:.1f} MB, {dl_secs:.0f}s, {spd:.1f} MB/s" + (", AI name" if title else "")
+            try:
+                info_part = f"info {info_secs:.0f}s + "
+            except NameError:
+                info_part = ""
+            meta = (f"{q}p, " if q else "") + f"{mb:.1f} MB, {info_part}total {dl_secs:.0f}s" + (", AI name" if title else "")
             self.log(f"   ✓ {os.path.basename(final)}  [{meta}]")
             if cb:
                 cb("done", {"path": final, "mb": mb, "q": q, "secs": dl_secs})
