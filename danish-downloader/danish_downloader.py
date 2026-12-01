@@ -733,10 +733,8 @@ class App(ctk.CTk):
         tf.pack(fill="both", expand=True, padx=18, pady=6)
         st = ttk.Style(self)
         st.theme_use("clam")
-        st.configure("D.Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT,
-                     rowheight=34, borderwidth=0, font=(FONT, 11))
-        st.configure("D.Treeview.Heading", background="#DCFCE7", foreground=HEAD,
-                     font=(FONT, 11, "bold"), relief="flat", padding=6)
+        self._style = st
+        self._apply_text_size(int(self.store.settings.get("text_size", 15)))
         st.map("D.Treeview", background=[("selected", GREEN)], foreground=[("selected", "white")])
         st.map("D.Treeview.Heading", background=[("active", SEC_H)])
         cols = ("folder", "platform", "stock", "status", "done", "last", "link")
@@ -746,6 +744,7 @@ class App(ctk.CTk):
                         ("done", "Total Done", 90), ("last", "Last Check", 150), ("link", "Creator Link", 260)):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w, anchor="w" if c in ("folder", "link", "status") else "center")
+        self._apply_text_size(int(self.store.settings.get("text_size", 15)))
         self.tree.tag_configure("low", foreground=RED)
         self.tree.tag_configure("off", foreground="#9CA3AF")
         sb = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
@@ -796,6 +795,12 @@ class App(ctk.CTk):
         self.v_showbr = tk.BooleanVar(value=s.get("show_browser", True))
         ctk.CTkSwitch(sf, text="Show browser", variable=self.v_showbr, progress_color=GREEN, font=(FONT, 12),
                       width=60, command=self.save_settings).pack(side="left", padx=(12, 0))
+        lab("|   Text size")
+        self.o_ts = ctk.CTkOptionMenu(sf, values=["12", "14", "15", "17", "20", "24"], width=70, fg_color=SEC,
+                                      button_color=ACCENT, button_hover_color=ACCENT_H, text_color=SEC_TEXT,
+                                      command=lambda v: (self._apply_text_size(int(v)), self.save_settings()))
+        self.o_ts.set(str(s.get("text_size", 15)))
+        self.o_ts.pack(side="left")
         lab("|   Chrome profile")
         profs = ["(app's own)"] + sorted(core.Engine.chrome_profiles().keys())
         self.o_prof = ctk.CTkComboBox(sf, values=profs, width=140, fg_color=PANEL2, border_color=BORDER,
@@ -892,6 +897,19 @@ class App(ctk.CTk):
         ctk.CTkLabel(t, text="Please solve the puzzle in the Chrome window.\nDownloading continues by itself after that.",
                      font=(FONT, 13), text_color="#78350F").pack()
         self._toast = t
+
+    def _apply_text_size(self, size):
+        """Creator list ka text size (dur se nazar aaye)."""
+        st = self._style
+        st.configure("D.Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT,
+                     rowheight=int(size * 2.6), borderwidth=0, font=(FONT, size))
+        st.configure("D.Treeview.Heading", background="#DCFCE7", foreground=HEAD,
+                     font=(FONT, size, "bold"), relief="flat", padding=8)
+        if hasattr(self, "tree"):
+            k = size / 11
+            for c, w in (("folder", 160), ("platform", 80), ("stock", 150), ("status", 300),
+                         ("done", 90), ("last", 150), ("link", 260)):
+                self.tree.column(c, width=int(w * k))
 
     # ------------------------------------------------------------ right-click / copy-paste everywhere
     def _install_clipboard_menus(self):
@@ -1311,6 +1329,10 @@ class App(ctk.CTk):
         s["cookies_browser"] = self.o_ck.get()
         s["quality"] = self.o_q.get()
         s["photos"] = bool(self.v_photos.get())
+        try:
+            s["text_size"] = int(self.o_ts.get())
+        except Exception:
+            pass
         s["show_browser"] = bool(self.v_showbr.get())
         pv = self.o_prof.get().strip()
         s["chrome_profile"] = "" if pv.startswith("(") else pv
