@@ -42,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.40"
+VERSION = "1.41"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -166,10 +166,9 @@ def normalize_source_url(url):
 
 def count_videos(folder):
     try:
-        return sum(
-            1 for f in os.listdir(folder)
-            if os.path.splitext(f)[1].lower() in VIDEO_EXTS and os.path.isfile(os.path.join(folder, f))
-        )
+        with os.scandir(folder) as it:
+            return sum(1 for e in it
+                       if os.path.splitext(e.name)[1].lower() in VIDEO_EXTS and e.is_file())
     except OSError:
         return 0
 

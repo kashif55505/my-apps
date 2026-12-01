@@ -917,7 +917,10 @@ class App(ctk.CTk):
         self.restart_pending = None
 
         self._build()
+        self._counts, self._rowvals, self._logfq = {}, {}, queue.Queue()
         self.refresh()
+        threading.Thread(target=self._count_loop, daemon=True).start()
+        threading.Thread(target=self._logfile_loop, daemon=True).start()
         self.after(200, self._drain_log)
         self.after(1500, self._tick)
         self.engine.notify = lambda kind, msg: self.after(0, lambda: self._notify(kind, msg))
@@ -1509,12 +1512,32 @@ class App(ctk.CTk):
                 self.t_log.delete("1.0", "1000.0")
             self.t_log.see("end")
             self.t_log.configure(state="disabled")
+            self._logfq.put(text)
+        self.after(200, self._drain_log)
+
+    # disk ka kaam GUI thread se bahar - warna "Not Responding" aata hai
+    def _logfile_loop(self):
+        while True:
+            text = self._logfq.get()
+            try:
+                while True:
+                    text += self._logfq.get_nowait()
+            except queue.Empty:
+                pass
             try:
                 with open(core.LOG_FILE, "a", encoding="utf-8") as f:
                     f.write(text)
             except OSError:
                 pass
-        self.after(200, self._drain_log)
+
+    def _count_loop(self):
+        while True:
+            for s in list(self.store.sources):
+                try:
+                    self._counts[s["folder"]] = core.count_videos(s["folder"])
+                except Exception:
+                    pass
+            time.sleep(4)
 
     def _tick(self):
         self.refresh()
@@ -1535,7 +1558,7 @@ class App(ctk.CTk):
             if i not in ids:
                 self.tree.delete(i)
         for s in self.store.sources:
-            have = core.count_videos(s["folder"])
+            have = self._counts.get(s["folder"], 0)
             target = int(s["per_day"]) * int(s["stock_days"])
             low = have <= int(s["per_day"]) * int(s["refill_days"])
             tags = ("off",) if not s.get("enabled", True) else (("low",) if low else ())
@@ -1545,9 +1568,11 @@ class App(ctk.CTk):
                     f"{have} / {target}  ({days_left:.0f} days)", status, len(s.get("done_ids", [])),
                     s.get("last_check") or "—", s["url"])
             if self.tree.exists(s["id"]):
-                self.tree.item(s["id"], values=vals, tags=tags)
+                if self._rowvals.get(s["id"]) != (vals, tags):
+                    self.tree.item(s["id"], values=vals, tags=tags)
             else:
                 self.tree.insert("", "end", iid=s["id"], tags=tags, values=vals)
+            self._rowvals[s["id"]] = (vals, tags)
         live = [v for v in self.engine.status.values() if v.startswith("⬇")]
         if self.updating:
             self.l_state.configure(text="● Updating...", text_color=ACCENT)
