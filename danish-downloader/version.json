@@ -1,5 +1,5 @@
 {
-  "version": "1.35",
+  "version": "1.36",
   "files": [
     "ed25519_min.py",
     "danish_license.py",
@@ -8,5 +8,5 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Paste Link + Browse folder now on the Downloads screen (like 4K Downloader). Old Download from Links button removed."
+  "notes": "Updates arrive instantly (no 5-minute GitHub delay)."
 }

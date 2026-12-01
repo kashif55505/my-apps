@@ -1717,7 +1717,16 @@ class App(ctk.CTk):
             self.log(f"   ✗ yt-dlp update: {e}")
 
     def _fetch(self, name):
+        """Pehle GitHub API (foran taaza, cache nahi), phir raw."""
         last = None
+        try:
+            api = (f"https://api.github.com/repos/{core.GITHUB_USER}/{core.GITHUB_REPO}/contents/"
+                   f"{core.GITHUB_FOLDER}/{name}?ref=main")
+            req = urllib.request.Request(api, headers={"User-Agent": "DanishDownloader",
+                                                       "Accept": "application/vnd.github.raw"})
+            return urllib.request.urlopen(req, timeout=40).read()
+        except Exception as e:
+            last = e
         for base in core.UPDATE_BASES:
             try:
                 return urllib.request.urlopen(f"{base}{name}?t={int(time.time())}", timeout=40).read()
