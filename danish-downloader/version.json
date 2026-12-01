@@ -1,5 +1,5 @@
 {
-  "version": "1.32",
+  "version": "1.33",
   "files": [
     "ed25519_min.py",
     "danish_license.py",
@@ -8,5 +8,5 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "YouTube fix (Deno), faster errors, Download from Links: each pasted link starts at once + auto new line."
+  "notes": "Download from Links: live status for each link."
 }

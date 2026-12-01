@@ -195,7 +195,7 @@ class LinksDialog(ctk.CTkToplevel):
         super().__init__(app)
         self.app = app
         self.title("Download from Links")
-        self.geometry("760x600")
+        self.geometry("760x700")
         self.configure(fg_color=PANEL)
         self.transient(app)
         self.started = set()
@@ -221,8 +221,12 @@ class LinksDialog(ctk.CTkToplevel):
         self.t.pack(fill="both", expand=True, padx=18, pady=8)
         self.t._textbox.bind("<<Paste>>", self.on_paste)
         self.t._textbox.bind("<Control-KeyPress>", self.on_ctrl, add="+")
-        self.l = ctk.CTkLabel(self, text="", font=(FONT, 12), text_color=ACCENT, anchor="w")
+        self.l = ctk.CTkLabel(self, text="", font=(FONT, 13, "bold"), text_color=ACCENT, anchor="w")
         self.l.pack(fill="x", padx=18)
+        self.res = ctk.CTkTextbox(self, height=110, fg_color="#F7FCF9", text_color=ACCENT_H, font=("Consolas", 11),
+                                  border_width=1, border_color=BORDER)
+        self.res.pack(fill="x", padx=18, pady=(4, 0))
+        self.res.configure(state="disabled")
         bar = ctk.CTkFrame(self, fg_color="transparent")
         bar.pack(fill="x", padx=18, pady=12)
         btn(bar, "⬇  Download all links", self.go, color=PINK, hover=PINK_H, width=200).pack(side="right")
@@ -265,8 +269,10 @@ class LinksDialog(ctk.CTkToplevel):
         folder = self.e_folder.get().strip()
         links = [l for l in self._links() if l not in self.started]
         if not links:
-            if not quiet:
-                self.l.configure(text="No new links to download.")
+            if self.started:
+                self._status()                          # sab pehle se shuru: haal dikhao
+            elif not quiet:
+                self.l.configure(text="Paste a link first.")
             return
         if not folder:
             self.l.configure(text="⚠ Choose a folder first (Browse) — then the links start by themselves.", text_color=RED)
@@ -278,10 +284,20 @@ class LinksDialog(ctk.CTkToplevel):
             self.started.add(l)
             self.app.log(f"▶ Link: {l}")
             fut = self.pool.submit(self.app.engine.download_one, src, {"id": core.id_from_url(l), "url": l})
-            fut.add_done_callback(self._done)
+            fut.add_done_callback(lambda f, l=l: self._done(f, l))
+            self._line(f"⏳ {l}")
         self._status()
 
-    def _done(self, fut):
+    def _line(self, text):
+        try:
+            self.res.configure(state="normal")
+            self.res.insert("end", text + "\n")
+            self.res.see("end")
+            self.res.configure(state="disabled")
+        except Exception:
+            pass
+
+    def _done(self, fut, link=""):
         try:
             ok = fut.result()
         except Exception:
@@ -289,15 +305,17 @@ class LinksDialog(ctk.CTkToplevel):
         self.n_done += 1
         self.n_ok += bool(ok)
         try:
-            self.after(0, self._status)
+            self.after(0, lambda: (self._line(("✓ Downloaded  " if ok else "✗ Failed (see Activity Log)  ") + link),
+                                   self._status()))
         except Exception:
             pass
 
     def _status(self):
         if self.winfo_exists():
             run = len(self.started) - self.n_done
-            self.l.configure(text=f"⬇ {self.n_ok} downloaded • {run} in progress • {self.n_done - self.n_ok} failed "
-                             f"(see Activity Log)", text_color=ACCENT)
+            done = "✓ All done! " if run == 0 else ""
+            self.l.configure(text=f"{done}⬇ {self.n_ok} downloaded • {run} in progress • {self.n_done - self.n_ok} failed",
+                             text_color=GREEN_H if run == 0 and self.n_done == self.n_ok else ACCENT)
 
     def close(self):
         self.pool.shutdown(wait=False)                   # chalti downloads poori hongi
