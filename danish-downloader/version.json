@@ -1,5 +1,5 @@
 {
-  "version": "1.39",
+  "version": "1.40",
   "files": [
     "ed25519_min.py",
     "danish_license.py",
@@ -8,5 +8,5 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Faster info step (shorter timeouts, fewer retries) + timing in log."
+  "notes": "'IP blocked' TikTok videos: retry through the TikTok app API."
 }

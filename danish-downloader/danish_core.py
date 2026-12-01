@@ -42,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.39"
+VERSION = "1.40"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -1238,8 +1238,18 @@ class Engine:
                 except DownloadCancelled:
                     raise
                 except Exception as e:
-                    if "IP address is blocked" in str(e):
-                        raise RuntimeError("Blocked in your country by TikTok — connect a VPN (e.g. USA) and paste again")
+                    if "IP address is blocked" in str(e) or "status code 10204" in str(e):
+                        if not vopts.get("_app"):           # website ne roka: TikTok mobile-app wala rasta
+                            import random as _r
+                            app = dict(fast)
+                            app["_app"] = True
+                            app["extractor_args"] = {"tiktok": {"device_id": [str(_r.randint(7250000000000000000,
+                                                                                         7325099899999994577))]}}
+                            variants.append(app)
+                            self.log(f"   ↻ TikTok website blocked this video — trying the TikTok app way...")
+                            continue
+                        raise RuntimeError("TikTok blocks this video for your country/IP (website and app) — "
+                                           "connect a VPN (e.g. USA) and paste again")
                     if vi < len(variants) - 1 and not isinstance(e, DownloadCancelled) and \
                             "Requested format" not in str(e):
                         continue
