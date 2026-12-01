@@ -764,10 +764,11 @@ def _tile_rect(slot, n):
     # mobile jitne patle browser, baayein taraf ek line mein (jagah na ho to doosri line neeche)
     try:
         if load_settings().get("fbb_mobile_strip", True):
-            bw = 520                                  # FB ka layout is se patla ho to toot jata hai
+            # mobile jaisa: patla aur chhota (poori screen ki lambai nahi) — Danish
+            bw = 440                                  # zoom 0.8 par FB ko 550px milte hain (layout theek)
             per_row = max(1, W // bw)
             rows = max(1, math.ceil(n / per_row))
-            bh = max(420, min(H, int(H / rows)))
+            bh = max(420, min(int(H * 0.8), 760, int(H / rows)))
             i = slot % (per_row * rows)
             c, r = i % per_row, i // per_row
             return X + c * bw, Y + r * bh, bw, bh
@@ -1031,7 +1032,7 @@ def fb_browser_launch(pw, account, cfg, headless=False, log=print):
             f"--window-position={x},{y}", f"--window-size={ww},{wh}"]
     try:
         # chhote (patle) browser mein poora Facebook nazar aaye — zoom-out (Danish)
-        zf = float(cfg.get("fbb_zoom", 0.67) or 1)
+        zf = float(cfg.get("fbb_zoom2", 0.8) or 1)      # 0.67 bohot chhota tha -> 0.8
         if cfg.get("fbb_mobile_strip", True) and cfg.get("fbb_auto_tile", True) and 0.3 < zf < 1:
             try:
                 import ctypes
@@ -6224,12 +6225,24 @@ class Automation:
                 "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0.7, "max_tokens": 40,
             }).encode()
-            req = urllib.request.Request(
-                s.get("ai_base", "https://api.openai.com/v1").rstrip("/") + "/chat/completions",
-                data=body, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
-            r = urllib.request.urlopen(req, timeout=30)
-            out = _json.loads(r.read().decode())
-            msg = out["choices"][0]["message"]["content"].strip()
+            _base = s.get("ai_base", "https://api.openai.com/v1").rstrip("/")
+            if "anthropic.com" in _base or (s.get("ai_model", "").startswith("claude")):
+                # Claude (Anthropic Messages API)
+                body = _json.dumps({"model": s.get("ai_model", "claude-haiku-5-5"), "max_tokens": 60,
+                                    "messages": [{"role": "user", "content": prompt}]}).encode()
+                req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=body,
+                                             headers={"x-api-key": key, "anthropic-version": "2023-06-01",
+                                                      "content-type": "application/json"})
+                r = urllib.request.urlopen(req, timeout=30)
+                out = _json.loads(r.read().decode())
+                msg = "".join(b.get("text", "") for b in out.get("content", []) if b.get("type") == "text").strip()
+            else:
+                req = urllib.request.Request(
+                    _base + "/chat/completions",
+                    data=body, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+                r = urllib.request.urlopen(req, timeout=30)
+                out = _json.loads(r.read().decode())
+                msg = out["choices"][0]["message"]["content"].strip()
             if msg.upper().startswith("SKIP") or "SKIP" == msg.upper():
                 return True, ""
             return False, msg.strip().strip('"')
@@ -7173,8 +7186,9 @@ class TimePicker:
 class AccountPanel:
     """Account table: checkbox select + Total + buttons (configurable)."""
     def __init__(self, parent, app, on_start=None, start_label="START",
-                 show_startstop=True, show_delete=False, on_pick=None, show_pages=True, detail=False):
+                 show_startstop=True, show_delete=False, on_pick=None, show_pages=True, detail=False, persist_key=None):
         self.app = app
+        self.persist_key = persist_key
         self.detail = detail
         self.filter_group = tk.StringVar(value="All")
         self.filter_text = tk.StringVar()
@@ -7183,6 +7197,11 @@ class AccountPanel:
         self.on_start = on_start
         self.on_pick = on_pick
         self.checked = set()
+        if persist_key:
+            try:
+                self.checked = set(load_settings().get("ticked_" + persist_key, []))
+            except Exception:
+                self.checked = set()
         self.status = {}
 
         wrap = ttk.LabelFrame(parent, text=T("ACCOUNTS", "ACCOUNTS"))
@@ -7289,11 +7308,13 @@ class AccountPanel:
             ttk.Button(ph, text=T("Detect pages", "Pages dhoondo"), command=self._detect_cur).pack(side="right", padx=2)
             ttk.Button(ph, text=T("Untick all", "Sab untick"), command=lambda: self._tick_all_pages(False)).pack(side="right", padx=2)
             ttk.Button(ph, text=T("Tick all", "Sab tick"), command=lambda: self._tick_all_pages(True)).pack(side="right", padx=2)
-            self.ptree = ttk.Treeview(pb, columns=("pname", "purl"), show="tree headings", height=3, selectmode="none")
+            self.ptree = ttk.Treeview(pb, columns=("pname", "pvid", "purl"), show="tree headings", height=3, selectmode="none")
             self.ptree.column("#0", width=46, anchor="center", stretch=False)
             self.ptree.heading("#0", text="Post", anchor="center")
             self.ptree.heading("pname", text=T("Page name", "Page ka naam"), anchor="w")
             self.ptree.heading("purl", text="Link", anchor="w")
+            self.ptree.heading("pvid", text=T("Videos", "Videos"), anchor="center")
+            self.ptree.column("pvid", width=150, minwidth=110, anchor="center", stretch=False)
             self.ptree.column("pname", width=280, minwidth=160, anchor="w", stretch=True)
             self.ptree.column("purl", width=380, minwidth=200, anchor="w", stretch=True)
             pys = ttk.Scrollbar(pb, orient="vertical", command=self.ptree.yview)
@@ -7485,7 +7506,7 @@ class AccountPanel:
                 if live:
                     row[[c for c, _, _ in ACCOUNT_FIELDS].index("status")] = live
                 self.tree.insert("", "end", iid=a["id"], image=img, values=row)
-            self.lbl_total.config(text=f"Total {len(accs)}  |  Selected {len(self.checked)}")
+            self.lbl_total.config(text=f"Total {len(accs)}  |  Selected {len(self.checked)}"); self._persist()
             if self.show_pages:
                 self._render_pages()
             return
@@ -7499,7 +7520,7 @@ class AccountPanel:
                                      else (i, a["name"], a["email"])) +
                                     (mode, self.status.get(a["id"], "") or a.get("status", "")))
         accs = load_accounts()
-        self.lbl_total.config(text=f"Total {len(accs)}  |  Selected {len(self.checked)}")
+        self.lbl_total.config(text=f"Total {len(accs)}  |  Selected {len(self.checked)}"); self._persist()
         if self.show_pages:
             self._render_pages()
 
@@ -7535,7 +7556,31 @@ class AccountPanel:
         for i, p in enumerate(pg):
             img = self.app.img_check if p.get("enabled") else self.app.img_empty
             nm = p.get("name", "") + (f"   [{p['status']}]" if p.get("status") else "")
-            self.ptree.insert("", "end", iid=str(i), image=img, values=(nm, p.get("url", "")))
+            self.ptree.insert("", "end", iid=str(i), image=img, values=(nm, self._vid_count(p.get("name", "")), p.get("url", "")))
+
+    @staticmethod
+    def _vid_count(page):
+        """Page ke folder mein kitni videos padi hain (aur kitni abhi post nahi hui)."""
+        try:
+            fs = page_files(page, "reel")
+            if not fs:
+                return "0"
+            new = count_unposted(page, fs)
+            return f"{len(fs)}  ({new} new)"
+        except Exception:
+            return "-"
+
+    def _persist(self):
+        """Tick kiye IDs yaad rakho (app band/khulne ke baad bhi) — jab tak khud na hatayein."""
+        if not self.persist_key:
+            return
+        try:
+            cur = sorted(self.checked)
+            if getattr(self, "_last_saved", None) != cur:
+                self._last_saved = cur
+                save_settings({"ticked_" + self.persist_key: cur})
+        except Exception:
+            pass
 
     def show_pages_of(self, acc_id):
         if self.show_pages:
@@ -7580,7 +7625,7 @@ class AccountPanel:
             self.checked.discard(row) if row in self.checked else self.checked.add(row)
             self.tree.item(row, image=(self.app.img_check if row in self.checked else self.app.img_empty))
             accs = load_accounts()
-            self.lbl_total.config(text=f"Total {len(accs)}  |  Selected {len(self.checked)}")
+            self.lbl_total.config(text=f"Total {len(accs)}  |  Selected {len(self.checked)}"); self._persist()
         elif self.on_pick:
             for a in load_accounts():
                 if a["id"] == row:
@@ -9698,6 +9743,23 @@ def page_media_folder(page_name):
     return ""
 
 
+def ensure_page_folder(page_name):
+    """Page ka folder dhoondo — na ho to bana do aur yaad rakho (posting wahin se uthayegi)."""
+    fo = page_media_folder(page_name)
+    if fo:
+        return fo
+    root = media_root() or os.path.join(DATA_DIR, "media")
+    fo = os.path.join(root, _safe_fname(page_name, 60) or "downloads")
+    try:
+        os.makedirs(fo, exist_ok=True)
+        mp = dict(load_settings().get("page_folders", {}) or {})
+        mp[page_name] = fo
+        save_settings({"page_folders": mp})
+    except Exception:
+        pass
+    return fo
+
+
 CAPTIONS_FILE = "captions.txt"      # ek hi file: har line = video file naam <TAB> caption (tarteeb = post ki tarteeb)
 
 
@@ -9894,10 +9956,8 @@ def fetch_tiktok(src, log=print, stop=None):
         import yt_dlp
     page = src.get("page", "")
     folder = page_media_folder(page) or src.get("folder") or ""
-    if not folder:
-        root = media_root() or os.path.join(DATA_DIR, "media")
-        folder = os.path.join(root, _safe_fname(page, 60) or "downloads")
-    os.makedirs(folder, exist_ok=True)
+    if not folder or not os.path.isdir(folder):
+        folder = ensure_page_folder(page)
     max_n = int(src.get("max", 10) or 10)
     max_tags = int(src.get("max_tags", 4) or 4)
     done = list(src.get("done") or [])
@@ -10021,7 +10081,7 @@ def fetch_tiktok(src, log=print, stop=None):
         # ek saath 4 downloads (tez) — magar folder / caption mein tarteeb wahi (nayi pehle)
         from concurrent.futures import ThreadPoolExecutor
         results = {}
-        with ThreadPoolExecutor(max_workers=4) as ex:
+        with ThreadPoolExecutor(max_workers=6) as ex:
             futs = {}
             for k, (vid, vurl) in enumerate(todo, 1):
                 if stop and stop():
@@ -10581,9 +10641,23 @@ class SourcesMixin:
                     "added_ts": time.time()})
         sources_save(lst); self.src_url.set(""); self.src_last.set(""); self.src_first.set("")
         self._src_ticked.add(str(len(lst) - 1))           # naya link khud tick
+        fo = ensure_page_folder(page)                      # page ka folder khud banao
         self._src_refresh()
-        self.log_q.put(T(f"[Source] Added: {page} ← {url}. Select the row and press 'Fetch selected now'.",
-                         f"[Source] Add ho gaya: {page} ← {url}. Row select kar ke 'Fetch selected now' dabayein."))
+        self.log_q.put(T(f"[Source] Added: {page} ← {url}. Folder: {fo}. Downloading now...",
+                         f"[Source] Add ho gaya: {page} ← {url}. Folder: {fo}. Download abhi shuru..."))
+        new_i = len(lst) - 1
+
+        def work():
+            with _FETCH_LOCK:
+                cur = sources_list()
+                if new_i < len(cur):
+                    fetch_tiktok(cur[new_i], lambda m: self.log_q.put(m)); cur[new_i]["last_ts"] = time.time()
+                    sources_save(cur)
+            try:
+                self.after(0, self._src_refresh)
+            except Exception:
+                pass
+        threading.Thread(target=work, daemon=True).start()
 
     def _src_set_last(self):
         sel = self._src_chosen()
@@ -12744,7 +12818,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                   fg="white", activebackground="#3a3f48", activeforeground="white", relief="flat", font=BIG,
                   padx=16, pady=6, cursor="hand2").pack(side="left")
 
-        self.post_panel = AccountPanel(f, self, on_start=self._start_post_batch, start_label="START")
+        self.post_panel = AccountPanel(f, self, on_start=self._start_post_batch, start_label="START", persist_key="post")
 
     def _select_post_kind(self, k):
         self.post_kind.set(k)
@@ -12799,6 +12873,67 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
     def _start_post_batch(self, accounts, only_pages=None, parent_batch=None, kind=None, per_page=None,
                           quiet=False, prefix=None):
+        """START se pehle: har chune hue page ke folder mein videos kafi hain? Kam hon to pehle
+        Content Source se download, phir posting (Danish: koi page khaali na rahe)."""
+        kind_ = kind or self.post_kind.get()
+        args = (accounts, only_pages, parent_batch, kind, per_page, quiet, prefix)
+        if kind_ == "photo" or getattr(self, "_prefill_busy", False):
+            return self._start_post_batch_now(*args)
+        try:
+            dflt = per_page if per_page is not None else (self._iv(self.p_per_page.get()) or 3)
+            ov = load_settings().get("page_videos", {}) or {}
+            srcs = sources_list()
+            src_pages = {(x.get("page") or "").strip().lower() for x in srcs}
+            low = []
+            for a in accounts:
+                for t in posting_targets(a):
+                    pg = (t.get("name") or "").strip()
+                    if not pg or pg.lower() not in src_pages or pg in low:
+                        continue
+                    if only_pages and a["id"] in only_pages and pg not in only_pages[a["id"]]:
+                        continue
+                    need = dflt if per_page is not None else (self._iv(ov.get(pg)) or dflt)
+                    if count_unposted(pg, page_files(pg, kind_)) < need:
+                        low.append(pg)
+        except Exception as e:
+            self.log_q.put(f"[Pre-check] {e}"); low = []
+        if not low:
+            return self._start_post_batch_now(*args)
+        self._prefill_busy = True
+        self.log_q.put(T(f"⬇ Before posting: {len(low)} page(s) have too few videos → downloading first: {', '.join(low)}",
+                         f"⬇ Posting se pehle: {len(low)} page ke folder mein videos kam → pehle download: {', '.join(low)}"))
+
+        def work():
+            try:
+                with _FETCH_LOCK:
+                    allsrc = sources_list()
+                    for pg in low:
+                        if self.stop_flag.is_set():
+                            break
+                        for src in allsrc:
+                            if (src.get("page") or "").strip().lower() == pg.lower():
+                                try:
+                                    fetch_tiktok(src, lambda m: self.log_q.put(m), stop=self.stop_flag.is_set)
+                                except Exception as e:
+                                    self.log_q.put(f"[Source] {pg}: {e}")
+                                src["last_ts"] = time.time()
+                    sources_save(allsrc)
+            finally:
+                self._prefill_busy = False
+
+            def go():
+                try:
+                    self._src_refresh()
+                except Exception:
+                    pass
+                if not self.stop_flag.is_set():
+                    self._start_post_batch_now(*args)
+            self.after(0, go)
+        self.stop_flag.clear()
+        threading.Thread(target=work, daemon=True).start()
+
+    def _start_post_batch_now(self, accounts, only_pages=None, parent_batch=None, kind=None, per_page=None,
+                              quiet=False, prefix=None):
         kind = kind or self.post_kind.get()
         cfg = {
             "interval": self.p_interval.seconds(),
@@ -13872,7 +14007,7 @@ downloads and replaces itself, then restarts. No manual download needed.
         self.update_lbl = ttk.Label(ur, text="", foreground="#06c")
         self.update_lbl.pack(side="left", padx=6)
         self.set_auto_upd = tk.IntVar(value=1 if s.get("auto_update", True) else 0)
-        ttk.Checkbutton(ur, text=T("Auto-update (install new versions by itself)", "Auto-update (nayi version khud lagao)"),
+        ttk.Checkbutton(ur, text=T("Auto-update", "Auto-update"),
                         variable=self.set_auto_upd,
                         command=lambda: save_settings({"auto_update": bool(self.set_auto_upd.get())})).pack(side="left", padx=12)
         ttk.Label(upd, text=T("One click checks GitHub and updates — no need to re-download.",
@@ -13903,179 +14038,116 @@ downloads and replaces itself, then restarts. No manual download needed.
                 pass
         zc.bind("<<ComboboxSelected>>", _zoom_now)
 
-        box = ttk.LabelFrame(colL, text=T("Browser (default: FB Browser — built-in)", "Browser (default: FB Browser — built-in)"))
-        box.pack(fill="x", padx=12, pady=12)
-        self.set_browser = tk.StringVar(value=s.get("browser", "fbbrowser"))
-        for val, text in [("fbbrowser", T("FB Browser (built-in anti-detect: own fingerprint + proxy timezone per ID) — recommended",
-                                          "FB Browser (built-in anti-detect: har ID ka fingerprint + proxy timezone) — recommended")),
-                          ("ixbrowser", T("ixBrowser (needs ixBrowser app)", "ixBrowser (ixBrowser app chahiye)")),
-                          ("chrome", T("Google Chrome (installed on PC)", "Google Chrome (PC par installed)")),
-                          ("custom", T("Custom browser (path below)", "Custom browser (neeche path)"))]:
-            ttk.Radiobutton(box, text=text, value=val, variable=self.set_browser).pack(anchor="w", padx=12, pady=3)
-        pr = ttk.Frame(box); pr.pack(fill="x", padx=12, pady=4)
-        ttk.Label(pr, text=T("Custom path:", "Custom path:")).pack(side="left")
-        self.set_path = tk.StringVar(value=s.get("browser_path", ""))
-        ttk.Entry(pr, textvariable=self.set_path, width=45).pack(side="left", padx=4)
-        ttk.Button(pr, text="Browse", command=self._pick_browser_path).pack(side="left")
+        # --- bade font (Danish: settings saaf aur bade nazar aayen) ---
+        try:
+            _st = ttk.Style()
+            _st.configure("Set.TLabel", font=("Segoe UI", 13))
+            _st.configure("SetM.TLabel", font=("Segoe UI", 12), foreground="#8ea0bd")
+            _st.configure("Set.TCheckbutton", font=("Segoe UI", 13))
+            _st.configure("Set.TLabelframe.Label", font=("Segoe UI", 14, "bold"))
+        except Exception:
+            pass
+        SF = ("Segoe UI", 13)
+        def L(parent, text, **kw):
+            return ttk.Label(parent, text=text, style="Set.TLabel", **kw)
+        def C(parent, text, var):
+            return ttk.Checkbutton(parent, text=text, variable=var, style="Set.TCheckbutton")
+        def E(parent, var, w, show=None):
+            e = tk.Entry(parent, textvariable=var, width=w, font=SF, show=show or "")
+            e.pack(side="left", padx=6, ipady=3); return e
+        for _lf in (upd, lang):
+            try: _lf.configure(style="Set.TLabelframe")
+            except Exception: pass
 
-        fr = ttk.Frame(box); fr.pack(fill="x", padx=12, pady=4)
-        ttk.Label(fr, text=T("FB Browser engine:", "FB Browser engine:")).pack(side="left")
-        self.set_fbb_engine = tk.StringVar(value=s.get("fbb_engine", "chrome"))
-        ttk.Combobox(fr, textvariable=self.set_fbb_engine, values=("chrome", "chromium", "msedge"),
-                     width=9, state="readonly").pack(side="left", padx=4)
-        ttk.Label(fr, text=T("Per row:", "Ek line mein:")).pack(side="left", padx=(10, 0))
-        self.set_fbb_row = tk.StringVar(value=str(s.get("fbb_per_row", 4)))
-        tk.Spinbox(fr, from_=1, to=10, textvariable=self.set_fbb_row, width=4).pack(side="left", padx=3)
-        ttk.Label(fr, text=T("Window W x H:", "Window W x H:")).pack(side="left", padx=(10, 0))
+        # Browser — sirf FB Browser (Chrome / ixBrowser / custom path / W x H / ix limit hata diye)
+        box = ttk.LabelFrame(colL, text=T("Browser — FB Browser (built-in anti-detect)", "Browser — FB Browser (built-in anti-detect)"),
+                             style="Set.TLabelframe")
+        box.pack(fill="x", padx=12, pady=12)
+        self.set_browser = tk.StringVar(value="fbbrowser")
+        self.set_path = tk.StringVar(value=s.get("browser_path", ""))
         self.set_fbb_w = tk.StringVar(value=str(s.get("fbb_w", 900)))
         self.set_fbb_h = tk.StringVar(value=str(s.get("fbb_h", 800)))
-        ttk.Entry(fr, textvariable=self.set_fbb_w, width=5).pack(side="left", padx=2)
-        ttk.Entry(fr, textvariable=self.set_fbb_h, width=5).pack(side="left", padx=2)
+        self.set_ix_limit_on = tk.IntVar(value=0)
+        self.set_ix_max = tk.StringVar(value=str(s.get("ix_max_per_day", 10)))
+        L(box, T("Each ID gets its own fingerprint, IP and timezone.", "Har ID ka apna fingerprint, IP aur timezone."),
+          ).pack(anchor="w", padx=12, pady=(6, 2))
+        fr = ttk.Frame(box); fr.pack(fill="x", padx=12, pady=6)
+        L(fr, T("Engine:", "Engine:")).pack(side="left")
+        self.set_fbb_engine = tk.StringVar(value=s.get("fbb_engine", "chrome"))
+        ttk.Combobox(fr, textvariable=self.set_fbb_engine, values=("chrome", "chromium", "msedge"),
+                     width=9, state="readonly", font=SF).pack(side="left", padx=6)
+        L(fr, T("Per row:", "Ek line mein:")).pack(side="left", padx=(14, 0))
+        self.set_fbb_row = tk.StringVar(value=str(s.get("fbb_per_row", 4)))
+        tk.Spinbox(fr, from_=1, to=10, textvariable=self.set_fbb_row, width=3, font=SF).pack(side="left", padx=6)
+        fr2 = ttk.Frame(box); fr2.pack(fill="x", padx=12, pady=6)
         self.set_fbb_tile = tk.IntVar(value=1 if s.get("fbb_auto_tile", True) else 0)
-        ttk.Checkbutton(fr, text=T("Auto-fit all browsers on screen", "Sab browsers screen par khud fit"),
-                        variable=self.set_fbb_tile).pack(side="left", padx=8)
+        C(fr2, T("Auto-fit all browsers on screen", "Sab browsers screen par khud fit"), self.set_fbb_tile).pack(side="left")
         self.set_fbb_mute = tk.IntVar(value=1 if s.get("fbb_mute", True) else 0)
-        ttk.Checkbutton(fr, text=T("Mute audio", "Awaz band"), variable=self.set_fbb_mute).pack(side="left", padx=8)
-        ttk.Label(fr, text=T("Language (empty = from proxy):", "Zaban (khali = proxy se):")).pack(side="left", padx=(10, 0))
+        C(fr2, T("Mute audio", "Awaz band"), self.set_fbb_mute).pack(side="left", padx=14)
+        fr3 = ttk.Frame(box); fr3.pack(fill="x", padx=12, pady=6)
+        L(fr3, T("Language (empty = from proxy):", "Zaban (khali = proxy se):")).pack(side="left")
         self.set_fbb_lang = tk.StringVar(value=s.get("fbb_lang", ""))
-        ttk.Entry(fr, textvariable=self.set_fbb_lang, width=7).pack(side="left", padx=2)
-        ipr = ttk.Frame(fr); ipr.pack(side="left", padx=(12, 0))
+        E(fr3, self.set_fbb_lang, 7)
+        ipr = ttk.Frame(box); ipr.pack(fill="x", padx=12, pady=(2, 8))
         self._build_ipf_controls(ipr)
         self._build_show_browser_controls(ipr)
 
-        lr = ttk.Frame(box); lr.pack(fill="x", padx=12, pady=4)
-        self.set_ix_limit_on = tk.IntVar(value=1 if s.get("ix_limit_on") else 0)
-        ttk.Checkbutton(lr, text=T("Enable ixBrowser daily limit:", "ixBrowser roz ki limit lagao:"), variable=self.set_ix_limit_on).pack(side="left")
-        self.set_ix_max = tk.StringVar(value=str(s.get("ix_max_per_day", 10)))
-        tk.Spinbox(lr, from_=1, to=1000, textvariable=self.set_ix_max, width=6).pack(side="left", padx=4)
-        ttk.Label(lr, text=T("profiles/day (OFF = no limit)", "profile/din (OFF = koi limit nahi)"), foreground="#8ea0bd").pack(side="left")
-
         # AI (relevant comments + hate/nudity skip)
-        aib = ttk.LabelFrame(colL, text=T("AI (smart comments + skip hate/nudity)",
-                                       "AI (smart comments + hate/nudity skip)"))
-        aib.pack(fill="x", padx=12, pady=10)
-        # FREE providers preset
+        aib = ttk.LabelFrame(colR, text=T("AI (smart comments + skip hate/nudity)",
+                                       "AI (smart comments + hate/nudity skip)"), style="Set.TLabelframe")
         self._ai_presets = {
+            "Claude": ("https://api.anthropic.com/v1", "claude-haiku-5-5"),
             "Groq (FREE)": ("https://api.groq.com/openai/v1", "llama-3.1-8b-instant"),
             "Google Gemini (FREE)": ("https://generativelanguage.googleapis.com/v1beta/openai/", "gemini-2.0-flash"),
             "OpenRouter (free models)": ("https://openrouter.ai/api/v1", "meta-llama/llama-3.1-8b-instruct:free"),
             "OpenAI (paid)": ("https://api.openai.com/v1", "gpt-4o-mini"),
         }
-        pr0 = ttk.Frame(aib); pr0.pack(fill="x", padx=10, pady=(6, 2))
-        ttk.Label(pr0, text=T("Provider:", "Provider:")).pack(side="left")
-        self.set_ai_provider = ttk.Combobox(pr0, values=list(self._ai_presets.keys()), state="readonly", width=24)
+        pr0 = ttk.Frame(aib); pr0.pack(fill="x", padx=10, pady=(8, 4))
+        L(pr0, T("Provider:", "Provider:"), width=9).pack(side="left")
+        self.set_ai_provider = ttk.Combobox(pr0, values=list(self._ai_presets.keys()), state="readonly", width=22, font=SF)
         self.set_ai_provider.pack(side="left", padx=6)
+        _cur_base = s.get("ai_base", "") or "https://api.groq.com/openai/v1"
+        for _n, (_b, _m) in self._ai_presets.items():
+            if _cur_base and _cur_base.rstrip("/") == _b.rstrip("/"):
+                self.set_ai_provider.set(_n); break
         self.set_ai_provider.bind("<<ComboboxSelected>>", lambda e: self._ai_apply_preset())
-
-        ar = ttk.Frame(aib); ar.pack(fill="x", padx=10, pady=6)
-        ttk.Label(ar, text=T("API key:", "API key:")).pack(side="left")
+        ar = ttk.Frame(aib); ar.pack(fill="x", padx=10, pady=4)
+        L(ar, T("API key:", "API key:"), width=9).pack(side="left")
         self.set_ai_key = tk.StringVar(value=s.get("ai_key", ""))
-        ttk.Entry(ar, textvariable=self.set_ai_key, width=34).pack(side="left", padx=6, fill="x", expand=True)
-        ar2 = ttk.Frame(aib); ar2.pack(fill="x", padx=10, pady=2)
-        ttk.Label(ar2, text=T("Model:", "Model:")).pack(side="left")
+        E(ar, self.set_ai_key, 20, show="•")
+        ar2 = ttk.Frame(aib); ar2.pack(fill="x", padx=10, pady=(4, 10))
+        L(ar2, T("Model:", "Model:"), width=9).pack(side="left")
         self.set_ai_model = tk.StringVar(value=s.get("ai_model", "llama-3.1-8b-instant"))
-        ttk.Entry(ar2, textvariable=self.set_ai_model, width=22).pack(side="left", padx=6)
-        ttk.Label(ar2, text="Base:").pack(side="left", padx=(8, 0))
+        E(ar2, self.set_ai_model, 20)
         self.set_ai_base = tk.StringVar(value=s.get("ai_base", "https://api.groq.com/openai/v1"))
-        ttk.Entry(ar2, textvariable=self.set_ai_base, width=30).pack(side="left", padx=6)
-        ttk.Label(aib, text=T("FREE keys: Groq → console.groq.com/keys  |  Gemini → aistudio.google.com/apikey\n"
-                              "Pick a provider above, paste its free key. Used for relevant comments + hate/nudity skip.",
-                              "FREE keys: Groq → console.groq.com/keys  |  Gemini → aistudio.google.com/apikey\n"
-                              "Upar provider chunein, uski free key paste karein. Relevant comments + hate/nudity skip ke liye."),
-                  foreground="#8ea0bd").pack(anchor="w", padx=10, pady=(0, 6))
 
         # Captcha solver
-        cap = ttk.LabelFrame(colR, text=T("Captcha solver", "Captcha solver"))
-        cap.pack(fill="x", padx=12, pady=10)
+        cap = ttk.LabelFrame(colR, text=T("Captcha solver", "Captcha solver"), style="Set.TLabelframe")
+        cap.pack(fill="x", padx=12, pady=(12, 10))
+        aib.pack(fill="x", padx=12, pady=10, after=cap)
         self.set_local_ocr = tk.IntVar(value=1 if s.get("local_ocr", True) else 0)
-        ttk.Checkbutton(cap, text=T("Solve text captcha locally for FREE (OCR) — 'Enter the characters you see'",
-                                    "Text captcha locally FREE solve karein (OCR) — 'Enter the characters you see'"),
-                        variable=self.set_local_ocr).pack(anchor="w", padx=10, pady=3)
-        cr = ttk.Frame(cap); cr.pack(fill="x", padx=10, pady=4)
-        ttk.Label(cr, text=T("2captcha API key (only for reCAPTCHA/hCaptcha, optional):",
-                             "2captcha API key (sirf reCAPTCHA/hCaptcha ke liye, optional):")).pack(side="left")
+        C(cap, T("Solve text captcha locally for FREE (OCR)", "Text captcha locally FREE solve karein (OCR)"),
+          self.set_local_ocr).pack(anchor="w", padx=10, pady=(8, 4))
+        cr = ttk.Frame(cap); cr.pack(fill="x", padx=10, pady=(4, 10))
+        L(cr, T("2captcha API key:", "2captcha API key:")).pack(side="left")
         self.set_captcha_key = tk.StringVar(value=s.get("captcha_key", ""))
-        ttk.Entry(cr, textvariable=self.set_captcha_key, width=30).pack(side="left", padx=6, fill="x", expand=True)
-        ttk.Label(cap, text=T("The 'Enter the characters' captcha is solved free by built-in OCR. "
-                              "2captcha is only a fallback for image-selection (reCAPTCHA) captchas.",
-                              "'Enter the characters' wala captcha built-in OCR free solve karta hai. "
-                              "2captcha sirf reCAPTCHA (tasveer chunne wale) ke liye backup hai."),
-                  foreground="#8ea0bd").pack(anchor="w", padx=10, pady=(0, 4))
-
-        # Our own API keys (doosre software ke liye)
-        ap = ttk.LabelFrame(colR, text=T("Your OCR API keys (use in other software)",
-                                      "Aapki OCR API keys (doosre software me use karein)"))
-        ap.pack(fill="both", padx=12, pady=10)
-        arow = ttk.Frame(ap); arow.pack(fill="x", padx=10, pady=4)
-        ttk.Button(arow, text=T("Generate key", "Nayi key banayein"), command=self._gen_api_key).pack(side="left")
-        ttk.Button(arow, text=T("Copy selected", "Selected copy"), command=self._copy_api_key).pack(side="left", padx=4)
-        ttk.Button(arow, text=T("Delete selected", "Selected delete"), command=self._del_api_key).pack(side="left")
-        self.api_keys_list = tk.Listbox(ap, height=3)
-        self.api_keys_list.pack(fill="x", padx=10, pady=4)
-        self._refresh_api_keys()
-        try:
-            port = int(s.get("api_port", 8700))
-        except Exception:
-            port = 8700
-        ttk.Label(ap, text=T(f"Local API: POST http://127.0.0.1:{port}/solve  header X-API-Key, body = captcha image.\n"
-                             "Returns JSON: {{\"text\": \"solved\"}}. Server starts when at least one key exists (restart after first key).",
-                             f"Local API: POST http://127.0.0.1:{port}/solve  header X-API-Key, body = captcha image.\n"
-                             "JSON return: {{\"text\": \"solved\"}}. Pehli key banane ke baad restart par server chalu."),
-                  foreground="#8ea0bd").pack(anchor="w", padx=10, pady=(0, 6))
-        self.set_compat80 = tk.IntVar(value=1 if s.get("captcha_compat80") else 0)
-        ttk.Checkbutton(ap, text=T("2captcha-compatible mode on port 80 (for Bomb Prime etc.) — needs admin + hosts file",
-                                   "2captcha-compatible mode port 80 par (Bomb Prime waghera ke liye) — admin + hosts file chahiye"),
-                        variable=self.set_compat80).pack(anchor="w", padx=10, pady=(0, 2))
-        ttk.Label(ap, text=T("How: 1) tick above, Save, run this app as Administrator.  2) In C:\\Windows\\System32\\drivers\\etc\\hosts\n"
-                             "add a line:  127.0.0.1  2captcha.com   3) In Bomb Prime use your generated key as the 2captcha key.",
-                             "Tareeqa: 1) upar tick, Save, app ko Administrator se chalayein.  2) C:\\Windows\\System32\\drivers\\etc\\hosts\n"
-                             "me line add karein:  127.0.0.1  2captcha.com   3) Bomb Prime me 2captcha key ki jagah apni generated key daalein."),
-                  foreground="#8ea0bd").pack(anchor="w", padx=10, pady=(0, 6))
-
-        # Remote access from anywhere: Telegram + Tunnel
-        rem = ttk.LabelFrame(colR, text=T("Remote access (control from anywhere)",
-                                       "Remote access (kahin se control)"))
-        rem.pack(fill="x", padx=12, pady=10)
-        t1 = ttk.Frame(rem); t1.pack(fill="x", padx=10, pady=4)
-        ttk.Label(t1, text=T("Telegram Bot Token:", "Telegram Bot Token:")).pack(side="left")
+        E(cr, self.set_captcha_key, 20)
+        # OCR API keys / 2captcha-compatible / Remote access / LDPlayer — UI se hata diye (values mehfooz)
+        self.set_compat80 = tk.IntVar(value=0)
         self.set_tg_token = tk.StringVar(value=s.get("tg_token", ""))
-        ttk.Entry(t1, textvariable=self.set_tg_token, width=34).pack(side="left", padx=6, fill="x", expand=True)
-        t2 = ttk.Frame(rem); t2.pack(fill="x", padx=10, pady=4)
-        ttk.Label(t2, text=T("Telegram Chat ID (auto-set on /start):", "Telegram Chat ID (/start par khud set):")).pack(side="left")
         self.set_tg_chat = tk.StringVar(value=s.get("tg_chat", ""))
-        ttk.Entry(t2, textvariable=self.set_tg_chat, width=18).pack(side="left", padx=6)
-        ttk.Label(rem, text=T("Make a bot with @BotFather on Telegram, paste its token here, Save, restart the app,\n"
-                              "then send /start to your bot. Commands: /status /log /accounts /post all reel 5 /active all 5 /stop",
-                              "Telegram par @BotFather se bot banayein, uska token yahan paste karein, Save, app restart,\n"
-                              "phir bot ko /start bhejein. Commands: /status /log /accounts /post all reel 5 /active all 5 /stop"),
-                  foreground="#8ea0bd").pack(anchor="w", padx=10, pady=(0, 4))
         self.set_tunnel_on = tk.IntVar(value=1 if s.get("tunnel_on") else 0)
-        ttk.Checkbutton(rem, text=T("Public tunnel (needs cloudflared.exe next to the app) — gives a public link for the phone app",
-                                    "Public tunnel (cloudflared.exe app ke paas ho) — phone app ke liye public link deta hai"),
-                        variable=self.set_tunnel_on).pack(anchor="w", padx=10, pady=4)
-
-        # LDPlayer
-        ld = ttk.LabelFrame(colR, text=T("LDPlayer (Android emulator)", "LDPlayer (Android emulator)"))
-        ld.pack(fill="x", padx=12, pady=10)
-        lr = ttk.Frame(ld); lr.pack(fill="x", padx=10, pady=6)
-        ttk.Label(lr, text=T("ldconsole.exe path:", "ldconsole.exe path:")).pack(side="left")
         self.set_ld_path = tk.StringVar(value=s.get("ld_console_path", ""))
-        ttk.Entry(lr, textvariable=self.set_ld_path, width=36).pack(side="left", padx=6, fill="x", expand=True)
-        ttk.Button(lr, text="Browse", command=self._pick_ld_path).pack(side="left")
-        ttk.Label(ld, text=T("Usually auto-found. If not, pick ldconsole.exe (inside your LDPlayer folder). "
-                             "Then use the LDPlayer tab to detect and control instances.",
-                             "Aksar khud mil jata hai. Na mile to ldconsole.exe chunein (LDPlayer folder me). "
-                             "Phir LDPlayer tab se instances detect/control karein."),
-                  foreground="#8ea0bd").pack(anchor="w", padx=10, pady=(0, 6))
 
         # Daily auto-upload
-        da = ttk.LabelFrame(colR, text=T("Daily auto-upload (runs automatically at this time)", "Daily auto-upload (roz isi time khud chale)"))
+        da = ttk.LabelFrame(colR, text=T("Daily auto-upload (runs automatically at this time)", "Daily auto-upload (roz isi time khud chale)"),
+                            style="Set.TLabelframe")
         da.pack(fill="x", padx=12, pady=10)
         self.set_daily_auto = tk.IntVar(value=1 if s.get("daily_auto") else 0)
-        ttk.Checkbutton(da, text=T("Auto-upload on all IDs every day at this time", "Har roz isi waqt sab IDs par auto-upload karein"),
-                        variable=self.set_daily_auto).pack(anchor="w", padx=10, pady=3)
-        tr = ttk.Frame(da); tr.pack(fill="x", padx=10, pady=3)
-        ttk.Label(tr, text=T("Time:", "Time:")).pack(side="left")
+        C(da, T("Auto-upload on all IDs every day at this time", "Har roz isi waqt sab IDs par auto-upload karein"),
+          self.set_daily_auto).pack(anchor="w", padx=10, pady=(8, 4))
+        tr = ttk.Frame(da); tr.pack(fill="x", padx=10, pady=4)
+        L(tr, T("Time:", "Time:")).pack(side="left")
         dt = s.get("daily_time", "20:00")
         try:
             dh, dm = [int(x) for x in dt.split(":")]
@@ -14085,14 +14157,13 @@ downloads and replaces itself, then restarts. No manual download needed.
         h12 = dh % 12 or 12
         self.set_daily_time = TimePicker(tr, h12, dm, ap)
         self.set_daily_time.pack(side="left", padx=6)
-        ttk.Label(tr, text=T("Kind:", "Kind:")).pack(side="left", padx=(10, 2))
+        L(tr, T("Kind:", "Kind:")).pack(side="left", padx=(12, 2))
         self.set_daily_kind = tk.StringVar(value=s.get("daily_kind", "reel"))
         ttk.Combobox(tr, textvariable=self.set_daily_kind, values=["reel", "video", "photo"],
-                     width=7, state="readonly").pack(side="left")
-        # Daily active (warm-up)
-        ar = ttk.Frame(da); ar.pack(fill="x", padx=10, pady=3)
+                     width=7, state="readonly", font=SF).pack(side="left")
+        ar = ttk.Frame(da); ar.pack(fill="x", padx=10, pady=4)
         self.set_daily_active = tk.IntVar(value=1 if s.get("daily_active") else 0)
-        ttk.Checkbutton(ar, text=T("Daily ACTIVE (warm-up) auto — time:", "Daily ACTIVE (warm-up) auto — time:"), variable=self.set_daily_active).pack(side="left")
+        C(ar, T("Daily ACTIVE (warm-up) auto — time:", "Daily ACTIVE (warm-up) auto — time:"), self.set_daily_active).pack(side="left")
         at = s.get("daily_active_time", "10:00")
         try:
             ah, am = [int(x) for x in at.split(":")]
@@ -14101,19 +14172,19 @@ downloads and replaces itself, then restarts. No manual download needed.
         aap = "AM" if ah < 12 else "PM"
         self.set_daily_active_time = TimePicker(ar, ah % 12 or 12, am, aap)
         self.set_daily_active_time.pack(side="left", padx=6)
-
         self.set_autostart = tk.IntVar(value=1 if s.get("autostart") else 0)
-        ttk.Checkbutton(da, text=T("Auto-start with Windows (opens in tray on boot)", "Windows ke saath software auto-start (boot par tray me khule)"),
-                        variable=self.set_autostart).pack(anchor="w", padx=10, pady=3)
+        C(da, T("Auto-start with Windows (opens in tray on boot)", "Windows ke saath software auto-start (boot par tray me khule)"),
+          self.set_autostart).pack(anchor="w", padx=10, pady=4)
         ttk.Label(da, text=T("Note: Auto-upload works while the software is open. With auto-start on, "
                              "it opens on PC startup, then starts at the set time.",
                              "Note: Auto-upload tab chalega jab software khula ho. Auto-start on karne se "
                              "PC on hote hi khud khul jayega, phir time par kaam shuru."),
-                  foreground="#8ea0bd").pack(anchor="w", padx=10)
+                  style="SetM.TLabel", wraplength=620, justify="left").pack(anchor="w", padx=10, pady=(2, 10))
 
-        ttk.Button(box, text=T("Save settings", "Settings save"), command=self._save_settings).pack(anchor="e", padx=12, pady=8)
-        ttk.Label(colR, text=T("Hashtags and daily limit are now set per ID/page on the Accounts page.", "Hashtags, daily limit ab har ID/page ke saath Accounts page par set hote hain."),
-                  foreground="#8ea0bd").pack(anchor="w", padx=14)
+        sv = tk.Button(colL, text=T("💾  Save settings", "💾  Settings save"), command=self._save_settings,
+                       bg="#1f8a3a", fg="white", activebackground="#25a046", activeforeground="white",
+                       relief="flat", font=("Segoe UI", 13, "bold"), padx=18, pady=6, cursor="hand2")
+        sv.pack(anchor="w", padx=14, pady=14)
 
     def _ai_apply_preset(self):
         name = self.set_ai_provider.get()
