@@ -1456,6 +1456,12 @@ def account_row(a, i):
     return [vals.get(k, a.get(k, "")) for k, _, _ in ACCOUNT_FIELDS]
 
 
+def _login_hist(bot):
+    """ID History ke liye saaf lafz: purana session khula, ya sach mein password se login hua."""
+    return ("opened (already logged in)" if getattr(bot, "login_kind", "") == "session"
+            else "LOGIN with password")
+
+
 def prof_disp(p):
     """Table mein browser profile sirf number: 'P01' -> '01', 'P20' -> '20' (andar ka naam wahi rehta hai)."""
     import re as _re
@@ -3842,9 +3848,12 @@ class Automation:
 
     def login(self, wait_for_2fa_callback=None):
         acc = self.current_acc
+        self.login_kind = "session"
         if self.is_logged_in():
-            self.log(T(f"[{acc['name']}] Already logged in — skipping login.", f"[{acc['name']}] Pehle se logged in — login skip."))
+            self.log(T(f"[{acc['name']}] Already logged in (saved session) — no password typed.",
+                       f"[{acc['name']}] Pehle se logged in (saved session) — password nahi dala."))
             return True
+        self.login_kind = "password"
 
         self.log(T(f"[{acc['name']}] Logging in...", f"[{acc['name']}] Login kar rahe hain..."))
         try:
@@ -11750,7 +11759,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 add_id_history(acc["id"], "login failed", f"{st}: " + (bot.last_error or "login failed"))
                 return
             self.after(0, lambda: self._set_status_all(acc["id"], "Live"))
-            add_id_history(acc["id"], "login ok", "")
+            add_id_history(acc["id"], _login_hist(bot), "")
             if not self.stop_flag.is_set():
                 try:      # insaan ki tarah thora feed scroll, phir details
                     bot.page.goto(FB_HOME, wait_until="domcontentloaded")
@@ -15135,7 +15144,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                 add_id_history(account["id"], "login failed", bot.last_error or T("login did not happen", "login nahi hui"))
                 return
             if panel: panel.set_status(account["id"], "Live")
-            add_id_history(account["id"], "login ok", "")
+            add_id_history(account["id"], _login_hist(bot), "")
             targets = posting_targets(account)
             if cfg.get("only_pages") is not None:
                 want = cfg["only_pages"].get(account["id"], set())
