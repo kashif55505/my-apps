@@ -1436,8 +1436,15 @@ def account_row(a, i):
     pg = a.get("pages") or []
     on = [p["name"] for p in pg if p.get("enabled")]
     pages = f"{len(on)}/{len(pg)}" + (f" ✔ {on[0]}" if on else "") if pg else (a.get("page_name") or "-")
-    vals = {"no": i, "ip": ip or "-", "pages": pages}
+    vals = {"no": i, "ip": ip or "-", "pages": pages, "profile": prof_disp(a.get("profile"))}
     return [vals.get(k, a.get(k, "")) for k, _, _ in ACCOUNT_FIELDS]
+
+
+def prof_disp(p):
+    """Table mein browser profile sirf number: 'P01' -> '01', 'P20' -> '20' (andar ka naam wahi rehta hai)."""
+    import re as _re
+    m = _re.fullmatch(r"[Pp]0*(\d+)", str(p or "").strip())
+    return f"{int(m.group(1)):02d}" if m else (p or "")
 
 
 def export_accounts(path, accs, mode="full"):
@@ -3073,7 +3080,18 @@ def spin(text):
 _NOT_NAMES = {"facebook", "notifications", "chats", "home", "manage profile", "edit profile", "your profile", "profile",
               "friends", "menu", "watch", "video", "reels", "marketplace", "groups", "gaming", "see all", "create",
               "messenger", "feeds", "pages", "news feed", "log in", "log into facebook", "welcome", "settings",
-              "settings & privacy", "account", "accounts center", "professional dashboard", "meta"}
+              "settings & privacy", "account", "accounts center", "professional dashboard", "meta",
+              # profile page ke hisson ke naam — kabhi insaan ka naam nahi (Danish: "Post", "Personal details")
+              "post", "posts", "personal details", "details", "about", "intro", "photos", "videos", "more",
+              "overview", "work and education", "places lived", "contact and basic info", "contact info",
+              "basic info", "family and relationships", "details about you", "life events", "featured",
+              "highlights", "stories", "mentions", "check-ins", "followers", "following", "likes", "all",
+              "create post", "manage posts", "list view", "grid view", "filters", "photo", "reel", "live video",
+              "links", "hobbies", "music", "sports", "travel", "events", "reviews", "about you", "your posts",
+              "people you may know", "suggested for you", "sponsored", "privacy", "search", "explore", "memories",
+              "saved", "feeds", "edit", "add to story", "message", "follow", "add friend", "notifications"}
+_NOT_NAME_WORDS = ("details", "posts", "privacy", "settings", "dashboard", "profile", "friends", "photos",
+                   "videos", "notifications", "story", "stories", "marketplace", "messenger", "followers")
 
 
 def valid_fb_name(t, acc=None):
@@ -3090,7 +3108,10 @@ def valid_fb_name(t, acc=None):
         return ""
     if low in _NOT_NAMES or "facebook" in low or "@" in low or "http" in low or "/" in low:
         return ""
-    if low.startswith(("log in", "sign up", "welcome", "see more", "what's on your mind", "create ")):
+    if low.startswith(("log in", "sign up", "welcome", "see more", "what's on your mind", "create ", "personal ",
+                       "edit ", "add ", "see all", "manage ")):
+        return ""
+    if any(w in low.split() for w in _NOT_NAME_WORDS):
         return ""
     if sum(ch.isdigit() for ch in low) > 2:
         return ""
@@ -3858,7 +3879,7 @@ class Automation:
                               or "authentication" in txt or "recaptcha" in txt or "robot" in txt
                               or self._has_captcha())
                 uid_since = uid_since or time.time()
-                if not actionable and time.time() - uid_since > 20:
+                if not actionable and time.time() - uid_since > 8:
                     self.log(T(f"[{acc['name']}] Logged in — skipping the leftover screen.",
                                f"[{acc['name']}] Login ho gaya — bacha hua page chhor kar aage."))
                     try:
@@ -5531,27 +5552,28 @@ class Automation:
                    "  • Profile info dhoondh rahe hain (naam, DOB, gender, location)..."))
         upd = {}
         try:
-            self._nav("me"); time.sleep(random.uniform(4, 6))
+            self._nav("me"); time.sleep(random.uniform(2.5, 4))
             u0 = self._fb_uid()
             cur = (self.page.url or "").lower()
             if u0 and not ("/me" in cur or u0 in cur or "profile.php" in cur or
                            self.page.query_selector("a[href*='/friends'][href*='sk=friends'], [aria-label='Edit profile']")):
                 self._goto(f"https://www.facebook.com/profile.php?id={u0}", wait_until="domcontentloaded")
-                time.sleep(random.uniform(4, 6))
+                time.sleep(random.uniform(2.5, 4))
             nm = ""
             # 1) profile ke andar asli h1 (naam) — saare h1 dekho, pehla sahi naam lo
             for _try in range(3):
                 try:
                     cands = self.page.evaluate("""() => {
+                        // sab se pakka: tab ka title "Naam | Facebook" aur og:title, phir sirf h1 (h2 = "Posts", "Intro" wagaira)
                         const out = [];
+                        out.push(document.title || '');
+                        const og = document.querySelector('meta[property="og:title"]');
+                        if (og) out.push(og.content || '');
                         const main = document.querySelector('[role="main"]');
-                        for (const h of (main || document).querySelectorAll('h1, h2')) {
+                        for (const h of (main || document).querySelectorAll('h1')) {
                             const r = h.getBoundingClientRect();
                             if (r.width > 0 && r.height > 0) out.push(h.innerText || '');
                         }
-                        const og = document.querySelector('meta[property="og:title"]');
-                        if (og) out.push(og.content || '');
-                        out.push(document.title || '');
                         return out;
                     }""") or []
                 except Exception:
@@ -5566,7 +5588,7 @@ class Automation:
             # 2) Home ke baayen menu mein apni profile ka link (naam ke saath)
             if not nm and u0:
                 try:
-                    self._goto(FB_HOME, wait_until="domcontentloaded"); time.sleep(random.uniform(4, 6))
+                    self._goto(FB_HOME, wait_until="domcontentloaded"); time.sleep(random.uniform(2.5, 4))
                     cands = self.page.evaluate("""(uid) => {
                         const out = [];
                         for (const a of document.querySelectorAll('a[href*="' + uid + '"], [role="navigation"] a[href*="/me"]')) {
@@ -5580,7 +5602,7 @@ class Automation:
                         if v:
                             nm = v; break
                     self._goto(f"https://www.facebook.com/profile.php?id={u0}", wait_until="domcontentloaded")
-                    time.sleep(random.uniform(3, 5))
+                    time.sleep(random.uniform(2, 3.5))
                 except Exception:
                     pass
             if not nm:
@@ -5618,7 +5640,7 @@ class Automation:
                         self._goto(f"https://www.facebook.com/profile.php?id={uid}&sk={slug}", wait_until="domcontentloaded")
                     else:
                         self._goto(f"https://www.facebook.com/me/{slug}", wait_until="domcontentloaded")
-                    time.sleep(random.uniform(3, 5))
+                    time.sleep(random.uniform(2, 3.5))
                     lines = [l.strip() for l in self._page_text().splitlines() if l.strip()]
                 except Exception:
                     continue
@@ -11595,8 +11617,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             if not self.stop_flag.is_set():
                 try:      # insaan ki tarah thora feed scroll, phir details
                     bot.page.goto(FB_HOME, wait_until="domcontentloaded")
-                    time.sleep(random.uniform(2, 4))
-                    bot._scroll_for(random.uniform(10, 20))
+                    time.sleep(random.uniform(1.5, 3))
+                    bot._scroll_for(random.uniform(4, 8))
                 except Exception:
                     pass
                 try:
