@@ -1098,7 +1098,12 @@ def fb_browser_launch(pw, account, cfg, headless=False, log=print):
         kw["geolocation"] = {"latitude": geo["lat"], "longitude": geo["lon"]}
         kw["permissions"] = ["geolocation"]
     if proxy:
-        kw["proxy"] = proxy
+        if str(proxy.get("server", "")).lower().startswith("socks5://") and not proxy.get("username"):
+            # Playwright socks par "--host-resolver-rules" lagata hai -> Chrome peela warning dikhata hai.
+            # Seedha Chrome ko proxy do (Chrome SOCKS5 par DNS bhi proxy se karta hai — leak nahi).
+            args.append(f"--proxy-server={proxy['server']}")
+        else:
+            kw["proxy"] = proxy
     eng = cfg.get("fbb_engine", "chrome")      # asli Chrome = zyada natural
     if eng == "chrome":
         kw["channel"] = "chrome"
