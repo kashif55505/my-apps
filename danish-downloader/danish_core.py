@@ -42,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.36"
+VERSION = "1.37"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -1202,14 +1202,14 @@ class Engine:
                 opts["progress_hooks"] = list(opts["progress_hooks"]) + [lambda d: cb("progress", d)]
             if "tiktok" not in entry["url"].lower():
                 opts.pop("impersonate", None)              # browser-mode sirf TikTok ke liye (YouTube dheema hota hai)
-            variants = [opts]
-            if opts.get("cookiefile") or opts.get("impersonate"):
-                v2 = dict(opts)
-                v2.pop("cookiefile", None)
-                variants.append(v2)                       # 403 aaye to bina cookies
-                v3 = dict(v2)
-                v3.pop("impersonate", None)
-                variants.append(v3)                       # phir bina browser-mode
+            fast = dict(opts)
+            fast.pop("impersonate", None)                  # pehle tez tareeqa (browser-mode TikTok ko dheema karta hai)
+            fast.pop("cookiefile", None)
+            variants = [fast]
+            if opts.get("impersonate"):
+                slow = dict(opts)
+                slow.pop("cookiefile", None)
+                variants.append(slow)                      # TikTok mana kare to browser-mode
             info = None
             for vi, vopts in enumerate(variants):
                 try:
@@ -1231,7 +1231,8 @@ class Engine:
                 except DownloadCancelled:
                     raise
                 except Exception as e:
-                    if "403" in str(e) and vi < len(variants) - 1:
+                    if vi < len(variants) - 1 and not isinstance(e, DownloadCancelled) and \
+                            "Requested format" not in str(e):
                         continue
                     if "Requested format is not available" in str(e) and not vopts.get("_fb"):
                         fb = dict(vopts)
