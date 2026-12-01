@@ -1,5 +1,5 @@
 {
-  "version": "1.31",
+  "version": "1.32",
   "files": [
     "ed25519_min.py",
     "danish_license.py",
@@ -8,5 +8,5 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Checkbox fix: click toggles only that creator, others stay ticked; drag adds ticks; right-click Select/Unselect."
+  "notes": "YouTube fix (Deno), faster errors, Download from Links: each pasted link starts at once + auto new line."
 }

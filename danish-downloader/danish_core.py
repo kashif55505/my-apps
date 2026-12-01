@@ -19,6 +19,13 @@ import yt_dlp
 import danish_ai
 from yt_dlp.utils import DownloadCancelled
 
+# YouTube ke liye JavaScript runtime (Deno) — pip package "deno"
+try:
+    import deno as _deno
+    DENO_PATH = _deno.find_deno_bin()
+except Exception:
+    DENO_PATH = shutil.which("deno")
+
 # Browser jaisa dikhna (TikTok / TikWM programs ko rokte hain). curl_cffi ho to istemal karo.
 try:
     from curl_cffi import requests as _cffi
@@ -35,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.31"
+VERSION = "1.32"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -394,14 +401,16 @@ class Engine:
             "quiet": True,
             "no_warnings": True,
             "noprogress": True,
-            "retries": 10,
-            "fragment_retries": 10,
-            "extractor_retries": 5,
+            "retries": 5,
+            "fragment_retries": 5,
+            "extractor_retries": 2,
             "socket_timeout": 30,
             "noplaylist": True,
         }
         if IMPERSONATE is not None:
             o["impersonate"] = IMPERSONATE
+        if DENO_PATH:
+            o["js_runtimes"] = {"deno": {"path": DENO_PATH}}
         b = (s.get("cookies_browser") or "none").lower()
         if b != "none":
             o["cookiesfrombrowser"] = (b,)
@@ -1179,6 +1188,8 @@ class Engine:
             opts = self.download_opts(temp)
             if max_mb > 0:
                 opts["max_filesize"] = int(max_mb * 1048576)
+            if "tiktok" not in entry["url"].lower():
+                opts.pop("impersonate", None)              # browser-mode sirf TikTok ke liye (YouTube dheema hota hai)
             variants = [opts]
             if opts.get("cookiefile") or opts.get("impersonate"):
                 v2 = dict(opts)
@@ -1205,6 +1216,12 @@ class Engine:
                     raise
                 except Exception as e:
                     if "403" in str(e) and vi < len(variants) - 1:
+                        continue
+                    if "Requested format is not available" in str(e) and not vopts.get("_fb"):
+                        fb = dict(vopts)
+                        fb.update({"format": "bv*+ba/b/best", "_fb": True})
+                        fb.pop("format_sort", None)
+                        variants.append(fb)                  # koi bhi chalne wala format
                         continue
                     raise
             vid = str(info.get("id") or entry["id"])

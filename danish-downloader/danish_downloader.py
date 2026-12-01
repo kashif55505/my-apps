@@ -190,45 +190,117 @@ class SourceDialog(ctk.CTkToplevel):
 
 
 class LinksDialog(ctk.CTkToplevel):
-    """Like 4K Downloader: paste links, download all."""
+    """4K Downloader jaisa: link paste karo -> foran download (folder pehle chuno)."""
     def __init__(self, app):
         super().__init__(app)
         self.app = app
         self.title("Download from Links")
-        self.geometry("640x520")
+        self.geometry("760x600")
         self.configure(fg_color=PANEL)
         self.transient(app)
-        self.after(100, self.grab_set)
-        ctk.CTkLabel(self, text="Paste links (one per line)", font=(FONT, 14, "bold"),
-                     text_color=TEXT).pack(anchor="w", padx=18, pady=(18, 0))
-        ctk.CTkLabel(self, text="TikTok, YouTube, Instagram reels, Facebook, Snapchat Spotlight — all in best quality.",
-                     font=(FONT, 11), text_color=MUTED).pack(anchor="w", padx=18)
-        self.t = ctk.CTkTextbox(self, fg_color=PANEL2, border_color=BORDER, border_width=2, font=(FONT, 11))
-        self.t.pack(fill="both", expand=True, padx=18, pady=8)
+        self.started = set()
+        par = max(1, min(int(app.store.settings.get("parallel") or 4), 16))
+        from concurrent.futures import ThreadPoolExecutor
+        self.pool = ThreadPoolExecutor(max_workers=par)
+        self.n_ok = 0
+        self.n_done = 0
         row = ctk.CTkFrame(self, fg_color="transparent")
-        row.pack(fill="x", padx=18)
+        row.pack(fill="x", padx=18, pady=(16, 0))
+        ctk.CTkLabel(row, text="1. Folder:", font=(FONT, 13, "bold"), text_color=TEXT).pack(side="left", padx=(0, 8))
         self.e_folder = ctk.CTkEntry(row, height=36, fg_color=PANEL2, border_color=BORDER,
                                      placeholder_text="Save to folder (click Browse)")
         self.e_folder.pack(side="left", fill="x", expand=True)
+        last = app.store.settings.get("links_folder", "")
+        if last:
+            self.e_folder.insert(0, last)
         btn(row, "Browse", self.browse, width=90).pack(side="left", padx=(8, 0))
+        ctk.CTkLabel(self, text="2. Paste links — each link starts downloading right away (Ctrl+V, a new line is added "
+                     "automatically).", font=(FONT, 12), text_color=MUTED, wraplength=700, justify="left").pack(
+            anchor="w", padx=18, pady=(12, 0))
+        self.t = ctk.CTkTextbox(self, fg_color=PANEL2, border_color=BORDER, border_width=2, font=(FONT, 12))
+        self.t.pack(fill="both", expand=True, padx=18, pady=8)
+        self.t._textbox.bind("<<Paste>>", self.on_paste)
+        self.t._textbox.bind("<Control-KeyPress>", self.on_ctrl, add="+")
+        self.l = ctk.CTkLabel(self, text="", font=(FONT, 12), text_color=ACCENT, anchor="w")
+        self.l.pack(fill="x", padx=18)
         bar = ctk.CTkFrame(self, fg_color="transparent")
         bar.pack(fill="x", padx=18, pady=12)
-        btn(bar, "⬇  Start Download", self.go, color=PINK, hover=PINK_H, width=180).pack(side="right")
+        btn(bar, "⬇  Download all links", self.go, color=PINK, hover=PINK_H, width=200).pack(side="right")
+        btn(bar, "Close", self.close, color=SEC, hover=SEC_H, width=90).pack(side="right", padx=8)
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.after(150, self.t.focus_set)
 
     def browse(self):
         d = filedialog.askdirectory(parent=self)
         if d:
             self.e_folder.delete(0, "end")
             self.e_folder.insert(0, os.path.normpath(d))
+            self.app.store.settings["links_folder"] = os.path.normpath(d)
+            self.app.store.save()
+            self.go()                                   # pehle se paste hue links bhi shuru
 
-    def go(self):
-        links = [l.strip() for l in self.t.get("1.0", "end").split() if l.strip().startswith("http")]
+    def on_ctrl(self, e):
+        if e.keycode == 86:                             # Ctrl+V (har keyboard layout)
+            return self.on_paste(e)
+
+    def on_paste(self, e=None):
+        try:
+            txt = self.clipboard_get()
+        except Exception:
+            return "break"
+        tb = self.t._textbox
+        cur = tb.get("1.0", "end-1c")
+        if cur and not cur.endswith("\n"):
+            tb.insert("end", "\n")
+        tb.insert("end", txt.strip() + "\n")           # paste + khud Enter
+        tb.see("end")
+        tb.mark_set("insert", "end")
+        self.go(quiet=True)
+        return "break"
+
+    def _links(self):
+        return [l.strip() for l in self.t.get("1.0", "end").split() if l.strip().startswith("http")]
+
+    def go(self, quiet=False):
         folder = self.e_folder.get().strip()
+        links = [l for l in self._links() if l not in self.started]
         if not links:
-            return messagebox.showerror(core.APP_NAME, "No links found.", parent=self)
+            if not quiet:
+                self.l.configure(text="No new links to download.")
+            return
         if not folder:
-            return messagebox.showerror(core.APP_NAME, "Please select a folder.", parent=self)
-        self.app._user_task(lambda: self.app.engine.run(links=links, links_folder=folder), "Download from Links")
+            self.l.configure(text="⚠ Choose a folder first (Browse) — then the links start by themselves.", text_color=RED)
+            return
+        self.app.store.settings["links_folder"] = folder
+        os.makedirs(folder, exist_ok=True)
+        src = {"id": "_links_", "folder": folder, "url": "", "done_ids": [], "fail_counts": {}}
+        for l in links:
+            self.started.add(l)
+            self.app.log(f"▶ Link: {l}")
+            fut = self.pool.submit(self.app.engine.download_one, src, {"id": core.id_from_url(l), "url": l})
+            fut.add_done_callback(self._done)
+        self._status()
+
+    def _done(self, fut):
+        try:
+            ok = fut.result()
+        except Exception:
+            ok = False
+        self.n_done += 1
+        self.n_ok += bool(ok)
+        try:
+            self.after(0, self._status)
+        except Exception:
+            pass
+
+    def _status(self):
+        if self.winfo_exists():
+            run = len(self.started) - self.n_done
+            self.l.configure(text=f"⬇ {self.n_ok} downloaded • {run} in progress • {self.n_done - self.n_ok} failed "
+                             f"(see Activity Log)", text_color=ACCENT)
+
+    def close(self):
+        self.pool.shutdown(wait=False)                   # chalti downloads poori hongi
         self.destroy()
 
 
@@ -1288,12 +1360,12 @@ class App(ctk.CTk):
             has_pw = True
         except ImportError:
             has_pw = False
-        if (core.IMPERSONATE is not None and has_pw) or getattr(sys, "frozen", False):
+        if (core.IMPERSONATE is not None and has_pw and core.DENO_PATH) or getattr(sys, "frozen", False):
             return
-        self.log("⬇ Installing browser-mode for TikTok (one time, 1-2 minutes)...")
+        self.log("⬇ Installing helpers for TikTok + YouTube (one time, 1-3 minutes)...")
         try:
             r = subprocess.run([self._python(), "-m", "pip", "install", "--upgrade", "yt-dlp[default,curl-cffi]",
-                                "playwright"],
+                                "playwright", "deno"],
                                capture_output=True, text=True, creationflags=NO_WINDOW)
             if r.returncode == 0:
                 self.log("✓ Browser-mode installed. Restarting to use it...")
