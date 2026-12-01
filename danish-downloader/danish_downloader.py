@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Danish Downloader - Windows desktop app (GUI)."""
 import os
+import re
 import sys
 import json
 import time
@@ -959,7 +960,6 @@ class App(ctk.CTk):
         btn(tools, "✎  Edit", self.edit_src, width=90).pack(side="left", padx=6)
         btn(tools, "🗑  Delete", self.del_src, color=SEC, hover=SEC_H, width=100).pack(side="left")
         btn(tools, "📂  Open Folder", self.open_folder, color=SEC, hover=SEC_H, width=140).pack(side="left", padx=6)
-        btn(tools, "🔗  Download from Links", lambda: LinksDialog(self), color=SEC, hover=SEC_H, width=190).pack(side="left")
         self.b_ttl = btn(tools, "🔐  TikTok Login ✓" if self.store.settings.get("tiktok_logged_in") else "🔐  TikTok Login",
                          self.tt_login, color=SEC, hover=SEC_H, width=150)
         self.b_ttl.pack(side="left", padx=(6, 0))
@@ -984,14 +984,27 @@ class App(ctk.CTk):
         tf.pack(fill="both", expand=True)
         self.tf = tf
         self.dl_frame = ctk.CTkFrame(self.screens_holder, fg_color=PANEL, corner_radius=14)
+        pbar = ctk.CTkFrame(self.dl_frame, fg_color="transparent")
+        pbar.pack(fill="x", padx=10, pady=(12, 0))
+        ctk.CTkButton(pbar, text="📋  Paste Link", command=self.paste_links, fg_color="#22C55E", hover_color="#16A34A",
+                      text_color="#FFFFFF", font=(FONT, 16, "bold"), width=200, height=48, corner_radius=8).pack(side="left")
+        ctk.CTkLabel(pbar, text="Save to:", font=(FONT, 13, "bold"), text_color=TEXT).pack(side="left", padx=(18, 6))
+        self.e_dlfolder = ctk.CTkEntry(pbar, height=40, fg_color=PANEL2, border_color=BORDER, font=(FONT, 13),
+                                       placeholder_text="Choose a folder (Browse)")
+        self.e_dlfolder.pack(side="left", fill="x", expand=True)
+        if self.store.settings.get("links_folder"):
+            self.e_dlfolder.insert(0, self.store.settings["links_folder"])
+        btn(pbar, "📁 Browse", self.browse_dlfolder, width=110).pack(side="left", padx=(8, 0))
         dbar = ctk.CTkFrame(self.dl_frame, fg_color="transparent")
         dbar.pack(fill="x", padx=10, pady=(10, 0))
-        ctk.CTkLabel(dbar, text="All downloads (newest on top)", font=(FONT, 14, "bold"), text_color=TEXT).pack(side="left")
+        ctk.CTkLabel(dbar, text="All downloads (newest on top) — copy links, then click Paste Link (or Ctrl+V here)",
+                     font=(FONT, 13), text_color=MUTED).pack(side="left")
         btn(dbar, "Clear finished", self._clear_finished, color=SEC, hover=SEC_H, width=130).pack(side="right")
         self.dl_box = ctk.CTkScrollableFrame(self.dl_frame, fg_color=BG, corner_radius=12)
         self.dl_box.pack(fill="both", expand=True, padx=10, pady=10)
         self.dl_rows = []
         self.engine.item_factory = self._new_dl_item
+        self.bind_all("<Control-KeyPress>", self._global_ctrl_v, add="+")
         st = ttk.Style(self)
         st.theme_use("clam")
         self._style = st
@@ -1231,6 +1244,13 @@ class App(ctk.CTk):
             return "break"
 
     # ---- Downloads screen
+    def _global_ctrl_v(self, e):
+        if e.keycode != 86 or not self.dl_frame.winfo_ismapped():
+            return
+        if isinstance(e.widget, (tk.Entry, tk.Text)):     # khaane mein paste hai to normal paste
+            return
+        return self.paste_links()
+
     def _show_screen(self, v):
         if v.startswith("⬇"):
             self.tf.pack_forget()
@@ -1262,6 +1282,47 @@ class App(ctk.CTk):
                 pass
         self.after(0, make)
         return proxy.callback
+
+    def browse_dlfolder(self):
+        d = filedialog.askdirectory(title="Where should pasted links be saved?")
+        if d:
+            self.e_dlfolder.delete(0, "end")
+            self.e_dlfolder.insert(0, os.path.normpath(d))
+            self.store.settings["links_folder"] = os.path.normpath(d)
+            self.store.save()
+
+    def paste_links(self, e=None):
+        """4K Downloader jaisa: clipboard ke saare links foran download."""
+        try:
+            txt = self.clipboard_get()
+        except Exception:
+            txt = ""
+        links = []
+        for w in re.split(r"\s+", txt or ""):
+            w = w.strip().strip('"\'<>()[]')
+            if w.startswith("http") and w not in links:
+                links.append(w)
+        if not links:
+            return messagebox.showinfo(core.APP_NAME, "Copy a video link first, then click Paste Link.")
+        folder = self.e_dlfolder.get().strip()
+        if not folder:
+            self.browse_dlfolder()
+            folder = self.e_dlfolder.get().strip()
+            if not folder:
+                return
+        self.store.settings["links_folder"] = folder
+        self.store.save()
+        os.makedirs(folder, exist_ok=True)
+        if not hasattr(self, "_link_pool"):
+            from concurrent.futures import ThreadPoolExecutor
+            self._link_pool = ThreadPoolExecutor(max_workers=max(1, min(int(self.store.settings.get("parallel") or 4), 16)))
+        src = {"id": "_links_", "folder": folder, "url": "", "done_ids": [], "fail_counts": {}}
+        for l in links:
+            self.log(f"▶ Link: {l}")
+            self._link_pool.submit(self.engine.download_one, src, {"id": core.id_from_url(l), "url": l})
+        self.screen.set("⬇  Downloads")
+        self._show_screen("⬇  Downloads")
+        return "break"
 
     def _clear_finished(self):
         keep = []
