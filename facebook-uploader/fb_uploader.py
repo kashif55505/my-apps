@@ -7151,18 +7151,7 @@ class AccountPanel:
             self.pl_cb = ttk.Combobox(head, textvariable=self.pl_var, width=26, state="readonly", font=("Segoe UI", 11))
             self.pl_cb.pack(side="left", padx=2)
             _no_wheel(self.pl_cb)
-            # chuna hua page: is page par kitni videos (khaali = default, Posting wali ginti)
-            self.pv_lbl = ttk.Label(head, text=T("Videos:", "Videos:"), font=("Segoe UI", 11, "bold"))
-            self.pv_lbl.pack(side="left", padx=(10, 2))
-            self.pv_var = tk.StringVar(value="")
-            self.pv_sp = tk.Spinbox(head, from_=0, to=50, textvariable=self.pv_var, width=4, font=("Segoe UI", 11, "bold"),
-                                    justify="center", state="disabled")
-            self.pv_sp.pack(side="left"); _no_wheel(self.pv_sp)
-            self.pv_def = ttk.Button(head, text=T("Default", "Default"), command=self._pv_default, state="disabled")
-            self.pv_def.pack(side="left", padx=2)
             self.pl_cb.bind("<<ComboboxSelected>>", self._pv_pick)
-            self.pv_var.trace_add("write", self._pv_save)
-            self._pv_page = None
         if show_delete:
             ttk.Button(head, text="Delete selected", command=self.app._delete_checked).pack(side="left", padx=2)
         if detail:
@@ -7283,37 +7272,13 @@ class AccountPanel:
         return v if any(p.get("name") == v for p in (a.get("pages") or [])) else None
 
     def _pv_pick(self, _e=None):
-        pg = self._pv_name()
-        self._pv_page = None
-        if not pg:
-            self.pv_var.set(""); self.pv_sp.config(state="disabled"); self.pv_def.config(state="disabled")
-            return
-        ov = (load_settings().get("page_videos", {}) or {}).get(pg)
-        self.pv_sp.config(state="normal"); self.pv_def.config(state="normal")
-        self.pv_var.set(str(ov if ov is not None else load_settings().get("post_per_page", 3)))
-        self.pv_lbl.config(text=T("Videos:", "Videos:") if ov is not None else T("Videos (default):", "Videos (default):"))
-        self._pv_page = pg
-
-    def _pv_save(self, *_):
-        pg = self._pv_page
-        if not pg:
-            return
+        """Page List se page chuna → baayein Configure Post mein us page ki video ginti."""
         try:
-            n = int(self.pv_var.get())
+            cb = getattr(self.app, "_page_pick", None)
+            if cb:
+                cb(self, self._pv_name())
         except Exception:
-            return
-        d = load_settings().get("page_videos", {}) or {}
-        d[pg] = max(0, n)
-        save_settings({"page_videos": d})
-        self.pv_lbl.config(text=T("Videos:", "Videos:"))
-
-    def _pv_default(self):
-        pg = self._pv_name()
-        if not pg:
-            return
-        d = load_settings().get("page_videos", {}) or {}
-        d.pop(pg, None); save_settings({"page_videos": d})
-        self._pv_pick()
+            pass
 
     def _drag_select(self, e):
         a = self._drag_anchor
@@ -8729,7 +8694,8 @@ class ProUIMixin:
                                    justify="left", anchor="w")
         self._side_foot.pack(fill="x")
         self.right = tk.Frame(self, bg=P["bg"]); self.right.pack(side="left", fill="both", expand=True)
-        hdr = tk.Frame(self.right, bg=P["bg"]); hdr.pack(fill="x", padx=22, pady=(14, 4))
+        hdr = tk.Frame(self.right, bg=P["bg"])      # upar ka bada title hata diya (Danish) — jagah neeche ke liye
+        tk.Frame(self.right, bg=P["bg"], height=6).pack(fill="x")
         self._hdr_crumb = tk.Label(hdr, text="", bg=P["bg"], fg=P["muted"], font=("Segoe UI", 9, "bold"))
         self._hdr_crumb.pack(anchor="w")
         self._hdr_title = tk.Label(hdr, text="", bg=P["bg"], fg=P["text"], font=("Segoe UI", 20, "bold"))
@@ -10230,15 +10196,15 @@ class SourcesMixin:
         f = self._scroll_area(self.pages["Sources"], full=True)
         top = ttk.LabelFrame(f, text=T("PAGE FOLDERS — one main folder, inside it a folder for each page (same name as the page)",
                                        "PAGE FOLDERS — ek main folder, andar har page ke naam ka folder"))
-        top.pack(fill="x", padx=20, pady=6)
-        r = ttk.Frame(top); r.pack(fill="x", padx=6, pady=4)
-        ttk.Label(r, text=T("Main media folder:", "Main media folder:")).pack(side="left")
+        top.pack(fill="x", padx=12, pady=6)
+        r = ttk.Frame(top); r.pack(fill="x", padx=6, pady=8)
+        ttk.Label(r, text=T("Main media folder:", "Main media folder:"), font=("Segoe UI", 12, "bold")).pack(side="left")
         self.src_root = tk.StringVar(value=media_root())
         ttk.Entry(r, textvariable=self.src_root, width=60).pack(side="left", padx=4, fill="x", expand=True)
         ttk.Button(r, text="...", width=3, command=self._src_pick_root).pack(side="left")
         ttk.Button(r, text=T("Match folders to pages", "Folders pages se milao"), style="Accent.TButton",
                    command=self._src_match).pack(side="left", padx=4)
-        self.src_map = ttk.Treeview(top, columns=("page", "id", "folder", "files"), show="headings", height=4)
+        self.src_map = ttk.Treeview(top, columns=("page", "id", "folder", "files"), show="headings", height=8, style="Acc.Treeview")
         for c, t_, w in (("page", "Page", 260), ("id", "ID (No · Name)", 200), ("folder", "Folder (auto)", 460),
                          ("files", "Videos", 80)):
             self.src_map.heading(c, text=t_, anchor="w"); self.src_map.column(c, width=w, anchor="w")
@@ -10248,13 +10214,11 @@ class SourcesMixin:
         mb = ttk.Frame(top); mb.pack(fill="x", padx=6, pady=(0, 4))
         ttk.Button(mb, text=T("Set folder for selected page", "Selected page ka folder chuno"),
                    command=self._src_set_folder).pack(side="left")
-        ttk.Label(mb, text=T("Posting + API Pages take videos from these folders automatically.",
-                             "Posting + API Pages in folders se videos khud uthate hain."), style="Muted.TLabel").pack(side="left", padx=8)
 
         tk_ = ttk.LabelFrame(f, text=T("TIKTOK CREATORS → download HD → upload with caption (max 4 hashtags)",
                                        "TIKTOK CREATORS → HD download → caption ke sath upload (max 4 hashtags)"))
-        tk_.pack(fill="x", padx=20, pady=6)
-        a = ttk.Frame(tk_); a.pack(fill="x", padx=6, pady=4)
+        tk_.pack(fill="x", padx=12, pady=6)
+        a = ttk.Frame(tk_); a.pack(fill="x", padx=6, pady=8)
         ttk.Label(a, text=T("Page:", "Page:")).pack(side="left")
         self.src_page = tk.StringVar()
         self.src_page_cb = ttk.Combobox(a, textvariable=self.src_page, width=26)
@@ -10267,7 +10231,7 @@ class SourcesMixin:
         self.src_max = tk.StringVar(value="10")
         tk.Spinbox(a, from_=1, to=100, textvariable=self.src_max, width=4).pack(side="left", padx=3)
         ttk.Button(a, text=T("Add", "Add"), command=self._src_add).pack(side="left", padx=4)
-        a2 = ttk.Frame(tk_); a2.pack(fill="x", padx=6, pady=(0, 4))
+        a2 = ttk.Frame(tk_); a2.pack(fill="x", padx=6, pady=(0, 8))
         ttk.Label(a2, text=T("First uploaded video link:", "Pehli lagi hui video ka link:")).pack(side="left")
         self.src_first = tk.StringVar()
         ttk.Entry(a2, textvariable=self.src_first, width=34).pack(side="left", padx=4, fill="x", expand=True)
@@ -10275,16 +10239,8 @@ class SourcesMixin:
         self.src_last = tk.StringVar()
         ttk.Entry(a2, textvariable=self.src_last, width=34).pack(side="left", padx=4, fill="x", expand=True)
         ttk.Button(a2, text=T("Set for ticked rows", "Tick wali rows par lagao"), command=self._src_set_last).pack(side="left", padx=4)
-        ttk.Label(tk_, text=T("Example: you uploaded videos 1→50 (newest→oldest) on the 20th. First = link of video 1, Last = link of video 50. "
-                              "Videos 1–50 are skipped. Videos the creator posted AFTER video 1 download first; when there are no new ones, "
-                              "it continues with older videos after 50 (51, 52...). A video is never used twice. "
-                              "Only Last given = that video and everything above it is treated as done.",
-                              "Misal: 20 tareekh ko video 1→50 (nayi→purani) laga di. First = video 1 ka link, Last = video 50 ka link. "
-                              "1–50 skip hongi. Video 1 ke BAAD creator ki nayi videos pehle download hongi; nayi na hon to 50 ke aage "
-                              "purani (51, 52...) se jaari. Koi video do dafa nahi. Sirf Last diya = woh aur us se upar sab 'done'."),
-                  style="Muted.TLabel", wraplength=1100, justify="left").pack(anchor="w", padx=8)
         self.src_tree = ttk.Treeview(tk_, columns=("tick", "page", "id", "url", "max", "done", "last", "new"),
-                                     show="headings", height=6, selectmode="extended")
+                                     show="headings", height=12, selectmode="extended", style="Acc.Treeview")
         for c, t_, w in (("tick", "☐", 44), ("page", "Page", 220), ("id", "ID", 170), ("url", "TikTok link", 340),
                          ("max", "Max", 55), ("done", "Done", 65), ("last", "Last fetch", 140), ("new", "New", 55)):
             self.src_tree.heading(c, text=t_, anchor="center" if c == "tick" else "w")
@@ -12605,6 +12561,15 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.p_per_page = tk.StringVar(value=str(load_settings().get("post_per_page", 3)))
         big_spin(T("Videos per page (each run):", "Har page par kitni videos:"), self.p_per_page, 0, 100,
                  T("0 = all", "0 = saari"))
+        pgr = ttk.Frame(cfg); pgr.pack(fill="x", padx=8, pady=(4, 14))
+        self.pp_lbl = ttk.Label(pgr, text=T("Page videos: —", "Page videos: —"), width=28, font=BIG)
+        self.pp_lbl.pack(side="left")
+        self.pp_var = tk.StringVar(value="")
+        self.pp_sp = tk.Spinbox(pgr, from_=0, to=100, textvariable=self.pp_var, width=6, font=BIG, justify="center",
+                                state="disabled")
+        self.pp_sp.pack(side="left", padx=6, ipady=2); _no_wheel(self.pp_sp)
+        self.pp_note = ttk.Label(pgr, text="", style="Muted.TLabel", font=("Segoe UI", 10)); self.pp_note.pack(side="left", padx=4)
+        self._pp_page = None
         _iv_saved = load_settings().get("post_interval") or [40, 90, "sec"]
         self.p_interval = DurationRange(cfg, T("Interval between 2 posts:", "Do posts ke beech waqfa:"),
                                         _iv_saved[0], _iv_saved[1], _iv_saved[2] if len(_iv_saved) > 2 else "sec",
@@ -12629,6 +12594,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.p_rot_gap = _Zero()
         ttk.Separator(cfg).pack(fill="x", padx=8, pady=16)
         brow2 = ttk.Frame(cfg); brow2.pack(fill="x", padx=8, pady=12)
+        tk.Button(brow2, text="💾  " + T("Save settings", "Save settings"), command=self._post_save_settings, bg="#18a058",
+                  fg="white", activebackground="#128047", activeforeground="white", relief="flat", font=BIG, padx=16,
+                  pady=6, cursor="hand2").pack(side="left", padx=(0, 8))
         tk.Button(brow2, text="📊  " + T("Logs", "Logs"), command=self._lv_popout, bg="#2d7de0", fg="white",
                   activebackground="#1f5fb0", activeforeground="white", relief="flat", font=BIG, padx=16, pady=6,
                   cursor="hand2").pack(side="left", padx=(0, 8))
@@ -12645,6 +12613,42 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 b.config(bg="#2d7de0", fg="white")
             else:
                 b.config(bg=PAL["panel2"], fg="#cfe0ff")
+
+    def _page_pick(self, panel, page):
+        """Posting: Page List se page chuna — is page ki apni video ginti (na ho to default)."""
+        if panel is not getattr(self, "post_panel", None) or not hasattr(self, "pp_lbl"):
+            return
+        self._pp_page = page
+        if not page:
+            self.pp_lbl.config(text=T("Page videos: —", "Page videos: —"))
+            self.pp_var.set(""); self.pp_sp.config(state="disabled")
+            self.pp_note.config(text=T("choose a page in Page List →", "Page List se page chunein →"))
+            return
+        ov = (load_settings().get("page_videos", {}) or {}).get(page)
+        self.pp_lbl.config(text=f"{page[:22]} — " + T("videos:", "videos:"))
+        self.pp_sp.config(state="normal")
+        self.pp_var.set(str(ov if ov is not None else (self._iv(self.p_per_page.get()) or 3)))
+        self.pp_note.config(text=T("own" if ov is not None else "default — change it and press Save",
+                                   "apni" if ov is not None else "default — badal kar Save dabayein"))
+
+    def _post_save_settings(self):
+        st = {"post_per_page": max(0, self._iv(self.p_per_page.get())), "post_threads": self._iv(self.p_threads.get()) or 5,
+              "post_interval": [self.p_interval.vmin.get(), self.p_interval.vmax.get(), self.p_interval.unit.get()]}
+        msg = T("Posting settings saved.", "Posting settings save ho gayin.")
+        pg = getattr(self, "_pp_page", None)
+        if pg and str(self.pp_var.get()).strip().isdigit():
+            d = load_settings().get("page_videos", {}) or {}
+            n = int(self.pp_var.get())
+            if n == st["post_per_page"]:
+                d.pop(pg, None); msg += T(f"  {pg}: default ({n}).", f"  {pg}: default ({n}).")
+            else:
+                d[pg] = n; msg += T(f"  {pg}: {n} video(s).", f"  {pg}: {n} video.")
+            st["page_videos"] = d
+        save_settings(st)
+        self.log_q.put(msg)
+        if pg:
+            self._page_pick(self.post_panel, pg)
+        messagebox.showinfo("Posting", msg)
 
     def _start_post_batch(self, accounts, only_pages=None, parent_batch=None, kind=None, per_page=None,
                           quiet=False, prefix=None):
@@ -12718,7 +12722,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._build_active_config(body)
         self.interact_panel = AccountPanel(rightf, self, on_start=self._start_active_batch,
                                            start_label="START", show_pages=False)
-        self._pw_split(pw, 0.68)
+        self._pw_split(pw, 0.76)
 
     def _build_active_config(self, f):
         """Activities — do hisson mein, bade aur khule (Danish)."""
@@ -12738,7 +12742,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         R = ttk.Frame(cols); R.grid(row=0, column=1, sticky="nsew", padx=(12, 4))
         self.active_vars = {}
         saved = load_active_settings()
-        CW = 18
+        CW = 17
 
         def sp(parent, var, lo=0, hi=100, w=5):
             x = tk.Spinbox(parent, from_=lo, to=hi, textvariable=var, width=w, font=F, justify="center")
@@ -12791,14 +12795,14 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._m_txt = tk.StringVar(value=d.get("reply_text", "{Hi|Hey|Holla}{\U0001F642|\U0001F60D}"))
         chk(mrow, "Check message", self._m_on); sp(mrow, self._m_cnt)
         ttk.Checkbutton(mrow, text="Reply", variable=self._m_rep, style="Big.TCheckbutton").pack(side="left", padx=6)
-        tk.Entry(mrow, textvariable=self._m_txt, width=10, font=F).pack(side="left", fill="x", expand=True, ipady=2)
+        tk.Entry(mrow, textvariable=self._m_txt, width=16, font=F).pack(side="left", padx=4, ipady=2)
         d = saved.get("comments", {})
         crow = rowf(L)
         self._c_on = tk.IntVar(value=1 if d.get("on", True) else 0)
         self._c_cnt = tk.StringVar(value=str(d.get("count", 1)))
         self._c_txt = tk.StringVar(value=d.get("text", "good, I agree with you"))
         chk(crow, "Comments on Post", self._c_on); sp(crow, self._c_cnt)
-        tk.Entry(crow, textvariable=self._c_txt, width=10, font=F).pack(side="left", padx=6, fill="x", expand=True, ipady=2)
+        tk.Entry(crow, textvariable=self._c_txt, width=20, font=F).pack(side="left", padx=6, ipady=2)
         head(L, T("ID info", "ID ki maloomat"))
         di = saved.get("detect_info", {"on": True})
         self._di_on = tk.IntVar(value=1 if di.get("on", True) else 0)
@@ -12822,41 +12826,40 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._ck_photo = tk.IntVar(value=1 if ck.get("photo") else 0)
         self._ck_cap = tk.StringVar(value=ck.get("caption", ""))
         self._ck_folder = tk.StringVar(value=ck.get("folder", ""))
+        def dots(parent, var, kind="dir"):
+            def pick():
+                if kind == "dir":
+                    v = filedialog.askdirectory(title=T("Choose folder", "Folder chuno"))
+                else:
+                    v = filedialog.askopenfilename(filetypes=[("Text", "*.txt"), ("All", "*.*")])
+                if v:
+                    var.set(v)
+            tk.Button(parent, text="...", command=pick, bg="#1667d9", fg="white", relief="flat",
+                      font=("Segoe UI", 11, "bold"), padx=8, cursor="hand2").pack(side="left", padx=4)
+
+        def small(parent, var, w=14):
+            tk.Entry(parent, textvariable=var, width=w, font=F).pack(side="left", padx=4, ipady=2)
+
+        # Check-in: caption + ☑ Photo + folder + [...] — sab ek line
         ckr = rowf(R)
-        chk(ckr, T("Check-in post (IP city)", "Check-in post (IP city)"), self._ck_on)
-        tk.Entry(ckr, textvariable=self._ck_cap, width=10, font=F).pack(side="left", padx=4, fill="x", expand=True, ipady=2)
-        ckr2 = rowf(R)
-        ttk.Label(ckr2, text="", width=CW).pack(side="left")
-        ttk.Checkbutton(ckr2, text=T("+ photo (from photo folder)", "+ photo (photo folder se)"),
-                        variable=self._ck_photo, style="Big.TCheckbutton").pack(side="left")
+        chk(ckr, T("Check-in post", "Check-in post"), self._ck_on)
+        ttk.Checkbutton(ckr, text="Photo", variable=self._ck_photo, style="Big.TCheckbutton").pack(side="left", padx=(6, 2))
+        small(ckr, self._ck_folder, 10); dots(ckr, self._ck_folder)
         pp = saved.get("photo_post", {})
         self._pp_on = tk.IntVar(value=1 if pp.get("on") else 0)
         self._pp_cap = tk.StringVar(value=pp.get("caption", ""))
         if not self._ck_folder.get():
             self._ck_folder.set(pp.get("folder", ""))
         ppr = rowf(R)
-        chk(ppr, T("Photo post (no check-in)", "Photo post (bina check-in)"), self._pp_on)
-        tk.Entry(ppr, textvariable=self._pp_cap, width=10, font=F).pack(side="left", padx=4, fill="x", expand=True, ipady=2)
-        pfr = rowf(R)
-        ttk.Label(pfr, text=T("Photo folder:", "Photo folder:"), width=CW, font=F).pack(side="left")
-        tk.Entry(pfr, textvariable=self._ck_folder, width=10, font=F).pack(side="left", padx=4, fill="x", expand=True, ipady=2)
-        tk.Button(pfr, text=T("Select folder", "Folder chuno"), font=("Segoe UI", 11, "bold"), bg="#2d7de0", fg="white",
-                  relief="flat", padx=10, command=lambda: self._ck_folder.set(
-                      filedialog.askdirectory(title=T("Photo folder (one photo per ID)", "Photo folder (har ID ki alag photo)"))
-                      or self._ck_folder.get())).pack(side="left", padx=4)
+        chk(ppr, T("Photo post", "Photo post"), self._pp_on)
+        small(ppr, self._pp_cap, 8)
         sy = saved.get("story", {})
         self._sy_on = tk.IntVar(value=1 if sy.get("on") else 0)
         self._sy_cnt = tk.StringVar(value=str(sy.get("count", 1)))
         self._sy_folder = tk.StringVar(value=sy.get("folder", ""))
         syr = rowf(R)
-        chk(syr, T("Create story", "Story lagao"), self._sy_on); sp(syr, self._sy_cnt, 1, 10)
-        syr2 = rowf(R)
-        ttk.Label(syr2, text=T("Story folder:", "Story folder:"), width=CW, font=F).pack(side="left")
-        tk.Entry(syr2, textvariable=self._sy_folder, width=10, font=F).pack(side="left", padx=4, fill="x", expand=True, ipady=2)
-        tk.Button(syr2, text=T("Select folder", "Folder chuno"), font=("Segoe UI", 11, "bold"), bg="#2d7de0", fg="white",
-                  relief="flat", padx=10, command=lambda: self._sy_folder.set(
-                      filedialog.askdirectory(title=T("Story folder (photos or videos)", "Story folder (photo ya video)"))
-                      or self._sy_folder.get())).pack(side="left", padx=4)
+        chk(syr, T("Create story", "Story lagao"), self._sy_on); sp(syr, self._sy_cnt, 1, 10, 4)
+        small(syr, self._sy_folder, 10); dots(syr, self._sy_folder)
 
         head(R, T("Groups", "Groups"))
         gj = saved.get("group_join", {})
@@ -12864,33 +12867,24 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._gj_cnt = tk.StringVar(value=str(gj.get("count", 5)))
         self._gj_file = tk.StringVar(value=gj.get("file", ""))
         jr = rowf(R)
-        chk(jr, T("Join groups", "Groups join"), self._gj_on); sp(jr, self._gj_cnt, 1, 50)
-        jr2 = rowf(R)
-        ttk.Label(jr2, text=T("Groups file (.txt):", "Groups file (.txt):"), width=CW, font=F).pack(side="left")
-        tk.Entry(jr2, textvariable=self._gj_file, width=10, font=F).pack(side="left", padx=4, fill="x", expand=True, ipady=2)
-        tk.Button(jr2, text=T("Choose file", "File chuno"), font=("Segoe UI", 11, "bold"), bg="#2d7de0", fg="white",
-                  relief="flat", padx=10, command=lambda: self._gj_file.set(
-                      filedialog.askopenfilename(title=T("Group links, one per line", "Group links, har line ek"),
-                                                 filetypes=[("Text", "*.txt"), ("All", "*.*")]) or self._gj_file.get())
-                  ).pack(side="left", padx=4)
-        ttk.Label(R, text=T("   Empty = trending groups. With a file = joins those groups (one link per line).",
-                            "   Khaali = trending groups. File ho to wahi groups join (har line ek link)."),
-                  style="Muted.TLabel").pack(anchor="w", padx=4)
+        chk(jr, T("Join groups", "Groups join"), self._gj_on); sp(jr, self._gj_cnt, 1, 50, 4)
+        ttk.Label(jr, text=T("file:", "file:"), font=F).pack(side="left", padx=(6, 0))
+        small(jr, self._gj_file, 10); dots(jr, self._gj_file, kind="file")
         ga = saved.get("group_active", {})
         self._ga_on = tk.IntVar(value=1 if ga.get("on") else 0)
         self._ga_min = tk.StringVar(value=str(ga.get("min", 3)))
         self._ga_like = tk.IntVar(value=1 if ga.get("like", True) else 0)
         self._ga_comment = tk.IntVar(value=1 if ga.get("comment", True) else 0)
         gar = rowf(R)
-        chk(gar, T("Active in groups (min)", "Groups me active (min)"), self._ga_on); sp(gar, self._ga_min, 1, 120)
+        chk(gar, T("Active in groups", "Groups me active"), self._ga_on); sp(gar, self._ga_min, 1, 120)
         ttk.Checkbutton(gar, text="Like", variable=self._ga_like, style="Big.TCheckbutton").pack(side="left", padx=8)
         ttk.Checkbutton(gar, text=T("Comment", "Comment"), variable=self._ga_comment, style="Big.TCheckbutton").pack(side="left")
         gp = saved.get("group_post", {})
         self._gp_on = tk.IntVar(value=1 if gp.get("on") else 0)
         self._gp_txt = tk.StringVar(value=gp.get("text", ""))
         gpr = rowf(R)
-        chk(gpr, T("Post in groups (text)", "Groups me post (text)"), self._gp_on)
-        tk.Entry(gpr, textvariable=self._gp_txt, width=10, font=F).pack(side="left", padx=4, fill="x", expand=True, ipady=2)
+        chk(gpr, T("Post in groups", "Groups me post"), self._gp_on)
+        tk.Entry(gpr, textvariable=self._gp_txt, width=20, font=F).pack(side="left", padx=4, ipady=2)
 
         bottom = ttk.Frame(grid); bottom.pack(fill="x", padx=8, pady=(10, 8))
         ttk.Label(bottom, text="Loops:", font=("Segoe UI", 12, "bold")).pack(side="left")
