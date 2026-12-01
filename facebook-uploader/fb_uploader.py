@@ -7453,16 +7453,20 @@ class AccountPanel:
             ttk.Button(ph, text=T("Detect pages", "Pages dhoondo"), command=self._detect_cur).pack(side="right", padx=2)
             ttk.Button(ph, text=T("Untick all", "Sab untick"), command=lambda: self._tick_all_pages(False)).pack(side="right", padx=2)
             ttk.Button(ph, text=T("Tick all", "Sab tick"), command=lambda: self._tick_all_pages(True)).pack(side="right", padx=2)
-            self.ptree = ttk.Treeview(pb, columns=("pname", "pvid", "purl"), show="tree headings", height=3, selectmode="none")
-            self.ptree.column("#0", width=58, anchor="center", stretch=False)
+            self.ptree = ttk.Treeview(pb, columns=("pname", "pvid", "pacc", "ppro", "purl"), show="tree headings", height=3, selectmode="none")
+            self.ptree.column("#0", width=66, anchor="center", stretch=False)
             self.ptree.heading("#0", text="Post", anchor="center")
             self.ptree.heading("pname", text=T("Page name", "Page ka naam"), anchor="w")
             self.ptree.heading("purl", text="Link", anchor="w")
-            self.ptree.heading("pvid", text=T("Videos (new / all)", "Videos (nayi / kul)"), anchor="center")
-            # barabar faasla: naam aur videos fix chaurai, link baaqi jagah
-            self.ptree.column("pname", width=300, minwidth=160, anchor="w", stretch=False)
-            self.ptree.column("pvid", width=190, minwidth=150, anchor="center", stretch=False)
-            self.ptree.column("purl", width=380, minwidth=200, anchor="w", stretch=True)
+            self.ptree.heading("pvid", text=T("Videos", "Videos"), anchor="center")
+            self.ptree.heading("pacc", text="ID", anchor="w")
+            self.ptree.heading("ppro", text="PRO", anchor="center")
+            # ✔ | Page name | Videos | ID | PRO | Link — sab mil kar poori chaurai bharein (Danish)
+            self.ptree.column("pname", width=280, minwidth=160, anchor="w", stretch=True)
+            self.ptree.column("pvid", width=150, minwidth=110, anchor="center", stretch=True)
+            self.ptree.column("pacc", width=220, minwidth=120, anchor="w", stretch=True)
+            self.ptree.column("ppro", width=90, minwidth=60, anchor="center", stretch=True)
+            self.ptree.column("purl", width=420, minwidth=200, anchor="w", stretch=True)
             pys = ttk.Scrollbar(pb, orient="vertical", command=self.ptree.yview)
             self.ptree.configure(yscrollcommand=pys.set)
             pys.pack(side="right", fill="y")
@@ -7557,6 +7561,19 @@ class AccountPanel:
             ids = set(self.checked) | set(self.tree.selection()) | {row}
             return [x for x in load_accounts() if x["id"] in ids]
         m.add_command(label="✎  " + T("Edit", "Edit"), command=lambda: app._edit_popup(a, _edit_targets()))
+        _tl = wg_list()
+        if _tl:
+            vm = tk.Menu(m, tearoff=0)
+            _st = getattr(app, "_wg_status", {}) or {}
+            _cur = str(a.get("proxy", ""))[3:] if str(a.get("proxy", "")).lower().startswith("wg:") else ""
+            for t_ in _tl:
+                nm_ = t_["name"]
+                city = str(_st.get(nm_, "") or "")
+                lab = ("✔ " if nm_ == _cur else "    ") + nm_ + (f"   ({city[:40]})" if city and city != "-" else "")
+                vm.add_command(label=lab, command=lambda nm_=nm_: app._wg_give(nm_, _edit_targets()))
+            vm.add_separator()
+            vm.add_command(label=T("No VPN (remove)", "VPN hatao"), command=lambda: app._wg_give("", _edit_targets()))
+            m.add_cascade(label="🛡  " + T("VPN tunnel (city)", "VPN tunnel (city)"), menu=vm)
         m.add_separator()
         m.add_command(label="✔  Select", command=lambda: (self.checked.update(self._sel_rows(row)), self.refresh()))
         m.add_command(label="☐  Unselect", command=lambda: ([self.checked.discard(x) for x in self._sel_rows(row)], self.refresh()))
@@ -7708,7 +7725,10 @@ class AccountPanel:
         for i, p in enumerate(pg):
             img = self.app.img_check if p.get("enabled") else self.app.img_empty
             nm = p.get("name", "") + (f"   [{p['status']}]" if p.get("status") else "")
-            self.ptree.insert("", "end", iid=str(i), image=img, values=("  " + nm, self._vid_count(p.get("name", "")), "  " + p.get("url", "")))
+            self.ptree.insert("", "end", iid=str(i), image=img,
+                              values=("  " + nm, self._vid_count(p.get("name", "")),
+                                      "" if a.get("_noname") else a.get("name", ""), prof_disp(a.get("profile")),
+                                      "  " + p.get("url", "")))
 
     @staticmethod
     def _vid_count(page):
@@ -7716,9 +7736,9 @@ class AccountPanel:
         try:
             fs = page_files(page, "reel")
             if not fs:
-                return "0  ⚠"
+                return "0"
             new = count_unposted(page, fs)
-            return f"{new} / {len(fs)}" + ("  ⚠" if new == 0 else "")
+            return f"{new} / {len(fs)}"
         except Exception:
             return "-"
 
@@ -9134,6 +9154,8 @@ class ProUIMixin:
         ttk.Button(wb, text=T("Check tunnels (IP/city)", "Tunnels check (IP/city)"), command=self._wg_check).pack(side="left", padx=4)
         ttk.Button(wb, text=T("Assign tunnels to ticked IDs", "Tick IDs ko tunnels do"), style="Accent.TButton",
                    command=self._wg_assign).pack(side="left")
+        ttk.Button(wb, text=T("Selected tunnel → ticked IDs", "Chuna tunnel → tick IDs"),
+                   command=lambda: self._wg_give(None)).pack(side="left", padx=4)
         ttk.Button(wb, text=T("Remove selected", "Selected hatao"), command=self._wg_remove).pack(side="left", padx=4)
         ttk.Button(wb, text=T("How to get Surfshark files?", "Surfshark files kaise?"),
                    command=lambda: messagebox.showinfo("Surfshark", WG_HELP)).pack(side="left")
@@ -9142,6 +9164,26 @@ class ProUIMixin:
                          ("ip", "IP / City", 280), ("used", "Used by", 260)):
             self.wg_tree.heading(c, text=t_); self.wg_tree.column(c, width=w, anchor="w")
         self.wg_tree.pack(fill="x", padx=6, pady=4)
+
+        def _wg_menu(e):
+            iid = self.wg_tree.identify_row(e.y)
+            if not iid:
+                return
+            self.wg_tree.selection_set(iid)
+            m = tk.Menu(self, tearoff=0)
+            m.add_command(label=T(f"Give '{iid}' to ticked IDs", f"'{iid}' tick IDs ko do"), command=lambda: self._wg_give(iid))
+            accs = [a for a in load_accounts() if not a.get("empty")]
+            sm = tk.Menu(m, tearoff=0)
+            for a in accs[:60]:
+                cur = str(a.get("proxy", ""))[3:] if str(a.get("proxy", "")).lower().startswith("wg:") else ""
+                sm.add_command(label=f"{prof_disp(a.get('profile'))}  {a['name']}" + (f"   (now: {cur})" if cur else ""),
+                               command=lambda a=a: self._wg_give(iid, [a]))
+            m.add_cascade(label=T("Give to one ID…", "Ek ID ko do…"), menu=sm)
+            try:
+                m.tk_popup(e.x_root, e.y_root)
+            finally:
+                m.grab_release()
+        self.wg_tree.bind("<Button-3>", _wg_menu)
         self.px_tree = ttk.Treeview(f, columns=cols, show="headings", height=8)
         for c, t, w in (("proxy", "Proxy", 300), ("type", "Protocol", 90), ("status", "Status", 110),
                         ("lat", "Latency", 90), ("ip", "IP / Country", 200), ("used", "Used by", 260)):
@@ -9206,6 +9248,29 @@ class ProUIMixin:
                                          "Har ID ka alag IP chahiye to aur locations ki files daalein."))
         self.log_q.put(T(f"[VPN] Tunnels assigned to {len(accs)} ID(s).", f"[VPN] {len(accs)} IDs ko tunnels mil gaye."))
         self._refresh_all_panels(); self._wg_refresh()
+
+    def _wg_give(self, tunnel=None, accs=None):
+        """Apni marzi: ek tunnel (city) chuni hui ID(s) ko — baaqi IDs ko nahi chhedta. tunnel='' = VPN hatao."""
+        if tunnel is None:
+            sel = list(getattr(self, "wg_tree", None).selection()) if getattr(self, "wg_tree", None) else []
+            if not sel:
+                messagebox.showwarning("VPN", T("Select a tunnel in the list first.", "Pehle list mein tunnel chunein."))
+                return
+            tunnel = sel[0]
+        accs = accs if accs is not None else self.acc_table.checked_accounts()
+        accs = [a for a in accs if not a.get("empty")]
+        if not accs:
+            messagebox.showwarning("VPN", T("Tick ID(s) in Accounts first.", "Pehle Accounts mein ID(s) tick karein."))
+            return
+        for a in accs:
+            update_account(a["id"], proxy=("wg:" + tunnel) if tunnel else "", geo=None, ip_info=None)
+        names = ", ".join(a["name"] for a in accs[:5]) + ("…" if len(accs) > 5 else "")
+        self.log_q.put(T(f"[VPN] {names} → {tunnel or 'no VPN'}", f"[VPN] {names} → {tunnel or 'VPN hata diya'}"))
+        self._refresh_all_panels()
+        try:
+            self._wg_refresh()
+        except Exception:
+            pass
 
     def _wg_remove(self):
         sel = set(self.wg_tree.selection())
