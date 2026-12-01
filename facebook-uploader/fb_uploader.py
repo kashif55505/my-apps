@@ -90,10 +90,11 @@ def _latest_release_version():
     try:
         req = urllib.request.Request(listing, headers={"User-Agent": "fbuploader"})
         rels = json.loads(urllib.request.urlopen(req, timeout=20).read().decode())
-        for rel in rels:   # newest first
-            tag = rel.get("tag_name", "")
-            if tag.startswith("fbu-v"):
-                return tag[len("fbu-v"):]
+        # GitHub ki tarteeb par bharosa nahi — sab fbu tags mein se sab se bara version
+        vers = [rel.get("tag_name", "")[len("fbu-v"):] for rel in rels
+                if rel.get("tag_name", "").startswith("fbu-v") and not rel.get("draft")]
+        if vers:
+            return max(vers, key=_ver_tuple)
     except Exception:
         pass               # GitHub API ki had (60/ghanta, VPN par jaldi) — version.txt se
     return ""

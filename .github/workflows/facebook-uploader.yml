@@ -38,8 +38,9 @@ jobs:
       - name: Version
         shell: bash
         run: |
-          N=$(( BUILD + 10 ))
-          echo "VERSION=1.$N" >> "$GITHUB_ENV"
+          # 1.x khatam (1.99 ke baad 1.100 purane updater ko chhota lagta tha) -> 2.001, 2.002 ...
+          N=$(( BUILD - 92 ))
+          echo "VERSION=2.$(printf %03d $N)" >> "$GITHUB_ENV"
 
       - name: Set APP_VERSION + version.txt
         shell: bash
