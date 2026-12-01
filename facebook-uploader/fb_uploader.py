@@ -354,12 +354,29 @@ def _load(path, default):
         return default
 
 
+_SAVE_LOCK = threading.Lock()
+
+
 def _save(path, data):
+    """File save — Windows file pakde ('Access is denied') to thora ruk kar dobara (8 dafa)."""
     _ensure_dirs()
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-    os.replace(tmp, path)
+    with _SAVE_LOCK:
+        tmp = path + f".{threading.get_ident()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        for k in range(8):
+            try:
+                os.replace(tmp, path); return
+            except PermissionError:
+                time.sleep(0.25 * (k + 1))
+        try:
+            with open(path, "w", encoding="utf-8") as f:      # aakhri koshish: seedha likho
+                json.dump(data, f, indent=2, ensure_ascii=False)
+        finally:
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
 
 
 def load_accounts():
@@ -580,13 +597,22 @@ def wg_ensure(name, log=print):
         pr = _WG_PROCS.get(name)
         if pr and pr.poll() is None and _port_open(t["port"]):
             return t["port"]
+        if _port_open(t["port"]):
+            # pichli dafa (update / band karne se pehle) ka tunnel abhi bhi chal raha hai — wahi istemal karo
+            return t["port"]
         exe = _wireproxy_exe(log)
         os.makedirs(TUNNEL_DIR, exist_ok=True)
         cfg = os.path.join(TUNNEL_DIR, f"{name}.conf")
         conf = "\n".join(l for l in t["conf"].splitlines()
                          if not l.strip().lower().startswith(("postup", "postdown", "predown", "preup", "table", "saveconfig")))
-        with open(cfg, "w", encoding="utf-8") as f:
-            f.write(conf.strip() + f"\n\n[Socks5]\nBindAddress = 127.0.0.1:{t['port']}\n")
+        body = conf.strip() + f"\n\n[Socks5]\nBindAddress = 127.0.0.1:{t['port']}\n"
+        try:
+            with open(cfg, "w", encoding="utf-8") as f:
+                f.write(body)
+        except PermissionError:
+            cfg = os.path.join(TUNNEL_DIR, f"{name}.{int(time.time())}.conf")   # purani file pakdi hui — nayi
+            with open(cfg, "w", encoding="utf-8") as f:
+                f.write(body)
         _WG_PROCS[name] = subprocess.Popen([exe, "-c", cfg], **_NOWIN)
     for _ in range(30):
         if _port_open(t["port"]):
@@ -1209,10 +1235,9 @@ def fb_browser_launch(pw, account, cfg, headless=False, log=print):
             pass
         _grid_free(slot)
         raise RuntimeError(block_msg)
-    log(T(f"[{acc['name']}] FB Browser opened — {fp['screen_w']}x{fp['screen_h']}, {fp['cpu']} CPU, "
-          f"{lang}, {tz or 'local time'}{', proxy ' + proxy['server'] if proxy else ''}.",
-          f"[{acc['name']}] FB Browser khula — {fp['screen_w']}x{fp['screen_h']}, {fp['cpu']} CPU, "
-          f"{lang}, {tz or 'local time'}{', proxy ' + proxy['server'] if proxy else ''}."))
+    _vpn = str(acc.get("proxy", "") or "")
+    _vpn = ("VPN " + _vpn[3:]) if _vpn.lower().startswith("wg:") else ("proxy" if _vpn else T("NO VPN", "VPN NAHI"))
+    log(T(f"[{acc['name']}] Browser opened ({_vpn}).", f"[{acc['name']}] Browser khula ({_vpn})."))
     return ctx, slot
 
 
@@ -1609,10 +1634,13 @@ def parse_proxy(text):
             return {"server": f"socks5://127.0.0.1:{port}"}
         except Exception as e:
             try:
-                APP_INSTANCE.log_q.put(f"[VPN] {e}")
+                APP_INSTANCE.log_q.put(T(f"[VPN] Tunnel '{s[3:].strip()}' did not start ({e}) — this browser gets NO internet "
+                                         f"(your real IP is never used). Proxy Management → Check tunnels.",
+                                         f"[VPN] Tunnel '{s[3:].strip()}' nahi chala ({e}) — is browser ko internet NAHI milega "
+                                         f"(asli IP kabhi bahar nahi jayega). Proxy Management → Check tunnels."))
             except Exception:
                 pass
-            return None
+            return {"server": "socks5://127.0.0.1:9"}      # band raasta: asli IP leak NAHI
     scheme = "http"
     if "://" in s:
         scheme, s = s.split("://", 1)
@@ -15442,9 +15470,7 @@ downloads and replaces itself, then restarts. No manual download needed.
             return
         bot = Automation(log=log, headless=True, browser_cfg=load_settings())
         try:
-            bot.start(account)
-            bot.page.goto("https://api.ipify.org", wait_until="domcontentloaded", timeout=30000)
-            log(T(f"[{account['name']}] IP: {bot.page.inner_text('body').strip()}", f"[{account['name']}] IP: {bot.page.inner_text('body').strip()}"))
+            bot.start(account)          # browser khulte hi CHECK IP khud hota hai (IP + city) — alag line ki zaroorat nahi
         except Exception as e:
             log(T(f"[{account['name']}] IP check failed: {e}", f"[{account['name']}] IP check fail: {e}"))
         finally:
