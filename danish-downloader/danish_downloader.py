@@ -47,6 +47,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 ctk.set_appearance_mode("light")
 ICON = os.path.join(core.BASE_DIR, "danish.ico")
 SINGLE_PORT = 47613
+SIZE_CHOICES = ["Auto", "60%", "70%", "80%", "90%", "100%", "110%", "125%", "140%"]
 try:   # taskbar par apna logo (Python ka nahi)
     import ctypes
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Danish.Downloader")
@@ -926,11 +927,11 @@ class App(ctk.CTk):
         self.restart_pending = None
 
         self.small = self._small_screen()
-        if self.small:                               # chhoti screen (laptop) par sab kuch thora chhota
-            try:
-                ctk.set_widget_scaling(0.85)
-            except Exception:
-                pass
+        self.ui_scale = self._scale_value(self.store.settings.get("app_size", "Auto"))
+        try:
+            ctk.set_widget_scaling(self.ui_scale)
+        except Exception:
+            pass
         self._build()
         self._counts, self._rowvals, self._logfq = {}, {}, queue.Queue()
         self.refresh()
@@ -972,6 +973,18 @@ class App(ctk.CTk):
         self.v_autoupd = tk.BooleanVar(value=self.store.settings.get("auto_update", True))
         ctk.CTkSwitch(head, text="Auto Update", variable=self.v_autoupd, progress_color=GREEN,
                       font=(FONT, 12, "bold"), command=self.save_settings).pack(side="right", padx=12)
+        # App size: har PC ka apna (bari / chhoti screen)
+        self.o_size = ctk.CTkOptionMenu(head, values=SIZE_CHOICES, width=110, fg_color=SEC,
+                                        button_color=ACCENT, button_hover_color=ACCENT_H, text_color=SEC_TEXT,
+                                        command=self.set_app_size)
+        self.o_size.set(self.store.settings.get("app_size", "Auto"))
+        self.o_size.pack(side="right", padx=(0, 4))
+        ctk.CTkLabel(head, text="Size", font=(FONT, 12, "bold"), text_color=MUTED).pack(side="right", padx=(8, 6))
+        for k in ("<Control-equal>", "<Control-plus>", "<Control-KP_Add>"):
+            self.bind_all(k, lambda e: self._step_size(+1))
+        for k in ("<Control-minus>", "<Control-KP_Subtract>"):
+            self.bind_all(k, lambda e: self._step_size(-1))
+        self.bind_all("<Control-0>", lambda e: self.set_app_size("100%"))
         self.l_state = ctk.CTkLabel(head, text="● Ready", font=(FONT, 14, "bold"), text_color=GREEN)
         self.l_state.pack(side="right", padx=16)
 
@@ -1211,6 +1224,36 @@ class App(ctk.CTk):
         w = self.winfo_screenwidth() / k
         return h < 900 or w < 1500
 
+    def _scale_value(self, v):
+        if v == "Auto" or not v:
+            return 0.85 if self.small else 1.0
+        try:
+            return max(0.5, min(1.6, int(str(v).rstrip("%")) / 100))
+        except ValueError:
+            return 1.0
+
+    def set_app_size(self, v):
+        self.ui_scale = self._scale_value(v)
+        self.store.settings["app_size"] = v
+        self.store.save()
+        if self.o_size.get() != v:
+            self.o_size.set(v)
+        try:
+            ctk.set_widget_scaling(self.ui_scale)
+        except Exception:
+            pass
+        self._apply_text_size(int(self.store.settings.get("text_size", 15)))
+        self.log(f"App size: {v}" + (f" ({int(self.ui_scale*100)}%)" if v == "Auto" else "") +
+                 "  — shortcut: Ctrl + / Ctrl - / Ctrl 0")
+
+    def _step_size(self, d):
+        steps = [x for x in SIZE_CHOICES if x != "Auto"]
+        cur = int(self.ui_scale * 100)
+        vals = [int(x.rstrip("%")) for x in steps]
+        i = min(range(len(vals)), key=lambda j: abs(vals[j] - cur))
+        i = max(0, min(len(vals) - 1, i + d))
+        self.set_app_size(steps[i])
+
     def _fit_columns(self, e=None):
         """Saare columns table ki chaurai mein fit (kuch bahar na kate)."""
         if not hasattr(self, "tree"):
@@ -1234,8 +1277,7 @@ class App(ctk.CTk):
     def _apply_text_size(self, size):
         """Creator list ka text size (dur se nazar aaye)."""
         st = self._style
-        if getattr(self, "small", False):
-            size = min(size, 12)
+        size = max(8, round(size * getattr(self, "ui_scale", 1.0)))
         self._tsize = size
         st.configure("D.Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT,
                      rowheight=int(size * 2.6), borderwidth=0, font=(FONT, size))
