@@ -1434,7 +1434,7 @@ def profiles_auto_assign(acc_ids=None, per_profile=1):
     return n
 
 
-ACCOUNT_FIELDS = [("no", "No", 50), ("profile", "Profile", 80), ("name", "Name", 150), ("uid", "UID", 150),
+ACCOUNT_FIELDS = [("no", "No", 50), ("profile", "PRO", 60), ("name", "Name", 150), ("uid", "UID", 150),
                   ("email", "Email", 230), ("email2", "Email2", 170), ("password", "Pass", 120),
                   ("twofa", "2FA", 210), ("primary_loc", "Primary location", 150), ("created", "Creation date", 120),
                   ("ip", "IP location", 230), ("status", "Status", 110), ("last_update", "Last update", 140),
@@ -1631,16 +1631,70 @@ def parse_proxy(text):
     return proxy
 
 
-def remove_account(acc_id):
-    save_accounts([a for a in load_accounts() if a.get("id") != acc_id])
+def _prof_session_path(prof):
+    return os.path.join(SESSIONS_DIR, "".join(c if c.isalnum() else "_" for c in "profile_" + prof))
+
+
+def _empty_row(prof):
+    return {"id": f"empty:{prof}", "empty": True, "name": "", "email": "", "password": "", "page_name": "",
+            "proxy": "", "ix_profile": "", "folder": "", "twofa": "", "ld_index": "", "profile": prof,
+            "status": "Empty", "created": _now_str()[:16]}
+
+
+def remove_account(acc_id, delete_profile=False):
+    """ID hatao. Browser profile (PRO) wahi rehta hai — khaali row ban jati hai, nayi ID usi mein aayegi.
+    Purani ID ki cookies/login alag rakh di jati hain (nayi ID mein purani login na aaye; Ctrl+Z par waps).
+    delete_profile=True ho tabhi profile bhi khatam."""
+    accs = load_accounts()
+    out = []
+    for a in accs:
+        if a.get("id") != acc_id:
+            out.append(a); continue
+        prof = (a.get("profile") or "").strip()
+        if prof and not a.get("empty"):
+            src = _prof_session_path(prof)
+            if os.path.isdir(src):
+                try:
+                    dst = os.path.join(SESSIONS_DIR, "_deleted", f"{os.path.basename(src)}__{_safe_fname(acc_id, 40)}")
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    if os.path.exists(dst):
+                        shutil.rmtree(dst, ignore_errors=True)
+                    shutil.move(src, dst)
+                except Exception:
+                    pass
+        if prof and not delete_profile:
+            out.append(a if a.get("empty") else _empty_row(prof))   # profile ki line wahi, usi jagah
+        elif prof and delete_profile:
+            try:
+                save_settings({"profiles": [x for x in profiles_list() if x != prof]})
+            except Exception:
+                pass
+    save_accounts(out)
 
 
 def restore_account(acc):
-    """Delete ki hui ID waps (Ctrl+Z)."""
+    """Delete ki hui ID waps (Ctrl+Z) — apni khaali profile line mein, login (cookies) samet."""
     accounts = load_accounts()
-    if not any(a.get("id") == acc.get("id") for a in accounts):
+    if any(a.get("id") == acc.get("id") for a in accounts):
+        return
+    prof = (acc.get("profile") or "").strip()
+    k = next((i for i, a in enumerate(accounts) if a.get("empty") and prof and a.get("profile") == prof), None)
+    if k is not None:
+        accounts[k] = acc
+    else:
         accounts.append(acc)
-        save_accounts(accounts)
+        if prof and prof not in profiles_list():
+            save_settings({"profiles": profiles_list() + [prof]})
+    save_accounts(accounts)
+    if prof:
+        src = os.path.join(SESSIONS_DIR, "_deleted",
+                           f"{os.path.basename(_prof_session_path(prof))}__{_safe_fname(acc.get('id', ''), 40)}")
+        dst = _prof_session_path(prof)
+        if os.path.isdir(src) and not os.path.exists(dst):
+            try:
+                shutil.move(src, dst)
+            except Exception:
+                pass
 
 
 ACTIVE_FILE = os.path.join(DATA_DIR, "active_settings.json")
@@ -7313,6 +7367,9 @@ class AccountPanel:
         if detail:
             ttk.Button(head, text=T("✎ Edit", "✎ Edit"), style="Accent.TButton",
                        command=self._edit_selected).pack(side="left", padx=2)
+            tk.Button(head, text="👤⟳", command=self.app._account_manager, bg="#18a058", fg="white",
+                      activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 13, "bold"), padx=8,
+                      cursor="hand2").pack(side="left", padx=4)
         if detail:
             ttk.Label(head, text="  Group:").pack(side="left")
             self.group_cb = ttk.Combobox(head, textvariable=self.filter_group, width=12, state="readonly")
@@ -7396,13 +7453,14 @@ class AccountPanel:
             ttk.Button(ph, text=T("Untick all", "Sab untick"), command=lambda: self._tick_all_pages(False)).pack(side="right", padx=2)
             ttk.Button(ph, text=T("Tick all", "Sab tick"), command=lambda: self._tick_all_pages(True)).pack(side="right", padx=2)
             self.ptree = ttk.Treeview(pb, columns=("pname", "pvid", "purl"), show="tree headings", height=3, selectmode="none")
-            self.ptree.column("#0", width=46, anchor="center", stretch=False)
+            self.ptree.column("#0", width=58, anchor="center", stretch=False)
             self.ptree.heading("#0", text="Post", anchor="center")
             self.ptree.heading("pname", text=T("Page name", "Page ka naam"), anchor="w")
             self.ptree.heading("purl", text="Link", anchor="w")
-            self.ptree.heading("pvid", text=T("Videos", "Videos"), anchor="center")
-            self.ptree.column("pvid", width=150, minwidth=110, anchor="center", stretch=False)
-            self.ptree.column("pname", width=280, minwidth=160, anchor="w", stretch=True)
+            self.ptree.heading("pvid", text=T("Videos (new / all)", "Videos (nayi / kul)"), anchor="center")
+            # barabar faasla: naam aur videos fix chaurai, link baaqi jagah
+            self.ptree.column("pname", width=300, minwidth=160, anchor="w", stretch=False)
+            self.ptree.column("pvid", width=190, minwidth=150, anchor="center", stretch=False)
             self.ptree.column("purl", width=380, minwidth=200, anchor="w", stretch=True)
             pys = ttk.Scrollbar(pb, orient="vertical", command=self.ptree.yview)
             self.ptree.configure(yscrollcommand=pys.set)
@@ -7565,7 +7623,13 @@ class AccountPanel:
         m.add_cascade(label="▶  " + T("Action run", "Action run"), menu=mr)
         m.add_separator()
         m.add_command(label="✖  " + T("Close browser", "Browser band karo"), command=lambda: app._close_browsers_for(targets()))
-        m.add_command(label="🗑  " + T("Delete ticked", "Ticked delete"), command=app._delete_checked)
+        def _del_ids():
+            ids = set(self.checked) | set(self.tree.selection()) | {row}
+            return [x for x in ids if not str(x).startswith("empty:")] or list(ids)
+        m.add_command(label="🗑  " + T("Delete ID (keep PRO)", "ID delete (PRO rahe)"),
+                      command=lambda: app._delete_checked(ids=_del_ids()))
+        m.add_command(label="🗑  " + T("Delete ID + PRO profile too", "ID delete + PRO profile bhi"),
+                      command=lambda: app._delete_checked(delete_profile=True, ids=_del_ids()))
         try:
             m.tk_popup(e.x_root, e.y_root)
         finally:
@@ -7643,7 +7707,7 @@ class AccountPanel:
         for i, p in enumerate(pg):
             img = self.app.img_check if p.get("enabled") else self.app.img_empty
             nm = p.get("name", "") + (f"   [{p['status']}]" if p.get("status") else "")
-            self.ptree.insert("", "end", iid=str(i), image=img, values=(nm, self._vid_count(p.get("name", "")), p.get("url", "")))
+            self.ptree.insert("", "end", iid=str(i), image=img, values=("  " + nm, self._vid_count(p.get("name", "")), "  " + p.get("url", "")))
 
     @staticmethod
     def _vid_count(page):
@@ -7651,9 +7715,9 @@ class AccountPanel:
         try:
             fs = page_files(page, "reel")
             if not fs:
-                return "0"
+                return "0  ⚠"
             new = count_unposted(page, fs)
-            return f"{len(fs)}  ({new} new)"
+            return f"{new} / {len(fs)}" + ("  ⚠" if new == 0 else "")
         except Exception:
             return "-"
 
@@ -11320,9 +11384,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     # ---------- Accounts page ----------
     def _build_accounts_page(self):
         f = self.pages["Accounts"]
-        left = self._scroll_area(f, width=640)
-        lg = ttk.LabelFrame(left, text=T("LOGIN SELECTED IDs  (auto 2FA + own FB Browser profile)",
-                                         "LOGIN SELECTED IDs  (auto 2FA + alag FB Browser profile)"))
+        left = self._scroll_area(f, width=490)          # laal line tak (Danish) — table ko zyada jagah
+        lg = ttk.LabelFrame(left, text=T("LOGIN SELECTED IDs", "LOGIN SELECTED IDs"))
         lg.pack(fill="x", pady=(0, 6))
         lr = ttk.Frame(lg); lr.pack(fill="x", padx=8, pady=3)
         ttk.Label(lr, text=T("Open at once:", "Aik waqt khulein:")).pack(side="left")
@@ -11330,15 +11393,15 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         ttk.Combobox(lr, textvariable=self.login_threads, values=("1", "2", "3", "5", "10", "15", "20"),
                      width=5).pack(side="left", padx=4)
         self.login_detect = tk.IntVar(value=1)
-        ttk.Checkbutton(lr, text=T("Detect pages after login", "Login ke baad pages dhoondo"),
+        ttk.Checkbutton(lr, text=T("Detect pages", "Pages dhoondo"),
                         variable=self.login_detect).pack(side="left", padx=6)
         lb = ttk.Frame(lg); lb.pack(fill="x", padx=8, pady=(8, 4))
         tk.Button(lb, text="▶  " + T("LOGIN selected IDs", "LOGIN selected IDs"), command=self._login_selected, bg="#1667d9",
-                  fg="white", relief="flat", font=("Segoe UI", 12, "bold"), padx=14, pady=5, cursor="hand2").pack(side="left")
+                  fg="white", relief="flat", font=("Segoe UI", 12, "bold"), padx=8, pady=5, cursor="hand2").pack(side="left")
         tk.Button(lb, text="■  STOP", command=self._stop_all, bg="#8b1e2a", fg="white", relief="flat",
-                  font=("Segoe UI", 12, "bold"), padx=14, pady=5, cursor="hand2").pack(side="left", padx=10)
+                  font=("Segoe UI", 12, "bold"), padx=8, pady=5, cursor="hand2").pack(side="left", padx=6)
         tk.Button(lb, text="📄  Pages", command=self._page_manager, bg="#18a058", fg="white", relief="flat",
-                  font=("Segoe UI", 12, "bold"), padx=14, pady=5, cursor="hand2").pack(side="left")
+                  font=("Segoe UI", 12, "bold"), padx=8, pady=5, cursor="hand2").pack(side="left")
         lb2 = ttk.Frame(lg); lb2.pack(fill="x", padx=8, pady=(4, 8))
         self._build_ipf_controls(lb2)
         ttk.Label(lb2, text="   ").pack(side="left")
@@ -11346,7 +11409,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
         form = ttk.LabelFrame(left, text=T("Add / edit ID", "ID add / edit karein"))
         self.a_form = form
-        form.pack(fill="y")
+        form.pack(fill="x", anchor="w")
 
         self.a_name = self._row(form, T("Name:", "Name:"))
         self.a_email = self._row(form, T("Email / Phone:", "Email / Phone:"))
@@ -11355,7 +11418,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.a_page = tk.StringVar(); self.a_ix = tk.StringVar(); self.a_ld = tk.StringVar()
         _hidp = ttk.Frame(form)        # chhupa — proxy ka kaam Proxy Management mein (Danish)
         self.a_proxy = self._row(_hidp, T("Proxy (optional):", "Proxy (optional):"))
-        self.a_twofa = self._row(form, T("2FA secret key (optional):", "2FA secret key (optional):"))
+        self.a_twofa = self._row(form, T("2FA key:", "2FA key:"))
         self.a_uid = self._row(form, "UID:")
         pr_ = ttk.Frame(form)          # chhupa — profile table mein nazar aata hai (Danish)
         ttk.Label(pr_, text=T("Browser profile:", "Browser profile:"), width=18).pack(side="left")
@@ -11380,10 +11443,12 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
         self.a_hash = tk.Text(form, height=1, width=1)                 # chhupa (pack nahi)
 
-        btns = ttk.Frame(form); btns.pack(fill="x", padx=8, pady=6)
+        btns = ttk.Frame(form); btns.pack(fill="x", padx=6, pady=6)
         self.a_save_btn = ttk.Button(btns, text=T("Save Changes", "Save Changes"), style="Accent.TButton", command=self._save_account)
         self.a_save_btn.pack(side="left")
-        ttk.Button(btns, text=T("New / Clear Form", "New / Clear Form"), command=self._clear_form).pack(side="left", padx=4)
+        ttk.Button(btns, text=T("New / Clear", "New / Clear"), command=self._clear_form).pack(side="left", padx=3)
+        ttk.Button(btns, text=T("ID History", "ID History"), command=self._show_id_history).pack(side="left", padx=3)
+        ttk.Button(btns, text=T("IP check", "IP check"), command=self._check_ip_selected).pack(side="left", padx=3)
 
         # ---- ADD ACCOUNTS (Bob Prime jaisa: format khud chuno) ----
         imf = ttk.LabelFrame(left, text=T("ADD ACCOUNTS (.txt import — choose the column order)",
@@ -11404,7 +11469,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.imp_auto = tk.IntVar(value=1 if load_settings().get("import_auto", True) else 0)
         ttk.Checkbutton(fr2, text=T("Auto-detect format", "Format khud pehchano"), variable=self.imp_auto).pack(side="left")
         self.imp_profiles = tk.IntVar(value=1)
-        ttk.Checkbutton(fr2, text=T("Put each ID in its own browser profile", "Har ID apne browser profile mein"),
+        ttk.Checkbutton(fr2, text=T("Own PRO per ID", "Har ID ka apna PRO"),
                         variable=self.imp_profiles).pack(side="left", padx=6)
         fr3 = ttk.Frame(imf); fr3.pack(fill="x", padx=8, pady=8)
         self.imp_group = tk.StringVar()          # Group box hata diya (Danish) — groups ab Active & Groups mein
@@ -11412,20 +11477,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                   relief="flat", font=("Segoe UI", 12, "bold"), padx=16, pady=5, cursor="hand2",
                   command=self._import_accounts_file).pack(side="left")
         fr4 = ttk.Frame(imf); fr4.pack(fill="x", padx=8, pady=6)
-        ttk.Label(fr4, text=T("Browser profiles:", "Browser profiles:")).pack(side="left")
+        ttk.Label(fr4, text=T("PRO profiles:", "PRO profiles:")).pack(side="left")
         self.prof_n = tk.StringVar(value="10")
         tk.Spinbox(fr4, from_=1, to=500, textvariable=self.prof_n, width=5).pack(side="left", padx=3)
         ttk.Button(fr4, text=T("Create profiles", "Profiles banao"), command=self._create_profiles).pack(side="left")
-        ib = ttk.Frame(form)
-        ttk.Label(form, text=T("Text file, one ID per line:  email|password|2FA secret\n"
-                               "(also works with :  ,  ;  space or tab — 2FA optional)",
-                               "Text file, har line me aik ID:  email|password|2FA secret\n"
-                               "(:  ,  ;  space ya tab bhi chalega — 2FA optional)"),
-                  foreground="#8ea0bd").pack(anchor="w", padx=8)
-
-        hb = ttk.Frame(left); hb.pack(fill="x", pady=6)
-        ttk.Button(hb, text=T("IP check (selected)", "IP check (selected)"), command=self._check_ip_selected).pack(side="left")
-        ttk.Button(hb, text=T("ID History", "ID History"), command=self._show_id_history).pack(side="left")
 
         self.acc_table = AccountPanel(f, self, on_start=None, show_delete=True, on_pick=self._load_account_into_form,
                                       detail=True)
@@ -11874,7 +11929,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         tf = tk.Frame(w, bg="#23272f"); tf.pack(fill="both", expand=True, padx=10, pady=(6, 4))
         cols = ("no", "browser", "uid", "email", "password", "twofa")
         tree = ttk.Treeview(tf, columns=cols, show="headings", selectmode="extended", style="Ed.Treeview")
-        for c, h, wd, st in (("no", "No", 48, False), ("browser", "LD", 48, False), ("uid", "UID", 150, True),
+        for c, h, wd, st in (("no", "No", 48, False), ("browser", "PRO", 54, False), ("uid", "UID", 150, True),
                              ("email", "Email", 230, True), ("password", "Pass", 140, True), ("twofa", "2FA", 210, True)):
             tree.heading(c, text=h)
             tree.column(c, width=wd, minwidth=34 if not st else 70, stretch=st,
@@ -11961,9 +12016,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
     def _row(self, parent, label, show=None):
         row = ttk.Frame(parent); row.pack(fill="x", padx=8, pady=3)
-        ttk.Label(row, text=label, width=18).pack(side="left")
+        ttk.Label(row, text=label, width=12).pack(side="left")
         var = tk.StringVar()
-        ttk.Entry(row, textvariable=var, show=show, width=26).pack(side="left", fill="x", expand=True)
+        ttk.Entry(row, textvariable=var, show=show, width=22).pack(side="left", fill="x", expand=True)
         return var
 
     def _clear_form(self):
@@ -11984,8 +12039,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     def _load_account_into_form(self, a):
         self._editing_id = a.get("id")
         try:
-            self.a_form.config(text=T(f"✎ EDITING: {a.get('name') or a.get('email')}  (change anything → SAVE CHANGES)",
-                                      f"✎ EDIT: {a.get('name') or a.get('email')}  (jo badalna ho badlo → SAVE CHANGES)"))
+            self.a_form.config(text=T(f"✎ EDITING: {(a.get('name') or a.get('email') or '')[:28]}",
+                                      f"✎ EDIT: {(a.get('name') or a.get('email') or '')[:28]}"))
             self.a_save_btn.config(text=T("SAVE CHANGES", "SAVE CHANGES"))
             self._show("Accounts")
         except Exception:
@@ -12805,18 +12860,243 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 bot.stop()
         threading.Thread(target=work, daemon=True).start()
 
-    def _delete_checked(self):
-        ids = list(self.acc_table.checked)
+    def _account_manager(self):
+        """Bob jaisa 'Account Manager': saari IDs ki poori maloomat ek khidki mein — tick, select, right-click, search."""
+        if getattr(self, "_am_win", None) is not None:
+            try:
+                self._am_win.deiconify(); self._am_win.lift(); self._am_win._reload(); return
+            except Exception:
+                self._am_win = None
+        w = tk.Toplevel(self); w.title("Account Manager"); w.configure(bg="#1e2229")
+        self._am_win = w
+        try:
+            w.geometry("1500x760+40+40"); w.minsize(800, 400)
+        except Exception:
+            pass
+        w.protocol("WM_DELETE_WINDOW", lambda: (setattr(self, "_am_win", None), w.destroy()))
+        F = ("Segoe UI", 11); FB = ("Segoe UI", 11, "bold")
+        hdr = tk.Frame(w, bg="#14171c"); hdr.pack(fill="x")
+        tk.Label(hdr, text="  👤  Account Manager", bg="#14171c", fg="#f5c518", font=("Segoe UI", 16, "bold")).pack(side="left", pady=8)
+        bar = tk.Frame(w, bg="#1e2229"); bar.pack(fill="x", padx=10, pady=8)
+        q = tk.StringVar(); grp = tk.StringVar(value="All Groups"); sortv = tk.StringVar(value="Sort by PRO")
+        ticked = set()
+
+        def tb(text, cmd, bg="#1667d9"):
+            b = tk.Button(bar, text=text, command=cmd, bg=bg, fg="white", relief="flat", font=FB, padx=10, pady=3,
+                          cursor="hand2", activebackground="#0f4fa8", activeforeground="white")
+            b.pack(side="left", padx=3); return b
+        tb("✎ Edit", lambda: self._edit_popup(None, sel_accounts()))
+        tb("🗑", lambda: delete(False), "#8b1e2a")
+        tb("▶ Login", lambda: login())
+        tb("⟳", lambda: reload())
+        se = tk.Entry(bar, textvariable=q, font=("Segoe UI", 12), width=24, bg="#e8edf5")
+        se.pack(side="right", padx=4, ipady=3)
+        tk.Label(bar, text="🔎", bg="#1e2229", fg="white", font=F).pack(side="right")
+        sc = ttk.Combobox(bar, textvariable=sortv, state="readonly", width=16, font=F,
+                          values=["Sort by PRO", "Sort by Name", "Sort by Status", "Sort by Last update", "Sort by IP location"])
+        sc.pack(side="right", padx=6)
+        gc = ttk.Combobox(bar, textvariable=grp, state="readonly", width=16, font=F)
+        gc.pack(side="right", padx=6)
+
+        cols = [("no", "No", 50), ("pro", "PRO", 62), ("name", "Name", 150), ("uid", "UID", 140), ("email", "Email", 210),
+                ("password", "Pass", 120), ("twofa", "2FA", 170), ("primary_loc", "Primary location", 150),
+                ("created", "Creation date", 120), ("ip", "IP location", 130), ("status", "Status", 100),
+                ("last_update", "Last update", 140), ("dob", "DOB", 110), ("gender", "Gender", 80),
+                ("country", "Country", 110), ("group", "Group", 110)]
+        try:
+            _st = ttk.Style()
+            _st.configure("AM.Treeview", rowheight=32, font=("Segoe UI", 11), background="#262b34",
+                          fieldbackground="#262b34", foreground="#e8edf5")
+            _st.configure("AM.Treeview.Heading", font=("Segoe UI", 11, "bold"))
+            _st.map("AM.Treeview", background=[("selected", "#1f6fd1")], foreground=[("selected", "white")])
+        except Exception:
+            pass
+        tf = tk.Frame(w, bg="#1e2229"); tf.pack(fill="both", expand=True, padx=10)
+        tree = ttk.Treeview(tf, columns=[c for c, _, _ in cols], show="tree headings", selectmode="extended",
+                            style="AM.Treeview")
+        tree.column("#0", width=40, stretch=False, anchor="center"); tree.heading("#0", text="✔")
+        for c, h, wd in cols:
+            tree.heading(c, text=h)
+            tree.column(c, width=wd, minwidth=40, stretch=c in ("name", "email"),
+                        anchor="center" if c in ("no", "pro", "created", "status", "last_update", "gender", "dob") else "w")
+        tree.tag_configure("cp", foreground="#ff7b7b"); tree.tag_configure("live", foreground="#7dff9a")
+        tree.tag_configure("empty", foreground="#7c879a")
+        vs = ttk.Scrollbar(tf, orient="vertical", command=tree.yview)
+        hs = ttk.Scrollbar(w, orient="horizontal", command=tree.xview)
+        tree.configure(yscrollcommand=vs.set, xscrollcommand=hs.set)
+        tree.pack(side="left", fill="both", expand=True); vs.pack(side="right", fill="y")
+        hs.pack(fill="x", padx=10)
+        foot = tk.Label(w, text="", bg="#1e2229", fg="#e8edf5", font=("Segoe UI", 12), anchor="w")
+        foot.pack(fill="x", padx=14, pady=6)
+        shown = {}
+
+        def ip_txt(a):
+            ii = a.get("ip_info") or {}
+            return ", ".join(x for x in (ii.get("city", ""), ii.get("countryCode", "")) if x) or "-"
+
+        def reload():
+            accs = load_accounts()
+            groups = sorted({(a.get("group") or "").strip() for a in accs if (a.get("group") or "").strip()})
+            gc.config(values=["All Groups"] + groups)
+            needle = q.get().strip().lower()
+            rows = []
+            for i, a in enumerate(accs, 1):
+                if grp.get() not in ("", "All Groups") and (a.get("group") or "") != grp.get():
+                    continue
+                vals = {"no": i, "pro": prof_disp(a.get("profile")), "name": "" if a.get("_noname") else a.get("name", ""),
+                        "ip": ip_txt(a)}
+                row = [vals.get(c, a.get(c, "") or "") for c, _, _ in cols]
+                if needle and needle not in " ".join(str(x) for x in row).lower():
+                    continue
+                rows.append((a, row))
+            key = sortv.get()
+            if key == "Sort by Name":
+                rows.sort(key=lambda r: str(r[1][2]).lower())
+            elif key == "Sort by Status":
+                rows.sort(key=lambda r: str(r[1][10]).lower())
+            elif key == "Sort by Last update":
+                rows.sort(key=lambda r: str(r[1][11]), reverse=True)
+            elif key == "Sort by IP location":
+                rows.sort(key=lambda r: str(r[1][9]))
+            sel = set(tree.selection())
+            tree.delete(*tree.get_children()); shown.clear()
+            for a, row in rows:
+                st = str(a.get("status", "")).lower()
+                tag = "empty" if a.get("empty") else ("cp" if ("checkpoint" in st or "die" in st or "lock" in st)
+                                                      else ("live" if st == "live" else ""))
+                tree.insert("", "end", iid=a["id"], text="☑" if a["id"] in ticked else "☐", values=row, tags=(tag,))
+                shown[a["id"]] = a
+            keep = [x for x in sel if tree.exists(x)]
+            if keep:
+                tree.selection_set(keep)
+            count()
+        w._reload = reload
+
+        def count():
+            accs = list(shown.values())
+            cp = sum(1 for a in accs if any(k in str(a.get("status", "")).lower() for k in ("checkpoint", "die", "lock")))
+            lv = sum(1 for a in accs if str(a.get("status", "")).lower() == "live")
+            foot.config(text=f"Total: {len([a for a in accs if not a.get('empty')])}      Selected: {len(ticked)}      "
+                             f"Checkpoint: {cp}      Live: {lv}      Empty PRO: {sum(1 for a in accs if a.get('empty'))}")
+
+        def set_tick(ids, on):
+            for i in ids:
+                if not tree.exists(i):
+                    continue
+                (ticked.add if on else ticked.discard)(i)
+                tree.item(i, text="☑" if on else "☐")
+            count()
+
+        def sel_accounts():
+            ids = (ticked | set(tree.selection()))
+            return [a for a in load_accounts() if a["id"] in ids]
+
+        def click(e):
+            if tree.identify_column(e.x) == "#0":
+                iid = tree.identify_row(e.y)
+                if iid:
+                    set_tick([iid], iid not in ticked)
+                    return "break"
+            _drag["s"] = tree.identify_row(e.y)
+        _drag = {"s": None}
+
+        def motion(e):
+            r0, r1 = _drag["s"], tree.identify_row(e.y)
+            if r0 and r1:
+                kids = tree.get_children()
+                i0, i1 = sorted((kids.index(r0), kids.index(r1)))
+                tree.selection_set(kids[i0:i1 + 1])
+        tree.bind("<ButtonPress-1>", click); tree.bind("<B1-Motion>", motion)
+        tree.bind("<Double-1>", lambda e: (tree.identify_row(e.y) and self._edit_popup(None, sel_accounts())))
+
+        def delete(prof):
+            ids = [a["id"] for a in sel_accounts()]
+            if ids:
+                self._delete_checked(delete_profile=prof, ids=ids)
+                ticked.difference_update(ids); reload()
+
+        def login():
+            accs = [a for a in sel_accounts() if not a.get("empty")]
+            if not accs:
+                messagebox.showwarning("Account Manager", T("Tick or select IDs first.", "Pehle IDs tick ya select karein."), parent=w)
+                return
+            try:
+                n = max(1, int(self.login_threads.get().strip() or "5"))
+            except Exception:
+                n = 5
+            self._start_login_job(accs, n, bool(self.login_detect.get()))
+
+        def copy(fmt):
+            out = []
+            for a in sel_accounts():
+                if a.get("empty"):
+                    continue
+                out.append({"full": f"{a.get('email','')}|{a.get('password','')}|{a.get('twofa','')}",
+                            "uid": a.get("uid", "") or "", "email": a.get("email", "")}[fmt])
+            w.clipboard_clear(); w.clipboard_append("\n".join(out))
+
+        def menu(e):
+            iid = tree.identify_row(e.y)
+            if iid and iid not in tree.selection():
+                tree.selection_set(iid)
+            m = tk.Menu(w, tearoff=0, font=F)
+            selids = list(tree.selection())
+            m.add_command(label="☑  " + T("Tick selected", "Select (tick)"), command=lambda: set_tick(selids, True))
+            m.add_command(label="☐  " + T("Untick selected", "Unselect"), command=lambda: set_tick(selids, False))
+            sm = tk.Menu(m, tearoff=0, font=F)
+            sm.add_command(label=T("All", "Sab"), command=lambda: set_tick(tree.get_children(), True))
+            sm.add_command(label="Live", command=lambda: set_tick([i for i in tree.get_children()
+                                                                   if str(shown[i].get("status", "")).lower() == "live"], True))
+            sm.add_command(label="Checkpoint", command=lambda: set_tick([i for i in tree.get_children() if any(
+                k in str(shown[i].get("status", "")).lower() for k in ("checkpoint", "die", "lock"))], True))
+            sm.add_command(label=T("Not logged in", "Login nahi"), command=lambda: set_tick([i for i in tree.get_children()
+                                                                   if not shown[i].get("empty") and str(shown[i].get("status", "")).lower() in ("", "not login")], True))
+            sm.add_command(label=T("Invert", "Ulta"), command=lambda: [set_tick([i], i not in ticked) for i in tree.get_children()])
+            sm.add_command(label=T("None", "Koi nahi"), command=lambda: set_tick(list(ticked), False))
+            m.add_cascade(label="✔  " + T("Select…", "Select…"), menu=sm)
+            m.add_separator()
+            m.add_command(label="🌐  " + T("Open in Browser", "Browser mein kholo"),
+                          command=lambda: [self._open_browser_for(a) for a in sel_accounts()[:5] if not a.get("empty")])
+            m.add_command(label="▶  " + T("Login", "Login"), command=login)
+            m.add_command(label="✎  Edit", command=lambda: self._edit_popup(None, sel_accounts()))
+            cm = tk.Menu(m, tearoff=0, font=F)
+            cm.add_command(label="Email|Pass|2FA", command=lambda: copy("full"))
+            cm.add_command(label="UID", command=lambda: copy("uid"))
+            cm.add_command(label="Email", command=lambda: copy("email"))
+            m.add_cascade(label="📋  Copy", menu=cm)
+            m.add_separator()
+            m.add_command(label="🗑  " + T("Delete ID (keep PRO)", "ID delete (PRO rahe)"), command=lambda: delete(False))
+            m.add_command(label="🗑  " + T("Delete ID + PRO profile too", "ID delete + PRO profile bhi"), command=lambda: delete(True))
+            try:
+                m.tk_popup(e.x_root, e.y_root)
+            finally:
+                m.grab_release()
+        tree.bind("<Button-3>", menu)
+        q.trace_add("write", lambda *_: reload())
+        gc.bind("<<ComboboxSelected>>", lambda e: reload()); sc.bind("<<ComboboxSelected>>", lambda e: reload())
+        w.bind("<Control-a>", lambda e: (set_tick(tree.get_children(), True), "break")[1])
+        reload()
+
+    def _delete_checked(self, delete_profile=False, ids=None):
+        ids = list(ids or self.acc_table.checked)
         if not ids:
             messagebox.showwarning(T("Wait", "Ruko"), T("Select ID(s) with ✔ in the table.", "Table mein ✔ se ID(s) chunein."))
             return
-        if not messagebox.askyesno(T("Confirm", "Confirm"), T(f"Delete {len(ids)} ID(s)? (You can undo with Ctrl+Z)", f"{len(ids)} ID(s) delete karein? (Ctrl+Z se waps aa sakti hain)")):
+        q = (T(f"Delete {len(ids)} ID(s) AND their browser profiles (PRO)? (Ctrl+Z restores the IDs)",
+               f"{len(ids)} ID(s) aur un ke browser profile (PRO) bhi delete karein? (Ctrl+Z se IDs waps)")
+             if delete_profile else
+             T(f"Delete {len(ids)} ID(s)? The browser profiles (PRO) stay as empty rows for new IDs. (Ctrl+Z to undo)",
+               f"{len(ids)} ID(s) delete karein? Browser profile (PRO) khaali line ban kar rahenge, nayi ID unhi mein. (Ctrl+Z se undo)"))
+        if not messagebox.askyesno(T("Confirm", "Confirm"), q):
             return
         by_id = {a["id"]: a for a in load_accounts()}
         removed = []
         for i in ids:
             if i in by_id:
-                removed.append(by_id[i]); remove_account(i)
+                a0 = dict(by_id[i]); a0.pop("_noname", None)
+                if a0.get("name") in (a0.get("email"), a0.get("uid")):
+                    a0["name"] = ""
+                removed.append(a0); remove_account(i, delete_profile=delete_profile)
         if removed:
             self._undo_stack.append(removed)
         self.acc_table.checked.clear()
@@ -12902,6 +13182,12 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     def _refresh_all_panels(self):
         for p in self._panels:
             p.refresh()
+        w = getattr(self, "_am_win", None)
+        if w is not None:
+            try:
+                w._reload()
+            except Exception:
+                self._am_win = None
 
     # ---------- History windows ----------
     def _show_page_history(self):
