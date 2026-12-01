@@ -1358,9 +1358,10 @@ class App(ctk.CTk):
     def _apply_checks(self):
         items = self.tree.get_children()
         self.checked &= set(items)
-        self._syncing = True
-        self.tree.selection_set(list(self.checked))
-        self._syncing = False
+        if set(self.tree.selection()) != self.checked:    # badla ho tabhi (warna event ka chakkar = hang)
+            self._syncing = True
+            self.tree.selection_set(list(self.checked))
+            self.after_idle(lambda: setattr(self, "_syncing", False))
         for i in items:
             want = "☑" if i in self.checked else "☐"
             if self.tree.set(i, "chk") != want:
@@ -1370,7 +1371,10 @@ class App(ctk.CTk):
     def _update_checks(self):
         if getattr(self, "_syncing", False):
             return
-        self.checked = set(self.tree.selection())      # keyboard (Shift+arrows) se select kiya ho
+        sel = set(self.tree.selection())               # keyboard (Shift+arrows) se select kiya ho
+        if sel == self.checked:
+            return
+        self.checked = sel
         self._apply_checks()
 
     def _toggle_all(self):
