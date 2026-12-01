@@ -922,6 +922,7 @@ class App(ctk.CTk):
         threading.Thread(target=self._single_instance_server, daemon=True).start()
         self.engine = core.Engine(self.store, log=self.log, on_change=lambda: None)
         self.updating = False
+        self._upd_lock = threading.Lock()
         self.restart_pending = None
 
         self._build()
@@ -931,6 +932,9 @@ class App(ctk.CTk):
         threading.Thread(target=self._logfile_loop, daemon=True).start()
         self.after(200, self._drain_log)
         self.after(1500, self._tick)
+        self._hb = time.time()
+        self.after(500, self._beat)
+        threading.Thread(target=self._freeze_watch, daemon=True).start()
         self.engine.notify = lambda kind, msg: self.after(0, lambda: self._notify(kind, msg))
         self._toast = None
         self.engine.locked = True
@@ -1523,6 +1527,30 @@ class App(ctk.CTk):
             self._logfq.put(text)
         self.after(200, self._drain_log)
 
+    # ---- atakne ki jaanch: screen 3 sec se zyada ruke to wajah danish_freeze.txt mein
+    def _beat(self):
+        self._hb = time.time()
+        self.after(500, self._beat)
+
+    def _freeze_watch(self):
+        import traceback
+        main = threading.main_thread().ident
+        dumped = False
+        while True:
+            time.sleep(1)
+            stuck = time.time() - self._hb
+            if stuck > 3 and not dumped:
+                dumped = True
+                fr = sys._current_frames().get(main)
+                st = "".join(traceback.format_stack(fr)[-12:]) if fr else "?"
+                try:
+                    with open(os.path.join(core.BASE_DIR, "danish_freeze.txt"), "a", encoding="utf-8") as f:
+                        f.write(f"==== v{core.VERSION} {datetime.datetime.now():%d-%m %H:%M:%S} stuck {stuck:.0f}s\n{st}\n")
+                except OSError:
+                    pass
+            elif stuck < 2:
+                dumped = False
+
     # disk ka kaam GUI thread se bahar - warna "Not Responding" aata hai
     def _logfile_loop(self):
         while True:
@@ -1768,7 +1796,10 @@ class App(ctk.CTk):
         raise last
 
     def _update_worker(self, manual=False):
-        self.updating = True
+        with self._upd_lock:                 # do update ek saath na chalein
+            if self.updating:
+                return
+            self.updating = True
         try:
             self._update_ytdlp(manual)
             try:
