@@ -46,6 +46,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 ctk.set_appearance_mode("light")
 ICON = os.path.join(core.BASE_DIR, "danish.ico")
+SINGLE_PORT = 47613
 try:   # taskbar par apna logo (Python ka nahi)
     import ctypes
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Danish.Downloader")
@@ -912,6 +913,13 @@ class App(ctk.CTk):
 
         self.logq = queue.Queue()
         self.store = core.Store()
+        if not self.store.settings.get("auto_off_v142"):      # Kashif: khud check na kare, sirf Check All par
+            self.store.settings["auto"] = False
+            self.store.settings["auto_off_v142"] = True
+            self.store.save()
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+        self._tray = None
+        threading.Thread(target=self._single_instance_server, daemon=True).start()
         self.engine = core.Engine(self.store, log=self.log, on_change=lambda: None)
         self.updating = False
         self.restart_pending = None
@@ -1047,7 +1055,7 @@ class App(ctk.CTk):
         def lab(t):
             ctk.CTkLabel(sf, text=t, font=(FONT, 12), text_color=MUTED).pack(side="left", padx=(14, 6), pady=12)
 
-        self.v_auto = tk.BooleanVar(value=s.get("auto", True))
+        self.v_auto = tk.BooleanVar(value=s.get("auto", False))
         ctk.CTkSwitch(sf, text="Auto Check", variable=self.v_auto, progress_color=GREEN, font=(FONT, 12, "bold"),
                       command=self.save_settings).pack(side="left", padx=14)
         lab("Every")
@@ -1814,8 +1822,120 @@ class App(ctk.CTk):
         if messagebox.askyesno(core.APP_NAME, f"Updated to v{remote}!\nRestart now?"):
             self._restart()
 
+    # ---- band karne par downloads chalte rahein (4K Downloader ki tarah tray mein)
+    def _busy(self):
+        return self.engine.running or any(not r.finished for r in getattr(self, "dl_rows", []))
+
+    def on_close(self):
+        if not self._busy():
+            return self._quit()
+        self.withdraw()
+        self.log("▾ Window closed — downloads continue in the background (tray icon near the clock).")
+        if not self._tray_start():
+            self.deiconify()
+            self.iconify()
+
+    def _tray_start(self):
+        if self._tray:
+            return True
+        try:
+            import pystray
+            from PIL import Image as _Im
+        except ImportError:
+            threading.Thread(target=lambda: subprocess.run([self._python(), "-m", "pip", "install", "pystray"],
+                             capture_output=True, creationflags=NO_WINDOW), daemon=True).start()
+            return False
+        try:
+            img = _Im.open(ICON) if os.path.exists(ICON) else _Im.new("RGB", (64, 64), (60, 180, 120))
+            menu = pystray.Menu(pystray.MenuItem("Open Danish Downloader", lambda *a: self.after(0, self.show_window),
+                                                 default=True),
+                                pystray.MenuItem("Quit (stop downloads)", lambda *a: self.after(0, self._quit)))
+            self._tray = pystray.Icon("DanishDownloader", img, core.APP_NAME, menu)
+            threading.Thread(target=self._tray.run, daemon=True).start()
+            self.after(3000, self._tray_watch)
+            return True
+        except Exception as e:
+            self.log(f"⚠ Tray icon failed: {e}")
+            self._tray = None
+            return False
+
+    def _tray_watch(self):
+        """Sab downloads khatam aur window chhupi hui -> app khud band."""
+        if not self._tray:
+            return
+        if self.state() == "withdrawn" and not self._busy():
+            self.log("✓ All downloads finished — closing.")
+            return self._quit()
+        if self._tray:
+            self._tray.title = f"{core.APP_NAME} — {self.l_dl.cget('text') or 'working...'}"
+        self.after(3000, self._tray_watch)
+
+    def show_window(self):
+        if self._tray:
+            try:
+                self._tray.stop()
+            except Exception:
+                pass
+            self._tray = None
+        self.deiconify()
+        try:
+            self.state("zoomed")
+        except Exception:
+            pass
+        self.lift()
+        self.focus_force()
+
+    def _quit(self):
+        if self._tray:
+            try:
+                self._tray.stop()
+            except Exception:
+                pass
+            self._tray = None
+        try:
+            self.engine.stop_event.set()
+        except Exception:
+            pass
+        self.destroy()
+        os._exit(0)
+
+    def _single_instance_server(self):
+        import socket
+        try:                                # pystray pehle se tayyar rahe (tray ke liye)
+            import pystray  # noqa
+        except ImportError:
+            if not getattr(sys, "frozen", False):
+                subprocess.run([self._python(), "-m", "pip", "install", "pystray"],
+                               capture_output=True, creationflags=NO_WINDOW)
+        srv = None
+        for _ in range(20):                 # restart ke waqt purani app abhi band ho rahi hoti hai
+            try:
+                srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                srv.bind(("127.0.0.1", SINGLE_PORT))
+                srv.listen(2)
+                break
+            except OSError:
+                srv = None
+                time.sleep(1)
+        if not srv:
+            return
+        while True:
+            try:
+                c, _ = srv.accept()
+                if c.recv(16) == b"show":
+                    self.after(0, self.show_window)
+                c.close()
+            except Exception:
+                pass
+
     def _restart(self):
-        subprocess.Popen([sys.executable, os.path.join(core.BASE_DIR, "danish_downloader.py")], cwd=core.BASE_DIR)
+        if self._tray:
+            try:
+                self._tray.stop()
+            except Exception:
+                pass
+        subprocess.Popen([sys.executable, os.path.join(core.BASE_DIR, "danish_downloader.py")], cwd=core.BASE_DIR,
+                         env=dict(os.environ, DD_RESTART="1"))
         self.destroy()
 
     # ------------------------------------------------------------ settings
@@ -1855,4 +1975,14 @@ class App(ctk.CTk):
 
 
 if __name__ == "__main__":
+    import socket as _so
+    try:                                    # pehle se chal rahi ho
+        if os.environ.pop("DD_RESTART", None):
+            raise OSError                   # (tray mein) to wahi khol do
+        _c = _so.create_connection(("127.0.0.1", SINGLE_PORT), timeout=1)
+        _c.sendall(b"show")
+        _c.close()
+        sys.exit(0)
+    except OSError:
+        pass
     App().mainloop()
