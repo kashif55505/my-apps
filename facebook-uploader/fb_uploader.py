@@ -7217,7 +7217,7 @@ class AccountPanel:
             ctr = c in ("no", "mode", "status", "acc_no", "pass", "twofa", "created", "ip", "last", "group", "profile")
             self.tree.heading(c, text=heads[c], anchor=("center" if ctr else "w"))
             self.tree.column(c, width=int(widths[c] * k), minwidth=int(40 * k), anchor=("center" if ctr else "w"),
-                             stretch=(not detail))
+                             stretch=(not detail or c in ("name", "email", "email2", "page", "primary_loc", "ip", "status")))
         xs = ttk.Scrollbar(tf, orient="horizontal", command=self.tree.xview)
         ys = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
         self.tree.configure(xscrollcommand=xs.set, yscrollcommand=ys.set)
@@ -11145,7 +11145,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     # ---------- Accounts page ----------
     def _build_accounts_page(self):
         f = self.pages["Accounts"]
-        left = self._scroll_area(f, width=470)
+        left = self._scroll_area(f, width=640)
         lg = ttk.LabelFrame(left, text=T("LOGIN SELECTED IDs  (auto 2FA + own FB Browser profile)",
                                          "LOGIN SELECTED IDs  (auto 2FA + alag FB Browser profile)"))
         lg.pack(fill="x", pady=(0, 6))
