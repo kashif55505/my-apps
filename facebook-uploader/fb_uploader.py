@@ -66,7 +66,7 @@ if sys.platform.startswith("win"):
 # ============================================================
 # VERSION + AUTO-UPDATE (GitHub se)
 # ============================================================
-APP_VERSION = "2.014"
+APP_VERSION = "2.015"
 # CORE_VERSION: exe ke andar ki cheezein (Python packages, browser). Jab tak yeh same hai, update sirf
 # chhoti code file (~0.5 MB) se hota hai. Koi naya package / bara badlaav ho to +1 -> poora exe update.
 CORE_VERSION = 1
