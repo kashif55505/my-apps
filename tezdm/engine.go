@@ -491,8 +491,10 @@ func (t *Task) probeURL(ctx context.Context, u string, followDrive bool) error {
 		return fmt.Errorf("server returned HTTP %d", resp.StatusCode)
 	}
 	// Google Drive never sends a web page as the file: it is the virus-scan warning
-	// (follow its "Download anyway" form) or the download-limit / sign-in page
-	if googleDrive(resp.Request.URL) && strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+	// (follow its "Download anyway" form), the download-limit page, or Google's
+	// sign-in page (a private file)
+	orig, _ := url.Parse(u)
+	if (googleDrive(resp.Request.URL) || (orig != nil && googleDrive(orig))) && strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
 		page, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		if next := driveConfirmURL(string(page)); next != "" && followDrive {
 			resp.Body.Close()
