@@ -716,9 +716,10 @@ def wg_ensure(name, log=print):
         pr = _WG_PROCS.get(name)
         if pr and pr.poll() is None and _port_open(t["port"]):
             return t["port"]
-        if _port_open(t["port"]):
-            # pichli dafa (update / band karne se pehle) ka tunnel abhi bhi chal raha hai — wahi istemal karo
-            return t["port"]
+        if _port_open(t["port"]) and not _WG_PROCS:
+            # app ka koi tunnel nahi chal raha phir bhi port band: purana (pichli app ka) tunnel — band karo
+            _kill_orphan_wireproxy()
+            time.sleep(1.0)
         exe = _wireproxy_exe(log)
         os.makedirs(TUNNEL_DIR, exist_ok=True)
         cfg = os.path.join(TUNNEL_DIR, f"{name}.conf")
@@ -739,6 +740,31 @@ def wg_ensure(name, log=print):
             return t["port"]
         time.sleep(0.5)
     raise RuntimeError(f"tunnel '{name}' did not start (check the .conf file)")
+
+
+def _kill_orphan_wireproxy():
+    """App ke bahar reh gaye purane wireproxy (update / zabardasti band hone ke baad) band karo.
+    Apne chalte hue tunnels bhi band honge — woh zaroorat par khud dobara chal jate hain."""
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        subprocess.run(["taskkill", "/F", "/IM", "wireproxy.exe"], capture_output=True, timeout=15, **_NOWIN)
+    except Exception:
+        pass
+    _WG_PROCS.clear()
+
+
+def wg_restart(name, log=print):
+    """Ek tunnel band kar ke dobara (wahi server) — 'Reconnect'."""
+    with _WG_LOCK:
+        pr = _WG_PROCS.pop(name, None)
+        if pr:
+            try:
+                pr.terminate(); pr.wait(timeout=5)
+            except Exception:
+                pass
+    time.sleep(0.5)
+    return wg_ensure(name, log)
 
 
 def wg_stop_all():
@@ -1866,7 +1892,12 @@ def backup_dir():
 def backup_dir2():
     """Doosri jagah: PC ka folder (Documents\\DK Facebook Uploader Backup, ya jo chuna ho)."""
     d = (load_settings().get("backup_dir2") or "").strip()
-    return d or os.path.join(os.path.expanduser("~"), "Documents", "DK Facebook Uploader Backup")
+    if d:
+        return d
+    for drv in "DEFGH":                      # Windows udey to bhi bache: C ke ilawa drive
+        if os.path.isdir(f"{drv}:\\"):
+            return f"{drv}:\\DK Facebook Uploader Backup"
+    return os.path.join(os.path.expanduser("~"), "Documents", "DK Facebook Uploader Backup")
 
 
 def make_backup(log=print):
@@ -9497,6 +9528,11 @@ class ProUIMixin:
                 return
             self.wg_tree.selection_set(iid)
             m = tk.Menu(self, tearoff=0)
+            m.add_command(label="🔄  " + T(f"Reconnect '{iid}' (same server)", f"'{iid}' dobara jodo (wahi server)"),
+                          command=lambda: self._wg_reconnect(iid))
+            m.add_command(label="➡  " + T("Move its IDs to working tunnels", "Is ki IDs chalte tunnels par bhejo"),
+                          command=lambda: self._wg_move_ids(iid))
+            m.add_separator()
             m.add_command(label=T(f"Give '{iid}' to ticked IDs", f"'{iid}' tick IDs ko do"), command=lambda: self._wg_give(iid))
             accs = [a for a in load_accounts() if not a.get("empty")]
             sm = tk.Menu(m, tearoff=0)
@@ -9548,12 +9584,15 @@ class ProUIMixin:
 
         def work():
             for n in names:
-                try:
-                    port = wg_ensure(n, lambda m: self.log_q.put(m))
-                    j = socks_ipinfo(port)
-                    self._wg_status[n] = f"{j.get('query')} · {j.get('city')}, {j.get('countryCode')}"
-                except Exception as e:
-                    self._wg_status[n] = f"✖ {str(e)[:60]}"
+                self._wg_status[n] = T("checking…", "check ho raha…"); self.after(0, self._wg_refresh)
+                for attempt in range(2):
+                    try:
+                        port = (wg_ensure if attempt == 0 else wg_restart)(n, lambda m: self.log_q.put(m))
+                        j = socks_ipinfo(port, timeout=15 if attempt == 0 else 25)
+                        self._wg_status[n] = f"{j.get('query')} · {j.get('city')}, {j.get('countryCode')}"
+                        break
+                    except Exception as e:
+                        self._wg_status[n] = f"✖ {str(e)[:60]}"        # pehli dafa fail -> dobara jod kar ek aur koshish
                 self.after(0, self._wg_refresh)
             self.log_q.put(T("[VPN] Tunnel check finished.", "[VPN] Tunnel check khatam."))
         threading.Thread(target=work, daemon=True).start()
@@ -9565,14 +9604,68 @@ class ProUIMixin:
             messagebox.showwarning("VPN", T("Tick IDs in Accounts and import tunnels first.",
                                             "Pehle Accounts mein IDs tick karein aur tunnels daalein."))
             return
-        for k, a in enumerate(accs):
-            update_account(a["id"], proxy="wg:" + tl[k % len(tl)], geo=None)
+        st = getattr(self, "_wg_status", {}) or {}
+        bad = {n for n in tl if str(st.get(n, "")).startswith("✖")}
+        good = [n for n in tl if n not in bad] or tl
+        use = {n: 0 for n in good}
+        for a0 in load_accounts():
+            px = str(a0.get("proxy", "") or "")
+            if px.lower().startswith("wg:") and px[3:] in use:
+                use[px[3:]] += 1
+        kept = moved = 0
+        for a in accs:
+            px = str(a.get("proxy", "") or "")
+            cur = px[3:] if px.lower().startswith("wg:") else ""
+            if cur and cur in use:
+                kept += 1; continue                        # pehle se chalte tunnel par — wahin rahe (IP na badle)
+            n = min(good, key=lambda x: (use[x], good.index(x)))
+            if cur in use:
+                use[cur] -= 1
+            update_account(a["id"], proxy="wg:" + n, geo=None, ip_info=None)
+            use[n] += 1; moved += 1
+        self.log_q.put(T(f"[VPN] {kept} ID(s) kept their tunnel, {moved} got a tunnel.",
+                         f"[VPN] {kept} IDs apne tunnel par rahin, {moved} ko tunnel mila."))
         if len(accs) > len(tl):
             messagebox.showinfo("VPN", T(f"{len(accs)} IDs but only {len(tl)} tunnels — some IDs share a tunnel (same IP). "
                                          "Import more locations for a unique IP each.",
                                          f"{len(accs)} IDs aur sirf {len(tl)} tunnels — kuch IDs ka IP same hoga. "
                                          "Har ID ka alag IP chahiye to aur locations ki files daalein."))
         self.log_q.put(T(f"[VPN] Tunnels assigned to {len(accs)} ID(s).", f"[VPN] {len(accs)} IDs ko tunnels mil gaye."))
+        self._refresh_all_panels(); self._wg_refresh()
+
+    def _wg_reconnect(self, name):
+        self._wg_status = getattr(self, "_wg_status", {})
+        self._wg_status[name] = T("reconnecting…", "dobara jud raha…"); self._wg_refresh()
+
+        def work():
+            try:
+                port = wg_restart(name, lambda m: self.log_q.put(m))
+                j = socks_ipinfo(port, timeout=25)
+                self._wg_status[name] = f"{j.get('query')} · {j.get('city')}, {j.get('countryCode')}"
+                self.log_q.put(f"[VPN] {name}: {self._wg_status[name]}")
+            except Exception as e:
+                self._wg_status[name] = f"✖ {str(e)[:60]}"
+                self.log_q.put(T(f"[VPN] {name} still not working: {e}", f"[VPN] {name} abhi bhi nahi chala: {e}"))
+            self.after(0, self._wg_refresh)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _wg_move_ids(self, name):
+        st = getattr(self, "_wg_status", {}) or {}
+        good = [t_["name"] for t_ in wg_list() if t_["name"] != name and not str(st.get(t_["name"], "")).startswith("✖")]
+        accs = [a for a in load_accounts() if str(a.get("proxy", "")).lower() == "wg:" + name.lower()]
+        if not accs or not good:
+            messagebox.showinfo("VPN", T("Nothing to move (no IDs, or no working tunnel).",
+                                         "Bhejne ko kuch nahi (IDs nahi, ya koi chalta tunnel nahi)."))
+            return
+        use = {n: 0 for n in good}
+        for a0 in load_accounts():
+            px = str(a0.get("proxy", "") or "")
+            if px.lower().startswith("wg:") and px[3:] in use:
+                use[px[3:]] += 1
+        for a in accs:
+            n = min(good, key=lambda x: (use[x], good.index(x)))
+            update_account(a["id"], proxy="wg:" + n, geo=None, ip_info=None); use[n] += 1
+            self.log_q.put(f"[VPN] {a['name']}: {name} → {n}")
         self._refresh_all_panels(); self._wg_refresh()
 
     def _wg_give(self, tunnel=None, accs=None):
@@ -14390,6 +14483,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.after(1500, self._sch_refresh)
         threading.Thread(target=self._sch_loop, daemon=True).start()
         self.after(90 * 1000, self._backup_auto_loop)      # roz ka backup (Google Drive)
+        _kill_orphan_wireproxy()          # purane (pichli dafa / update se pehle ke) tunnels band — naye saaf chalenge
 
         def _code_ok():          # chhota update wala code theek khul gaya -> nishan hatao
             try:
