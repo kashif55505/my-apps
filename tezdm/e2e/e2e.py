@@ -319,7 +319,9 @@ def t_self_update():
         assert time.time() < end, "TezDM did not start again"
         time.sleep(0.5)
     old_pids = {p for p, _ in procs("TezDM.exe")}
-    old_mtime = os.path.getmtime(app)
+    # the installer keeps the files' build times, so remove one installed file: the update must put it back
+    icon = os.path.join(os.path.dirname(app), "icon.ico")
+    os.remove(icon)
     _, j = call("/api/update/check", {})
     assert j.get("latest") == "99.0.0" and j.get("updateAvailable"), "update not offered: %s" % j
     call("/api/update/start", {})
@@ -340,7 +342,7 @@ def t_self_update():
         raise AssertionError("TezDM did not come back after the update; seen: %s; setup processes: %s"
                              % (sorted(seen), procs("TezDM_Setup*")))
     assert "--updated" in new[0][1], "new TezDM not started by the update: %s" % new[0][1]
-    assert os.path.getmtime(app) > old_mtime, "TezDM.exe was not replaced"
+    assert os.path.exists(icon), "the update did not install the files"
     assert not listed, "the update was listed as a normal download"
     time.sleep(3)
     left = procs("TezDM_Setup*")
