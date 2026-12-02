@@ -1720,6 +1720,81 @@ EN_CAPTIONS = [
 ]
 
 
+def ai_text(prompt, max_tokens=60, image_path=None, timeout=30):
+    """Settings wale AI (Claude ya OpenAI-jaisa) se chhota text. Claude ho to photo bhi dikha sakte hain."""
+    import urllib.request, json as _json, base64
+    s = load_settings()
+    key = (s.get("ai_key") or "").strip()
+    if not key:
+        return ""
+    model = s.get("ai_model", "") or "llama-3.1-8b-instant"
+    base = (s.get("ai_base") or "https://api.openai.com/v1").rstrip("/")
+    img_b64 = ""
+    if image_path:
+        try:
+            from PIL import Image
+            im = Image.open(image_path).convert("RGB"); im.thumbnail((512, 512))
+            import io as _io
+            buf = _io.BytesIO(); im.save(buf, "JPEG", quality=80)
+            img_b64 = base64.b64encode(buf.getvalue()).decode()
+        except Exception:
+            img_b64 = ""
+    if "anthropic.com" in base or model.startswith("claude"):
+        content = [{"type": "text", "text": prompt}]
+        if img_b64:
+            content.insert(0, {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": img_b64}})
+        body = _json.dumps({"model": model if model.startswith("claude") else "claude-haiku-5-5",
+                            "max_tokens": max_tokens, "messages": [{"role": "user", "content": content}]}).encode()
+        req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=body,
+                                     headers={"x-api-key": key, "anthropic-version": "2023-06-01",
+                                              "content-type": "application/json"})
+        out = _json.loads(urllib.request.urlopen(req, timeout=timeout).read().decode())
+        return "".join(b.get("text", "") for b in out.get("content", []) if b.get("type") == "text").strip()
+    body = _json.dumps({"model": model, "messages": [{"role": "user", "content": prompt}],
+                        "temperature": 1.0, "max_tokens": max_tokens}).encode()
+    req = urllib.request.Request(base + "/chat/completions", data=body,
+                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    out = _json.loads(urllib.request.urlopen(req, timeout=timeout).read().decode())
+    return out["choices"][0]["message"]["content"].strip()
+
+
+CAPTION_STYLES = [
+    "a short first-person line (use 'I' or 'my')",
+    "a short line WITHOUT the words I/me/my",
+    "a casual question to friends",
+    "just 2-4 words plus one emoji",
+    "a short line with no emoji at all",
+    "a short line ending with one emoji",
+    "a lowercase, relaxed line",
+]
+
+
+def ai_caption(city="", photo=None, log=print):
+    """Har post ka alag English caption (AI se). Pehle lage hue captions dobara nahi. AI na chale -> list."""
+    used_f = os.path.join(DATA_DIR, "used_captions.json")
+    used = set(_load(used_f, []))
+    for _ in range(3):
+        style = random.choice(CAPTION_STYLES)
+        where = f" The post is a check-in in {city}; you may mention {city} naturally (or not)." if city and random.random() < 0.6 else ""
+        prompt = ("Write ONE caption for an everyday Facebook post with a photo. English only, max 12 words, "
+                  f"style: {style}.{where} Base it on what is in the photo (flowers, coffee, nature, food, city...). "
+                  "Keep it generic and friendly. No hashtags, no quotes, output only the caption.")
+        try:
+            c = ai_text(prompt, max_tokens=50, image_path=photo).strip().strip('"').strip()
+        except Exception as e:
+            log(f"    AI caption: {str(e)[:80]} (using list)")
+            break
+        c = c.splitlines()[0].strip() if c else ""
+        if c and c.lower() not in used and len(c) <= 120:
+            used.add(c.lower())
+            _save(used_f, sorted(used)[-2000:])
+            return c
+    left = [c for c in EN_CAPTIONS if c.lower() not in used] or EN_CAPTIONS
+    c = random.choice(left)
+    used.add(c.lower()); _save(used_f, sorted(used)[-2000:])
+    return c
+
+
 def vary_photo(path):
     """Photo ki halki si alag copy: 2-7% crop, roshni/rang thora badla, EXIF hata — har ID ki file alag."""
     try:
@@ -1742,10 +1817,54 @@ def vary_photo(path):
         return path
 
 
+def default_photo_dir():
+    """Photos ka default folder: Downloads\\USA."""
+    return os.path.join(os.path.expanduser("~"), "Downloads", "USA")
+
+
+def _phone_name(folder, ts=None):
+    """Phone camera jaisa naam: IMG_20261128_173045.jpg (pichle 60 din ka koi waqt), jo folder mein pehle na ho."""
+    import datetime as _dt
+    for _ in range(50):
+        t = ts or (_dt.datetime.now() - _dt.timedelta(seconds=random.randint(600, 60 * 86400)))
+        n = f"IMG_{t.strftime('%Y%m%d_%H%M%S')}.jpg"
+        if not os.path.exists(os.path.join(folder, n)):
+            return n
+        ts = None
+    return f"IMG_{time.strftime('%Y%m%d')}_{random.randint(100000, 999999)}.jpg"
+
+
+def rename_photos_phone_style(folder, log=print):
+    """Folder ki photos ke naam IMG_YYYYMMDD_HHMMSS.jpg jaise (jo pehle se aise nahi)."""
+    import re as _re
+    n = 0
+    try:
+        for f in os.listdir(folder):
+            fp = os.path.join(folder, f)
+            if not os.path.isfile(fp) or not f.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+                continue
+            if _re.fullmatch(r"IMG_\d{8}_\d{6}\.(jpg|jpeg|png|webp)", f, _re.I):
+                continue
+            ext = os.path.splitext(f)[1].lower()
+            new = _phone_name(folder)
+            if ext != ".jpg":
+                new = new[:-4] + ext
+            try:
+                os.rename(fp, os.path.join(folder, new)); n += 1
+            except Exception:
+                pass
+    except Exception:
+        pass
+    if n:
+        log(T(f"    {n} photo name(s) changed to phone style (IMG_...).", f"    {n} photos ke naam phone jaise (IMG_...)."))
+    return n
+
+
 def ensure_photos(folder, log=print, min_new=5, get=12):
     """Folder mein photos kam hon to muft photos (picsum.photos, koi key nahi) download kar ke wahi daal do."""
     import urllib.request
     os.makedirs(folder, exist_ok=True)
+    rename_photos_phone_style(folder, log)
     have = list_media_in_folder(folder, "photo")
     if len(have) >= min_new:
         return 0
@@ -1758,7 +1877,7 @@ def ensure_photos(folder, log=print, min_new=5, get=12):
                                          headers={"User-Agent": "Mozilla/5.0"})
             data = urllib.request.urlopen(req, timeout=30).read()
             if len(data) > 20000:
-                with open(os.path.join(folder, f"photo_{int(time.time())}_{k}.jpg"), "wb") as f:
+                with open(os.path.join(folder, _phone_name(folder)), "wb") as f:
                     f.write(data)
                 n += 1
         except Exception:
@@ -1811,7 +1930,7 @@ def _safe_call(fn, *a):
 
 def _login_hist(bot):
     """ID History: sirf asli login (password se) likho. Purana login sirf khula -> kuch nahi (baar baar 'login ok' nahi)."""
-    return None if getattr(bot, "login_kind", "") == "session" else "LOGIN OK"
+    return "OK"
 
 
 def prof_disp(p):
@@ -2822,35 +2941,60 @@ def all_page_history():
     return _load(PAGE_HISTORY_FILE, {})
 
 
+_ID_RUN = {"id": "", "label": ""}
+
+
+def id_hist_new_run(label="Login"):
+    """Naya 'run' (Login / Posting / Active dabane par) — ID History mein har run alag chuna ja sakta hai."""
+    import datetime as _dt
+    now = _dt.datetime.now()
+    _ID_RUN["id"] = now.strftime("%Y%m%d%H%M%S%f")
+    _ID_RUN["label"] = f"{label}  {now.strftime('%Y-%m-%d  %I:%M %p')}"
+    return _ID_RUN["id"]
+
+
+def _id_result(event):
+    """Purane event naam -> sirf 3 nateeje: OK / All done / Error."""
+    ev = str(event or "").strip().lower()
+    if ev == "all done":
+        return "All done"
+    if any(w in ev for w in ("fail", "error", "suspend", "checkpoint", "die", "not done", "wrong", "disabled")):
+        return "Error"
+    return "OK"
+
+
 def add_id_history(acc_id, event, issue=""):
-    """ID ki history — us waqt ki ID ki haalat (IP, location, status...) ke saath.
-    event=None -> kuch na likho (jaise purana login sirf khula). Lagataar 'login failed' ek line mein ginte hain,
-    aur baad mein login ho jaye to sirf aakhri nateeja ('LOGIN OK after N failed tries')."""
-    if not event:
-        return
+    """ID History — har run mein har ID ki SIRF EK line: aakhri nateeja (OK / All done / Error + wajah)
+    aur us waqt ki ID ki haalat (IP, location, status...). Koshishon ki ginti nahi likhi jati."""
+    if not _ID_RUN["id"]:
+        id_hist_new_run("Run")
+    res = "OK" if event is None else _id_result(event)
     a = get_account(acc_id) or {}
     ii = a.get("ip_info") or {}
     snap = {"name": "" if a.get("_noname") else a.get("name", ""), "email": a.get("email", ""),
             "ip": ", ".join(x for x in (ii.get("city", ""), ii.get("countryCode", "")) if x),
             "primary_loc": a.get("primary_loc", ""), "created": a.get("created", ""), "status": a.get("status", ""),
             "group": a.get("group", ""), "country": a.get("country", ""), "dob": a.get("dob", ""),
-            "gender": a.get("gender", ""), "vpn": str(a.get("proxy", ""))[3:] if str(a.get("proxy", "")).lower().startswith("wg:") else ""}
-    d = _load(ID_HISTORY_FILE, {})
-    lst = d.setdefault(acc_id, [])
-    now = _now_str()
-    ev = str(event)
-    if lst and "fail" in ev.lower() and lst[-1].get("event") == ev and lst[-1].get("issue") == issue:
-        lst[-1]["count"] = int(lst[-1].get("count", 1)) + 1          # wahi ghalti dobara -> ek hi line
-        lst[-1]["time"] = now; lst[-1].update(snap)
-    else:
-        nfail = 0
-        if "ok" in ev.lower() or "login with password" in ev.lower():
-            while lst and "fail" in str(lst[-1].get("event", "")).lower():
-                nfail += int(lst.pop().get("count", 1))
-        rec = {"time": now, "event": ev + (f" (after {nfail} failed tries)" if nfail else ""), "issue": issue}
+            "gender": a.get("gender", ""), "uid": a.get("uid", ""),
+            "vpn": str(a.get("proxy", ""))[3:] if str(a.get("proxy", "")).lower().startswith("wg:") else ""}
+    with _ACC_LOCK:
+        d = _load(ID_HISTORY_FILE, {})
+        lst = d.setdefault(acc_id, [])
+        rec = next((r for r in reversed(lst) if r.get("run") == _ID_RUN["id"]), None)
+        if rec is None:
+            rec = {"run": _ID_RUN["id"], "run_label": _ID_RUN["label"]}
+            lst.append(rec)
+        prev = rec.get("result", "")
+        # "All done" ke baad ek aur "OK" aaye to "All done" hi rahe
+        if not (prev == "All done" and res == "OK"):
+            rec["result"] = res
+            rec["issue"] = issue if res == "Error" else ""
+        rec["event"] = rec["result"]
+        rec["time"] = _now_str()
         rec.update(snap)
-        lst.append(rec)
-    _save(ID_HISTORY_FILE, d)
+        if len(lst) > 300:
+            del lst[:-300]
+        _save(ID_HISTORY_FILE, d)
 
 
 def all_id_history():
@@ -5847,6 +5991,41 @@ class Automation:
             self.log(f"  • group members: {e}")
             return False
 
+    def act_add_friends_new_id(self, count):
+        """Nayi ID: pehle Friends page ki suggestions, kam milein to Home feed ('People you may know'),
+        phir bhi kam to aakhir mein join kiye groups ke members. Sirf larke."""
+        done = int(self.act_add_friends_suggest(count) or 0)
+        if done < count:
+            try:
+                self.log(T("  • Not enough in Friends — trying Home feed suggestions...",
+                           "  • Friends mein kam mile — Home feed ki suggestions..."))
+                self._goto(FB_HOME, wait_until="domcontentloaded")
+                time.sleep(random.uniform(3, 5))
+                self._scroll_for(random.uniform(3, 6))
+                done += int(self.act_add_friends_suggest(count - done, here=True) or 0)
+            except Exception as e:
+                self.log(f"  • home feed: {e}")
+        if done < count:
+            import re as _re
+            try:
+                self._goto("https://www.facebook.com/groups/joins/?nav_source=tab", wait_until="domcontentloaded")
+                time.sleep(random.uniform(4, 6))
+                hrefs = self.page.evaluate("() => Array.from(document.querySelectorAll('a[href*=\"/groups/\"]')).map(a => a.href)") or []
+                ids = []
+                for h in hrefs:
+                    m = _re.search(r"/groups/([A-Za-z0-9._]+)/?(?:$|\?)", h)
+                    if m and m.group(1) not in ("joins", "feed", "discover", "create", "notifications") and m.group(1) not in ids:
+                        ids.append(m.group(1))
+                if ids:
+                    self.log(T("  • Trying group members...", "  • Group members se..."))
+                    self._goto(f"https://www.facebook.com/groups/{random.choice(ids[:8])}/members", wait_until="domcontentloaded")
+                    time.sleep(random.uniform(4, 7))
+                    done += int(self.act_add_friends_suggest(count - done, here=True) or 0)
+            except Exception as e:
+                self.log(f"  • group members: {e}")
+        self.log(T(f"  • Friend requests sent: {done}/{count}", f"  • Friend requests gayin: {done}/{count}"))
+        return done
+
     def act_add_friends_suggest(self, count, here=False):
         """People You May Know se friend requests — SIRF larkon ko (naam se pehchaan; shak ho to skip),
         har dafa alag tarteeb (kabhi pehla, kabhi chautha...)."""
@@ -6631,7 +6810,8 @@ class Automation:
             if photo:
                 upload = vary_photo(photo)                    # har ID ke liye thori badli hui (crop/roshni/rang)
         if not caption:
-            caption = random.choice(EN_CAPTIONS)              # hamesha English, aam aur saaf
+            caption = ai_caption(city if do_checkin else "", photo or None, self.log)   # har dafa alag, English
+        self._last_post_photo = bool(photo)
         if not do_checkin and not photo:
             self.log(T("  • Photo post: no unused photo in folder — skipped.", "  • Photo post: folder mein nayi photo nahi — skip."))
             return False
@@ -8036,7 +8216,7 @@ class AccountPanel:
         if detail:
             self.tree.tag_configure("r0", background="#2b2f3b")
             self.tree.tag_configure("r1", background="#252935")
-            self.tree.bind("<Configure>", lambda e: self.tree.after_idle(self._grid_lines), add="+")
+            self.tree.bind("<Configure>", lambda e: _debounce(self.tree, self._grid_lines), add="+")
             self.tree.bind("<ButtonRelease-1>", lambda e: self.tree.after(30, self._grid_lines), add="+")
             _xs_set = xs.set
 
@@ -8164,7 +8344,8 @@ class AccountPanel:
         def targets():
             ch = self.checked_accounts()
             return ch if (ch and row in self.checked) else ([a] if not ch else ch)
-        m.add_command(label="🌐  " + T("Open in Browser", "Browser mein kholo"), command=lambda: app._open_browser_for(a))
+        m.add_command(label="🌐  " + T("Open Facebook ID in browser", "Facebook ID browser mein kholo"), command=lambda: app._open_browser_for(a))
+        m.add_command(label="🧭  " + T("Open browser (no Facebook)", "Sirf browser kholo"), command=lambda: app._open_browser_blank(a))
         def _edit_targets():
             ids = set(self.checked) | set(self.tree.selection()) | {row}
             return [x for x in load_accounts() if x["id"] in ids]
@@ -8374,9 +8555,7 @@ class AccountPanel:
     def _grid_lines(self):
         """Treeview mein column ke beech patli lakeerein (Bob Prime jaisi)."""
         try:
-            for f in self._vlines:
-                f.destroy()
-            self._vlines = []
+            pool = list(self._vlines); self._vlines = []
             cols = ["#0"] + list(self.tree["displaycolumns"] if self.tree["displaycolumns"] != ("#all",) else self.tree["columns"])
             widths = [int(self.tree.column(c, "width")) for c in cols]
             total = sum(widths)
@@ -8387,10 +8566,15 @@ class AccountPanel:
                 x += w
                 xx = x - off
                 if 0 < xx < self.tree.winfo_width():
-                    ln = tk.Frame(self.tree, bg="#4a5163", width=1, height=h)
+                    if pool:
+                        ln = pool.pop(0)             # purani lakeer dobara istemal (nayi banane se screen nahi jhapakti)
+                    else:
+                        ln = tk.Frame(self.tree, bg="#4a5163", width=1, height=h)
+                        ln.bind("<Button-1>", lambda e: "break")
                     ln.place(x=xx - 1, y=0, width=1, relheight=1.0)
-                    ln.bind("<Button-1>", lambda e: "break")
                     self._vlines.append(ln)
+            for ln in pool:
+                ln.destroy()
         except Exception:
             pass
 
@@ -9140,7 +9324,7 @@ class ApiPagesMixin:
                 self.after(0, lambda: self.api_tok.set(""))
             except Exception as e:
                 self.log_q.put(f"[API] Fetch failed: {e}")
-                self.after(0, lambda: messagebox.showerror("API", str(e)))
+                self.after(0, lambda m=str(e): messagebox.showerror("API", m))
         threading.Thread(target=work, daemon=True).start()
 
     def _api_tree_click(self, e):
@@ -10161,7 +10345,7 @@ class ProUIMixin:
                      on_menu=lambda row, e: self._lv_menu(v, row, e))
         tv.checked = self._lv_checked
         tv.pack(fill="both", expand=True)
-        tv.bind("<Configure>", lambda e, t=tv: t.after_idle(lambda: t.set_rows(t.rows)) if t.rows else None)
+        tv.bind("<Configure>", lambda e, t=tv: _debounce(t, lambda: t.set_rows(t.rows)) if t.rows else None)
         v["tv"] = tv
         self._lv_views.append(v)
         if not popup:
@@ -11689,8 +11873,19 @@ def fit_tree_columns(tv, weights, min_chars=None):
                 tv.column(c, width=needs[c] + add, stretch=False)
         except Exception:
             pass
-    tv.bind("<Configure>", on_size, add="+")
+    tv.bind("<Configure>", lambda e=None: _debounce(tv, on_size), add="+")
     tv.after(200, on_size)
+
+
+def _debounce(widget, fn, ms=150):
+    """Window bari/chhoti karte waqt bohat 'Configure' aate hain — sirf aakhri par ek dafa kaam (screen khaali na ho)."""
+    try:
+        old = getattr(widget, "_dk_deb", None)
+        if old:
+            widget.after_cancel(old)
+        widget._dk_deb = widget.after(ms, fn)
+    except Exception:
+        pass
 
 
 class LVTable(tk.Frame):
@@ -12377,6 +12572,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
     def _start_login_job(self, accs, threads=5, detect=True):
         self.stop_flag.clear()
+        id_hist_new_run("Login")
         self.log_q.put(T(f"=== LOGIN START: {len(accs)} IDs, {threads} at once ===",
                          f"=== LOGIN START: {len(accs)} IDs, aik waqt {threads} ==="))
         mgr = threading.Thread(target=self._run_login_pool, args=(list(accs), threads, detect), daemon=True)
@@ -12485,22 +12681,32 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         groups ke members mein se 4 larkon ko friend request."""
         log = lambda m: self.log_q.put(m)
         st = load_active_settings() or {}
-        folder = ((st.get("photo_post") or {}).get("folder") or (st.get("checkin") or {}).get("folder") or "").strip()
+        folder = ((st.get("checkin") or {}).get("folder") or (st.get("photo_post") or {}).get("folder") or "").strip()
         if not folder:
-            folder = os.path.join(DATA_DIR, "photos")      # folder set nahi — default folder (muft photos khud aayengi)
+            folder = default_photo_dir()        # folder set nahi — Downloads\\USA (muft photos khud aayengi)
         log(T(f"[{acc['name']}] New ID tasks...", f"[{acc['name']}] Nayi ID ke kaam..."))
-        steps = [("check-in + photo", lambda: bot.act_checkin_post(photo_folder=folder, with_photo=bool(folder), do_checkin=True)),
+        steps = [("photo check-in", lambda: (bot.act_checkin_post(photo_folder=folder, with_photo=bool(folder), do_checkin=True)
+                                                  and getattr(bot, "_last_post_photo", False))),
                  ("check-in", lambda: bot.act_checkin_post(do_checkin=True, with_photo=False)),
-                 ("add friends (group members, boys)", lambda: bot.act_add_friends_group_members(4))]
+                 ("friend requests", lambda: bot.act_add_friends_new_id(4))]
+        missed = []
         for name, fn in steps:
             if self.stop_flag.is_set():
-                break
+                missed.append(name + " (stopped)"); continue
             try:
                 ok = fn()
-                add_id_history(acc["id"], f"New ID: {name}", "" if ok is not False else "not done")
+                if ok is False or ok == 0:
+                    missed.append(name)
             except Exception as e:
-                add_id_history(acc["id"], f"New ID: {name} failed", str(e)[:120])
+                missed.append(f"{name}: {str(e)[:60]}")
             time.sleep(random.uniform(20, 45))         # insaan ki tarah kaamon ke beech waqfa
+        if missed:
+            add_id_history(acc["id"], "Error", "Not done: " + ", ".join(missed))
+            log(T(f"[{acc['name']}] New ID: not done — {', '.join(missed)}", f"[{acc['name']}] New ID: nahi hua — {', '.join(missed)}"))
+        else:
+            add_id_history(acc["id"], "All done")
+            log(T(f"[{acc['name']}] New ID: ALL DONE ✔ (photo check-in, check-in, friend requests)",
+                  f"[{acc['name']}] New ID: ALL DONE ✔"))
 
     def _run_login_pool(self, accs, limit, detect):
         log = lambda m: self.log_q.put(m)
@@ -12552,9 +12758,26 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                     pass
                 try:
                     bot.detect_profile_info()
+                except Exception:
+                    pass
+                a2 = get_account(acc["id"]) or {}
+                if (a2.get("_noname") or not str(a2.get("name", "")).strip() or not a2.get("uid")) and not self.stop_flag.is_set():
+                    # naam / UID nahi mila — isi browser mein dobara (ID dobara chalani na pare)
+                    log(T(f"[{acc['name']}] Name/UID missing — reading the profile again...",
+                          f"[{acc['name']}] Naam/UID nahi mila — profile dobara parh raha hoon..."))
+                    try:
+                        _u = bot._fb_uid()
+                        if _u and not a2.get("uid"):
+                            update_account(acc["id"], uid=_u)
+                        time.sleep(random.uniform(3, 5))
+                        bot.detect_profile_info()
+                    except Exception:
+                        pass
+                try:
                     bot.check_primary_location()
                 except Exception:
                     pass
+                self.after(0, self._refresh_all_panels)
             if detect and not self.stop_flag.is_set():
                 pages = bot.detect_pages()
                 if pages:
@@ -12861,7 +13084,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         tbl.body.bind("<Button-1>", lambda e: active["save"] and active["save"](), add="+")
         tbl.head.bind("<Button-1>", lambda e: active["save"] and active["save"](), add="+")
         # window bari/chhoti karte hi table saath saath phaile
-        tbl.body.bind("<Configure>", lambda e: tbl.rows and tbl.set_rows(tbl.rows), add="+")
+        tbl.body.bind("<Configure>", lambda e: tbl.rows and _debounce(tbl.body, lambda: tbl.set_rows(tbl.rows)), add="+")
         draw()
         # khulte hi: No. se 2FA tak poora nazar aaye, aur ~14 IDs
         try:
@@ -13084,34 +13307,12 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         ttk.Button(win, text="OK", command=ok).pack(pady=10)
 
     def _open_browser_for(self, acc, url=None):
-        """Is ID ka browser kholo (login + khula chhor do, aap khud kaam kar sakte ho)."""
-        def work():
-            log = lambda m: self.log_q.put(m)
-            if not ensure_runtime(log=log):
-                return
-            bot = Automation(log=log, headless=False, browser_cfg=load_settings())
-            self._acc_bots = getattr(self, "_acc_bots", {})
-            self._acc_bots[acc["id"]] = bot
-            try:
-                bot.start(acc)
-                ok = bot.login(wait_for_2fa_callback=self._wait_2fa)
-                self.after(0, lambda: self._set_status_all(acc["id"], "Live" if ok else (bot.account_state() or "Not login")))
-                if ok and url:
-                    try:
-                        bot._goto(url)
-                    except Exception:
-                        pass
-                log(T(f"[{acc['name']}] Browser is open — close the window when done.",
-                      f"[{acc['name']}] Browser khula hai — kaam ke baad window band kar dein."))
-                while bot.context and bot.context.pages and not getattr(bot, "_close_req", False):
-                    time.sleep(2)
-            except Exception as e:
-                log(f"[{acc['name']}] {e}")
-            finally:
-                bot.stop()
-                if self._acc_bots.get(acc["id"]) is bot:
-                    self._acc_bots.pop(acc["id"], None)
-        threading.Thread(target=work, daemon=True).start()
+        """'Open Facebook ID in browser': Facebook kholo — bot KHUD login nahi karta (pehle se login ho to logged in khulti hai)."""
+        return self._open_browser_manual2(acc, go_fb=True, url=url)
+
+    def _open_browser_blank(self, acc):
+        """'Open browser': sirf is ID ka browser (profile + VPN), Facebook nahi khulta — aap jo chahein kholein."""
+        return self._open_browser_manual2(acc, go_fb=False)
 
     def _close_browsers_for(self, accs):
         n = 0
@@ -13681,7 +13882,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         """(neeche) — browser_cfg mein _manual_open=True: non-US IP par sirf Facebook band, baqi sites chalengi."""
         return self._open_browser_manual2(acc)
 
-    def _open_browser_manual2(self, acc):
+    def _open_browser_manual2(self, acc, go_fb=False, url=None):
         """Is ID ka FB Browser (apni profile + proxy/VPN + fingerprint) kholo, bot login NAHI karega.
         Aap khud login karein; login hote hi bot UID save karke ID 'Live' kar dega."""
         if getattr(self, "_show_br_var", None) is not None and not self._show_br_var.get():
@@ -13694,17 +13895,23 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 return
             cfg_m = dict(load_settings()); cfg_m["_manual_open"] = True
             bot = Automation(log=log, headless=False, browser_cfg=cfg_m)
+            self._acc_bots = getattr(self, "_acc_bots", {})
+            self._acc_bots[acc["id"]] = bot
             try:
                 bot.start(acc)
-                try:        # khaali tab — aap jo chahein kholein (Facebook bhi)
-                    if "facebook.com" in (bot.page.url or "") or "ip" in (bot.page.url or ""):
-                        bot.page.goto("about:blank")
+                try:
+                    if go_fb:       # Facebook kholo — login khud NAHI (pehle se login ho to logged in khulegi)
+                        bot.page.goto(url or FB_HOME, wait_until="domcontentloaded")
+                    elif "facebook.com" in (bot.page.url or "") or "ip" in (bot.page.url or ""):
+                        bot.page.goto("about:blank")      # khaali tab — aap jo chahein kholein
                 except Exception:
                     pass
-                log(T(f"[{acc['name']}] Browser open — log in yourself. I'll save it when you're in. Close the window when done.",
-                      f"[{acc['name']}] Browser khul gaya — khud login karein. Login hote hi main save kar dunga. Kaam ke baad window band kar dein."))
+                log(T(f"[{acc['name']}] Browser open — the app will NOT log in by itself. Log in yourself if needed; "
+                      f"I'll save it when you're in. Close the window when done.",
+                      f"[{acc['name']}] Browser khul gaya — app khud login nahi karega. Zaroorat ho to khud login karein; "
+                      f"login hote hi main save kar dunga. Kaam ke baad window band kar dein."))
                 marked = False
-                while bot.context and bot.context.pages:
+                while bot.context and bot.context.pages and not getattr(bot, "_close_req", False):
                     time.sleep(4)
                     if not marked:
                         try:
@@ -13727,6 +13934,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 log(f"[{acc['name']}] {e}")
             finally:
                 bot.stop()
+                if getattr(self, "_acc_bots", {}).get(acc["id"]) is bot:
+                    self._acc_bots.pop(acc["id"], None)
         threading.Thread(target=work, daemon=True).start()
 
     def _account_manager(self):
@@ -13887,8 +14096,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             sm.add_command(label=T("None", "Koi nahi"), command=lambda: set_tick(list(ticked), False))
             m.add_cascade(label="✔  " + T("Select…", "Select…"), menu=sm)
             m.add_separator()
-            m.add_command(label="🌐  " + T("Open in Browser", "Browser mein kholo"),
+            m.add_command(label="🌐  " + T("Open Facebook ID in browser", "Facebook ID browser mein kholo"),
                           command=lambda: [self._open_browser_for(a) for a in sel_accounts()[:5] if not a.get("empty")])
+            m.add_command(label="🧭  " + T("Open browser (no Facebook)", "Sirf browser kholo"),
+                          command=lambda: [self._open_browser_blank(a) for a in sel_accounts()[:5] if not a.get("empty")])
             m.add_command(label="▶  " + T("Login", "Login"), command=login)
             m.add_command(label="✎  Edit", command=lambda: self._edit_popup(None, sel_accounts()))
             cm = tk.Menu(m, tearoff=0, font=F)
@@ -14049,55 +14260,110 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                              lambda page, rec: (page, rec["time"], rec.get("video", ""), rec.get("status", ""), rec.get("issue", "")))
 
     def _show_id_history(self):
-        """ID History — Logs jaisi lines wali table: har ID ki haalat, nateeja aur issue (12 ghante wala time)."""
-        accs = {a["id"]: a for a in load_accounts()}
-        data = all_id_history()
+        """ID History — Pages ke Logs jaisi: upar run chunein (Latest run / pichle runs), har ID ki ek line,
+        Result = OK / All done / Error (+ wajah). Right-click: Login again, Open browser, Select / Unselect."""
+        import datetime as _dt
 
         def t12(t):
             try:
-                import datetime as _dt
                 d0 = _dt.datetime.strptime(str(t)[:19], "%Y-%m-%d %H:%M:%S")
                 return d0.strftime("%Y-%m-%d  %I:%M %p")
             except Exception:
                 return str(t)
-        cols = [("no", "No."), ("t", "Time"), ("id", "ID"), ("ev", "Result"), ("issue", "Issue"), ("ip", "IP Location"),
-                ("pl", "Primary Location"), ("cr", "Creation Date"), ("st", "Status"), ("vpn", "VPN"), ("gr", "Group"),
-                ("co", "Country"), ("dob", "DOB"), ("ge", "Gender")]
-        recs = []
-        for k, lst in data.items():
-            a = accs.get(k, {})
-            for r in lst:
-                recs.append((str(r.get("time", "")), k, a, r))
-        recs.sort(key=lambda x: x[0], reverse=True)          # naya upar
-        rows, out, keymap = [], [], {}
-        for i, (t, k, a, r) in enumerate(recs, 1):
-            g = lambda key, akey=None: r.get(key) or a.get(akey or key, "") or ""
-            who = r.get("name") or ("" if a.get("_noname") else a.get("name", "")) or r.get("email") or a.get("email") or k
-            ev = str(r.get("event", "")) + (f"  ×{r['count']}" if int(r.get("count", 1)) > 1 else "")
-            ii = a.get("ip_info") or {}
-            ipt = r.get("ip") or ", ".join(x for x in (ii.get("city", ""), ii.get("countryCode", "")) if x)
-            vals = [i, t12(t), who, ev, r.get("issue", ""), ipt or "-", g("primary_loc"), g("created"), g("status"),
-                    r.get("vpn", ""), g("group"), g("country"), g("dob"), g("gender")]
-            evl = ev.lower()
-            tag = "ok" if " ok" in f" {evl}" else ("fail" if ("fail" in evl or "error" in evl or "suspend" in evl
-                                                              or "checkpoint" in evl) else "ok")
-            out.append((f"h{i}", vals, tag)); rows.append(vals); keymap[f"h{i}"] = k
+        cols = [("no", "No."), ("t", "Time"), ("id", "ID"), ("ev", "Result"), ("issue", "Issue"), ("uid", "UID"),
+                ("ip", "IP Location"), ("pl", "Primary Location"), ("cr", "Creation Date"), ("st", "Status"),
+                ("vpn", "VPN"), ("gr", "Group"), ("co", "Country"), ("dob", "DOB"), ("ge", "Gender")]
+        OLD = T("Old history (before runs)", "Purani history")
+        ALL = T("All runs", "Saare runs")
+        LATEST = T("Latest run", "Latest run")
         win = tk.Toplevel(self); win.title("ID History"); win.configure(bg="#1e2229")
         try:
             win.geometry("1500x700+40+40")
         except Exception:
             pass
-        tk.Label(win, text="  🪪  ID History", bg="#14171c", fg="#f5c518", font=("Segoe UI", 16, "bold"), anchor="w").pack(fill="x", ipady=6)
+        hdr = tk.Frame(win, bg="#14171c"); hdr.pack(fill="x")
+        tk.Label(hdr, text="  🪪  ID History", bg="#14171c", fg="#f5c518", font=("Segoe UI", 16, "bold"),
+                 anchor="w").pack(side="left", ipady=6)
+        runv = tk.StringVar(value=LATEST)
+        cb = ttk.Combobox(hdr, textvariable=runv, state="readonly", width=34, font=("Segoe UI", 11))
+        cb.pack(side="left", padx=14)
+        cntl = tk.Label(hdr, text="", bg="#14171c", fg="#cfd6e4", font=("Segoe UI", 11)); cntl.pack(side="left", padx=6)
+        ttk.Button(hdr, text="⟳", width=3, command=lambda: load()).pack(side="left")
         tf = tk.Frame(win, bg="#1e2229"); tf.pack(fill="both", expand=True, padx=10, pady=8)
-        tbl = LVTable(tf, cols, checkbox=False, select=True, align="center", font_size=11, row_scale=1.9,
-                      widths={"no": 50, "t": 175, "id": 190, "ev": 220, "issue": 260, "ip": 150, "pl": 160, "cr": 130,
-                              "st": 100, "vpn": 90, "gr": 100, "co": 120, "dob": 110, "ge": 80},
-                      fixed=("no", "t", "id", "ev", "issue", "ip", "pl", "cr", "st", "vpn", "gr", "co", "dob", "ge"))
+        tbl = LVTable(tf, cols, checkbox=True, select=True, align="center", font_size=11, row_scale=1.9,
+                      widths={"no": 50, "t": 175, "id": 190, "ev": 110, "issue": 300, "uid": 160, "ip": 150, "pl": 160,
+                              "cr": 130, "st": 100, "vpn": 90, "gr": 100, "co": 120, "dob": 110, "ge": 80},
+                      fixed=tuple(k for k, _ in cols))
         tbl.pack(fill="both", expand=True)
-        tbl.set_rows(out)
+        st_ = {"out": [], "rows": [], "keymap": {}}
+
+        def load(*_):
+            accs = {a["id"]: a for a in load_accounts()}
+            data = all_id_history()
+            runs = {}
+            for lst in data.values():
+                for r in lst:
+                    if r.get("run"):
+                        runs[r["run"]] = r.get("run_label") or r["run"]
+            order = sorted(runs, reverse=True)
+            vals = [LATEST] + [runs[k] for k in order] + [OLD, ALL]
+            cb["values"] = vals
+            pick = runv.get()
+            if pick not in vals:
+                pick = LATEST; runv.set(LATEST)
+            if pick == LATEST:
+                want = order[0] if order else None
+            elif pick == OLD:
+                want = ""
+            elif pick == ALL:
+                want = "*"
+            else:
+                want = next((k for k in order if runs[k] == pick), None)
+            recs = []
+            for k, lst in data.items():
+                for r in lst:
+                    rr = r.get("run", "")
+                    if want == "*" or rr == want:
+                        recs.append((str(r.get("time", "")), k, accs.get(k, {}), r))
+            recs.sort(key=lambda x: x[0], reverse=True)
+            out, rows, keymap = [], [], {}
+            for i, (t, k, a, r) in enumerate(recs, 1):
+                g = lambda key, akey=None: r.get(key) or a.get(akey or key, "") or ""
+                who = r.get("name") or ("" if a.get("_noname") else a.get("name", "")) or r.get("email") or a.get("email") or k
+                if r.get("result"):
+                    ev = r["result"]
+                else:                                   # purani line — jaisi thi
+                    ev = str(r.get("event", "")) + (f"  ×{r['count']}" if int(r.get("count", 1)) > 1 else "")
+                ii = a.get("ip_info") or {}
+                ipt = r.get("ip") or ", ".join(x for x in (ii.get("city", ""), ii.get("countryCode", "")) if x)
+                v = [i, t12(t), who, ev, r.get("issue", ""), g("uid"), ipt or "-", g("primary_loc"), g("created"),
+                     g("status"), r.get("vpn", ""), g("group"), g("country"), g("dob"), g("gender")]
+                evl = ev.lower()
+                tag = "fail" if (evl.startswith("error") or (" ok" not in f" {evl}" and "done" not in evl and any(
+                    w in evl for w in ("fail", "error", "suspend", "checkpoint")))) else ("mon" if ev == "All done" else "ok")
+                key = f"h{i}"
+                out.append((key, v, tag)); rows.append(v); keymap[key] = k
+            st_.update(out=out, rows=rows, keymap=keymap)
+            tbl.checked.clear(); tbl.selected.clear()
+            tbl.set_rows(out)
+            ok = sum(1 for _, _, tg in out if tg != "fail")
+            cntl.config(text=T(f"{len(out)} ID(s)  ·  ✔ {ok}  ✖ {len(out) - ok}", f"{len(out)} IDs  ·  ✔ {ok}  ✖ {len(out) - ok}"))
+        cb.bind("<<ComboboxSelected>>", load)
+
+        def picked():
+            keys = set(tbl.checked) or set(tbl.selected)
+            ids = []
+            for kk in keys:
+                i = st_["keymap"].get(kk)
+                if i and i not in ids:
+                    ids.append(i)
+            return ids
+
+        def accs_of(ids):
+            return [x for x in load_accounts() if x["id"] in ids and not x.get("empty")]
 
         def relogin(ids):
-            accs2 = [x for x in load_accounts() if x["id"] in ids and not x.get("empty")]
+            accs2 = accs_of(ids)
             if not accs2:
                 return
             try:
@@ -14107,15 +14373,29 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             self.log_q.put(T(f"[ID History] Logging in again: {len(accs2)} ID(s)", f"[ID History] Dobara login: {len(accs2)} IDs"))
             self._start_login_job(accs2, n, bool(self.login_detect.get()))
 
+        def tick(keys, on):
+            for kk in keys:
+                (tbl.checked.add if on else tbl.checked.discard)(kk)
+            tbl._draw()
+
         def hmenu(row, e):
-            if row[0] not in tbl.selected:
+            if row[0] not in tbl.selected and row[0] not in tbl.checked:
                 tbl._sel_set([row[0]])
-            ids = {keymap[x] for x in tbl.selected if x in keymap}
+            ids = picked()
+            here = set(tbl.selected) | {row[0]}
             m = tk.Menu(win, tearoff=0, font=("Segoe UI", 11))
             m.add_command(label="▶  " + T(f"Login again ({len(ids)} ID)", f"Dobara login ({len(ids)} ID)"), command=lambda: relogin(ids))
-            m.add_command(label="✔  " + T("Select all failed", "Sab failed select"),
-                          command=lambda: tbl._sel_set([key for key, v, tg in out if tg == "fail"]))
-            m.add_command(label="✔  " + T("Select all", "Sab select"), command=lambda: tbl._sel_set([key for key, _, _ in out]))
+            m.add_command(label="🧭  " + T("Open browser (log in yourself)", "Browser kholo (khud login)"),
+                          command=lambda: [self._open_browser_blank(a) for a in accs_of(ids)[:5]])
+            m.add_command(label="🌐  " + T("Open Facebook ID in browser", "Facebook ID browser mein kholo"),
+                          command=lambda: [self._open_browser_for(a) for a in accs_of(ids)[:5]])
+            m.add_separator()
+            m.add_command(label="✔  Select", command=lambda: tick(here, True))
+            m.add_command(label="☐  Unselect", command=lambda: tick(here, False))
+            m.add_command(label="✔✔  " + T("Select all failed", "Sab failed select"),
+                          command=lambda: tick([k for k, v, tg in st_["out"] if tg == "fail"], True))
+            m.add_command(label="✔✔  " + T("Select all", "Sab select"), command=lambda: tick([k for k, _, _ in st_["out"]], True))
+            m.add_command(label="☐☐  " + T("Unselect all", "Sab unselect"), command=lambda: (tbl.checked.clear(), tbl._draw()))
             try:
                 m.tk_popup(e.x_root, e.y_root)
             finally:
@@ -14123,10 +14403,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         tbl.on_menu = hmenu
         bar = tk.Frame(win, bg="#1e2229"); bar.pack(fill="x", pady=6)
         ttk.Button(bar, text=T("Export CSV", "CSV export"),
-                   command=lambda: self._export_csv([h for _, h in cols], rows, "ID History")).pack(side="left", padx=10)
-        tk.Label(bar, text=T(f"{len(rows)} record(s)", f"{len(rows)} records"), bg="#1e2229", fg="#cfd6e4",
-                 font=("Segoe UI", 11)).pack(side="left", padx=10)
+                   command=lambda: self._export_csv([h for _, h in cols], st_["rows"], "ID History")).pack(side="left", padx=10)
         ttk.Button(bar, text="Close", command=win.destroy).pack(side="right", padx=10)
+        load()
 
     def _history_window(self, title, data, cols, rowfn):
         win = tk.Toplevel(self); win.title(title); win.geometry("820x440")
@@ -14356,6 +14635,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
     def _start_post_batch_now(self, accounts, only_pages=None, parent_batch=None, kind=None, per_page=None,
                               quiet=False, prefix=None):
+        id_hist_new_run("Posting")
         kind = kind or self.post_kind.get()
         cfg = {
             "interval": self.p_interval.seconds(),
@@ -14532,7 +14812,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._ck_on = tk.IntVar(value=1 if ck.get("on") else 0)
         self._ck_photo = tk.IntVar(value=1 if ck.get("photo") else 0)
         self._ck_cap = tk.StringVar(value=ck.get("caption", ""))
-        self._ck_folder = tk.StringVar(value=ck.get("folder", ""))
+        self._ck_folder = tk.StringVar(value=ck.get("folder", "") or default_photo_dir())
         def dots(parent, var, kind="dir"):
             def pick():
                 if kind == "dir":
@@ -14541,6 +14821,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                     v = filedialog.askopenfilename(filetypes=[("Text", "*.txt"), ("All", "*.*")])
                 if v:
                     var.set(v)
+                    try:            # chuna hua folder foran save — dobara chunna na pare
+                        save_active_settings(self._collect_active_settings())
+                    except Exception:
+                        pass
             tk.Button(parent, text="...", command=pick, bg="#1667d9", fg="white", relief="flat",
                       font=("Segoe UI", 10, "bold"), padx=5, cursor="hand2").pack(side="left", padx=2)
 
@@ -14654,6 +14938,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         limit = self._iv(self.active_threads.get()) or 1
         self.stop_flag.clear()
         self.log_q.put(T(f"=== ACTIVE START: {len(ready)} IDs, threads {limit} ===", f"=== ACTIVE START: {len(ready)} IDs, threads {limit} ==="))
+        id_hist_new_run("Active")
         mgr = threading.Thread(target=self._run_active_pool, args=(ready, s, limit), daemon=True)
         mgr.start(); self.workers.append(mgr)
 
@@ -15682,7 +15967,7 @@ downloads and replaces itself, then restarts. No manual download needed.
             except Exception as e:
                 self.log_q.put(f"[Backup] {e}")
                 if not quiet:
-                    self.after(0, lambda: messagebox.showerror("Backup", str(e)))
+                    self.after(0, lambda m=str(e): messagebox.showerror("Backup", m))
         threading.Thread(target=work, daemon=True).start()
 
     def _restore_now(self):
@@ -15992,6 +16277,7 @@ downloads and replaces itself, then restarts. No manual download needed.
         s = load_active_settings() or self._collect_active_settings()
         self.stop_flag.clear()
         log(T(f"=== DAILY ACTIVE START: {len(ready)} IDs ===", f"=== DAILY ACTIVE START: {len(ready)} IDs ==="))
+        id_hist_new_run("Active")
         mgr = threading.Thread(target=self._run_active_pool, args=(ready, s, threads), daemon=True)
         mgr.start(); self.workers.append(mgr)
 
@@ -16534,6 +16820,7 @@ downloads and replaces itself, then restarts. No manual download needed.
             return {"ok": False, "msg": "no IDs"}
         s = load_active_settings() or {}
         self.stop_flag.clear()
+        id_hist_new_run("Active")
         mgr = threading.Thread(target=self._run_active_pool, args=(accs, s, max(1, threads)), daemon=True)
         mgr.start(); self.workers.append(mgr)
         return {"ok": True, "count": len(accs)}
