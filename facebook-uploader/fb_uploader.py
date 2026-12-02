@@ -562,13 +562,18 @@ def add_account(name, email, password, page_name, proxy="", ix_profile="", folde
     return acc_id
 
 
+_ACC_LOCK = threading.RLock()
+
+
 def update_account(acc_id, **fields):
-    """Account ke kuch fields update karo (baqi waise hi)."""
-    accounts = load_accounts()
-    for a in accounts:
-        if a.get("id") == acc_id:
-            a.update(fields)
-    save_accounts(accounts)
+    """Account ke kuch fields update karo (baqi waise hi). Lock: kai browsers ek saath likhein to
+    kisi ka likha gum na ho (pehle IP location isi wajah se kabhi kabhi nahi badalta tha)."""
+    with _ACC_LOCK:
+        accounts = load_accounts()
+        for a in accounts:
+            if a.get("id") == acc_id:
+                a.update(fields)
+        save_accounts(accounts)
 
 
 def get_account(acc_id):
@@ -1371,6 +1376,10 @@ def fb_browser_launch(pw, account, cfg, headless=False, log=print):
         if info.get("status") == "success":
             ip_ok = True
             update_account(acc["id"], ip_info=info, last_ip=info.get("query"))
+            try:     # Accounts / Account Manager ka "IP location" foran badle
+                APP_INSTANCE.after(0, APP_INSTANCE._refresh_all_panels)
+            except Exception:
+                pass
             log(T(f"[{acc['name']}] CHECK IP: {info.get('query')} — {info.get('city')}, {info.get('regionName')}, "
                   f"{info.get('country')} ({info.get('isp', '')})",
                   f"[{acc['name']}] CHECK IP: {info.get('query')} — {info.get('city')}, {info.get('regionName')}, "
