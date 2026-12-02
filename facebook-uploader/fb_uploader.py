@@ -7864,7 +7864,10 @@ class AccountPanel:
         def _edit_targets():
             ids = set(self.checked) | set(self.tree.selection()) | {row}
             return [x for x in load_accounts() if x["id"] in ids]
+        m.add_command(label="✔  Select", command=lambda: (self.checked.update(self._sel_rows(row)), self.refresh()))
+        m.add_command(label="☐  Unselect", command=lambda: ([self.checked.discard(x) for x in self._sel_rows(row)], self.refresh()))
         m.add_command(label="✎  " + T("Edit", "Edit"), command=lambda: app._edit_popup(a, _edit_targets()))
+        _ms_pos = m.index("end") + 1          # Multiple select yahan (5wen number) aayega
         _tl = wg_list()
         if _tl:
             vm = tk.Menu(m, tearoff=0)
@@ -7879,8 +7882,6 @@ class AccountPanel:
             vm.add_command(label=T("No VPN (remove)", "VPN hatao"), command=lambda: app._wg_give("", _edit_targets()))
             m.add_cascade(label="🛡  " + T("VPN tunnel (city)", "VPN tunnel (city)"), menu=vm)
         m.add_separator()
-        m.add_command(label="✔  Select", command=lambda: (self.checked.update(self._sel_rows(row)), self.refresh()))
-        m.add_command(label="☐  Unselect", command=lambda: ([self.checked.discard(x) for x in self._sel_rows(row)], self.refresh()))
 
         def sel_to():
             ids = [i for i in self.tree.get_children()]
@@ -7904,8 +7905,8 @@ class AccountPanel:
         for lab, fn in groups:
             ms.add_command(label=lab, command=lambda f=fn: bulk(f, True))
             mu.add_command(label=lab, command=lambda f=fn: bulk(f, False))
-        m.add_cascade(label="✔✔  " + T("Multiple select", "Multiple select"), menu=ms)
-        m.add_cascade(label="☐☐  " + T("Multiple unselect", "Multiple unselect"), menu=mu)
+        m.insert_cascade(_ms_pos, label="✔✔  " + T("Multiple select", "Multiple select"), menu=ms)
+        m.insert_cascade(_ms_pos + 1, label="☐☐  " + T("Multiple unselect", "Multiple unselect"), menu=mu)
         m.add_separator()
         mi = mk(m)
         mi.add_command(label=T("Export → Text file (.txt)", "Export → Text file (.txt)"), command=lambda: app._acc_export(targets(), "txt"))
@@ -12358,12 +12359,16 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         tf = tk.Frame(w, bg="#23272f"); tf.pack(fill="both", expand=True, padx=10, pady=(6, 4))
         ekeys = ["no", "browser", "uid", "email", "password", "twofa"]
         tbl = LVTable(tf, [("no", "No."), ("browser", "PRO"), ("uid", "UID"), ("email", "Email"), ("password", "Pass"),
-                           ("twofa", "2FA")], checkbox=False, select=True, align="w", font_size=12, row_scale=2.3,
-                      widths={"no": 56, "browser": 60, "uid": 175, "email": 270, "password": 175, "twofa": 270},
+                           ("twofa", "2FA")], checkbox=False, select=True, align="w", font_size=11, row_scale=1.75,
+                      widths={"no": 52, "browser": 56, "uid": 165, "email": 250, "password": 165, "twofa": 260},
                       fixed=("no", "browser", "uid"), on_select=upd_status)
         tbl.pack(fill="both", expand=True)
 
+        active = {"save": None}
+
         def edit(row, key, e=None):
+            if active["save"]:
+                active["save"]()
             if not key or key == "no":
                 return
             i = int(row[0][1:]); r = rows[i]
@@ -12371,10 +12376,19 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             var = tk.StringVar(value=r[key])
             ent = tk.Entry(tbl.body, textvariable=var, font=("Segoe UI", 12))
             def save(_e=None):
+                if active["save"] is not save:
+                    return
+                active["save"] = None
                 if var.get().strip() != r[key]:
                     r[key] = var.get().strip(); r["dirty"] = True
-                ent.destroy(); draw()
-            ent.bind("<Return>", save); ent.bind("<FocusOut>", save); ent.bind("<Escape>", lambda _e: ent.destroy())
+                try:
+                    ent.destroy()
+                except Exception:
+                    pass
+                draw()
+            active["save"] = save
+            ent.bind("<Return>", save); ent.bind("<FocusOut>", save)
+            ent.bind("<Escape>", lambda _e: (active.update(save=None), ent.destroy()))
             ent.place(x=x, y=y, width=cw, height=chh); ent.focus_set(); ent.select_range(0, "end")
         tbl.on_double = edit
 
@@ -12407,8 +12421,22 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         status.pack(fill="x", padx=12, pady=(0, 8))
         w.bind("<Control-v>", do_paste); w.bind("<Control-V>", do_paste)
         w.bind("<Control-a>", lambda e: (tbl._sel_set([f"r{i}" for i in range(len(rows))]), "break")[1])
-        w.bind("<Configure>", lambda e: (e.widget is w) and w.after_idle(draw))
+        # kahin aur click -> khula edit khana band + save
+        tbl.body.bind("<Button-1>", lambda e: active["save"] and active["save"](), add="+")
+        tbl.head.bind("<Button-1>", lambda e: active["save"] and active["save"](), add="+")
+        # window bari/chhoti karte hi table saath saath phaile
+        tbl.body.bind("<Configure>", lambda e: tbl.rows and tbl.set_rows(tbl.rows), add="+")
         draw()
+        # khulte hi: No. se 2FA tak poora nazar aaye, aur ~14 IDs
+        try:
+            w.update_idletasks()
+            _sc = max(1.0, tbl.f.measure("0000000000") / 85.0)
+            ww = int(sum(tbl.fixed_w.values()) * _sc) + 60       # sirf zaroorat jitni chaurai
+            hh = tbl.hh + tbl.rh * 14 + tb.winfo_reqheight() + 150
+            sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
+            w.geometry(f"{min(ww, sw - 40)}x{min(hh, sh - 80)}+{max(10, (sw - ww) // 2)}+40")
+        except Exception:
+            pass
 
     def _auto_row(self, parent, label):
         """Sirf dikhane ke liye — bot khud bharta hai."""
