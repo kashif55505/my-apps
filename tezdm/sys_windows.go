@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -210,7 +211,26 @@ func openURL(u string) {
 	}
 }
 
-func openFile(p string) error { return shellOpen(p) }
+// errNoProgram: nothing on this PC can open the type, so the file was shown in its folder
+var errNoProgram = errors.New("no program")
+
+// openFile opens a file like a double-click. Windows may show a window and wait for the
+// user (the "Open with" list, or the administrator question for an installer); only an
+// answer that comes back quickly is an error, otherwise Windows is busy asking the user.
+func openFile(p string) error {
+	res := make(chan error, 1)
+	go func() { res <- shellOpen(p) }()
+	select {
+	case err := <-res:
+		if err != nil && strings.Contains(err.Error(), "no program") {
+			showInFolder(p) // at least show the file, selected in its folder
+			return errNoProgram
+		}
+		return err
+	case <-time.After(4 * time.Second):
+		return nil // a window is open and waiting for the user
+	}
+}
 
 // Explorer needs the exact text /select,"path" (Go's own quoting breaks it for some names)
 func showInFolder(p string) {

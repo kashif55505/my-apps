@@ -121,7 +121,10 @@ async function act(action, ids) {
     const msg = `Remove ${ids.length} download(s) from the list?` + (action === "deletefile" ? "\nThe file will also be deleted from disk!" : "");
     if (!confirm(msg)) return;
   }
-  await api("/api/action", { ids, action }).catch(e => alert(e.message));
+  try {
+    const r = await api("/api/action", { ids, action });
+    if (r && r.info) alert(r.info);
+  } catch (e) { alert(e.message); }
   refresh();
 }
 document.querySelectorAll("[data-act]").forEach(el => el.addEventListener("click", () => { hideMenu(); act(el.dataset.act); }));

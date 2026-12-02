@@ -5,6 +5,7 @@ package main
 // Linux/Mac: for testing only
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,12 +30,15 @@ func openAppWindow(url string, w, h int) { openURL(url) }
 func openInChrome(url string)            { openURL(url) }
 func openURL(u string)                   { exec.Command("xdg-open", u).Start() }
 func openFile(p string) error            { openURL(p); return nil }
-func showInFolder(p string)              { openURL(filepath.Dir(p)) }
-func openFolder(p string)                { os.MkdirAll(p, 0o755); openURL(p) }
-func getAutostart() bool                 { return false }
-func setAutostart(on bool)               {}
-func setClipboard(s string)              {}
-func drives() []string                   { return []string{"/"} }
+
+var errNoProgram = errors.New("no program")
+
+func showInFolder(p string) { openURL(filepath.Dir(p)) }
+func openFolder(p string)   { os.MkdirAll(p, 0o755); openURL(p) }
+func getAutostart() bool    { return false }
+func setAutostart(on bool)  {}
+func setClipboard(s string) {}
+func drives() []string      { return []string{"/"} }
 
 func killTree(cmd *exec.Cmd) error {
 	if cmd.Process == nil {

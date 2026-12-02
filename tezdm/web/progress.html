@@ -145,7 +145,11 @@
     window.close();
   };
   $("#open").onclick = async () => {
-    try { await api("/api/action", { ids: [id], action: "open" }); window.close(); }
+    try {
+      const r = await api("/api/action", { ids: [id], action: "open" });
+      if (r && r.info) alert(r.info);
+      window.close();
+    }
     catch (e) { alert(e.message); }
   };
   $("#folder").onclick = async () => {
