@@ -403,6 +403,13 @@ def save_accounts(accounts):
             seen_empty.add(pr)
         clean.append(a)
     accounts = clean
+    # hamesha PRO number ki tarteeb: 01, 02, 03 … (bina PRO wali IDs aakhir mein, apni tarteeb mein)
+    import re as _re
+
+    def _pk(a):
+        m = _re.fullmatch(r"[Pp]0*(\d+)", str((a or {}).get("profile", "") or "").strip()) if isinstance(a, dict) else None
+        return (0, int(m.group(1))) if m else (1, 0)
+    accounts = sorted(accounts, key=_pk)
     out = []
     for a in accounts:
         if isinstance(a, dict) and a.get("_noname"):
