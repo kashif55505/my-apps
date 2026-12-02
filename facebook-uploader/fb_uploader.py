@@ -288,7 +288,11 @@ def _do_update(log=print):
                             cur = sys.executable
                             bat = os.path.join(cd, "_restart.bat")
                             with open(bat, "w", encoding="utf-8") as f:
-                                f.write("@echo off\r\ntimeout /t 3 /nobreak >nul\r\n")
+                                # purani app poori band hone tak ruko (max ~3 min), phir nayi kholo
+                                f.write("@echo off\r\nset n=0\r\n:w\r\ntimeout /t 2 /nobreak >nul\r\n")
+                                f.write(f'tasklist /FI "PID eq {os.getpid()}" | find "{os.getpid()}" >nul\r\n')
+                                f.write("if not errorlevel 1 (set /a n+=1 & if %n% LSS 90 goto w)\r\n")
+                                f.write("timeout /t 2 /nobreak >nul\r\n")
                                 f.write(f'start "" "{cur}"\r\ndel "%~f0"\r\n')
                             env = {k: v for k, v in os.environ.items()
                                    if not k.upper().startswith(("_MEI", "_PYI", "PYINSTALLER", "DK_"))}
@@ -659,6 +663,16 @@ def _wireproxy_exe(log=print):
     cands.append(os.path.join(bindir, "wireproxy.exe" if os.name == "nt" else "wireproxy"))
     for c in cands:
         if os.path.isfile(c):
+            if getattr(sys, "frozen", False) and c.startswith(getattr(sys, "_MEIPASS", "\0")):
+                # exe ke temp folder se mat chalao (band hote waqt 'Failed to remove temporary directory')
+                try:
+                    os.makedirs(bindir, exist_ok=True)
+                    dst = os.path.join(bindir, "wireproxy.exe")
+                    if not os.path.isfile(dst) or os.path.getsize(dst) != os.path.getsize(c):
+                        shutil.copy2(c, dst)
+                    return dst
+                except Exception:
+                    pass
             return c
     import urllib.request, tarfile, io
     log(T("Downloading tunnel engine (wireproxy, one time)...", "Tunnel engine (wireproxy) download ho raha hai (sirf 1 dafa)..."))
@@ -12661,7 +12675,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 self.log_q.put(T(f"Auto-update: installing {latest}...", f"Auto-update: {latest} lag rahi hai..."))
                 res = do_update(log=lambda m: self.log_q.put(m))
                 if res == "restart_exe":
-                    self.after(0, lambda: (self.destroy(), os._exit(0)))
+                    self.after(0, lambda: (wg_stop_all(), self.destroy(), os._exit(0)))
             except Exception as e:
                 self.log_q.put(f"auto-update: {e}")
         threading.Thread(target=work, daemon=True).start()
@@ -15356,7 +15370,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                 messagebox.showinfo(T("Update", "Update"),
                                     T("Updated! The app will restart.", "Update ho gaya! App dobara khulega."))
                 try:
-                    self.destroy()
+                    wg_stop_all(); self.destroy()
                 except Exception:
                     pass
                 os._exit(0)   # tray/server threads samet poori tarah band (taake exe swap ho sake)
@@ -16261,6 +16275,10 @@ def _single_instance_lock():
 def main():
     # Pehle se chal rahi ho to dubara na khule (tray me kai icon na aayein)
     if sys.platform.startswith("win") and not _single_instance_lock():
+        try:      # doosri copy khulne ki koshish crash nahi — chhote update ka nishan hatao
+            os.remove(os.path.join(DATA_DIR, "code", "starting.flag"))
+        except Exception:
+            pass
         try:
             from ctypes import windll
             # purani window saamne lao
