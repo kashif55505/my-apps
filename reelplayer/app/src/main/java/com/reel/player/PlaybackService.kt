@@ -38,6 +38,43 @@ object PlayerHolder {
 
     fun peek(): ExoPlayer? = player
 
+    // ---------------------------------------------------------------- volume boost (above 100%)
+    // Kept here, with the player, so the boost stays on when the player screen closes and the
+    // sound keeps playing in the background (car, Bluetooth, screen off).
+
+    /** 0 = no boost, 1 = 200%. */
+    var boost = 0f
+        private set
+    private var enhancer: android.media.audiofx.LoudnessEnhancer? = null
+    private var enhancerSession = C.AUDIO_SESSION_ID_UNSET
+
+    fun setBoost(value: Float) {
+        boost = value.coerceIn(0f, 1f)
+        applyBoost()
+    }
+
+    private fun applyBoost() {
+        val p = player ?: return
+        try {
+            val sid = p.audioSessionId
+            if (boost <= 0f) { enhancer?.setEnabled(false); return }
+            if (sid == C.AUDIO_SESSION_ID_UNSET) return
+            if (enhancer == null || enhancerSession != sid) {
+                try { enhancer?.release() } catch (_: Exception) {}
+                enhancer = android.media.audiofx.LoudnessEnhancer(sid)
+                enhancerSession = sid
+            }
+            enhancer?.setTargetGain((boost * 1500).toInt())   // up to +15 dB
+            enhancer?.setEnabled(true)
+        } catch (_: Exception) {}
+    }
+
+    private val boostListener = object : Player.Listener {
+        // A new song or a Bluetooth/car switch can give the player a new sound session: keep the boost on it.
+        override fun onAudioSessionIdChanged(audioSessionId: Int) = applyBoost()
+        override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) applyBoost() }
+    }
+
     fun get(ctx: Context): ExoPlayer = player ?: ExoPlayer.Builder(
         ctx.applicationContext,
         // Use the phone's own decoders first, and the built-in FFmpeg decoders when the phone lacks one.
@@ -64,7 +101,7 @@ object PlayerHolder {
             true
         )
         .build()
-        .also { player = it }
+        .also { player = it; it.addListener(boostListener) }
 
     /** Whether something is loaded and meant to be playing. */
     fun isActive(): Boolean {

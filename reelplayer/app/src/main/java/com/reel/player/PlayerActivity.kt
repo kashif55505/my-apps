@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.media.AudioManager
-import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -132,8 +131,6 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var audio: AudioManager
     private var maxVol = 15
     private var volLevel = 0f            // 0 .. 2*maxVol (above maxVol = boost)
-    private var enhancer: LoudnessEnhancer? = null
-    private var enhancerSession = C.AUDIO_SESSION_ID_UNSET
     private var brightness = -1f
 
     // gesture state
@@ -190,6 +187,8 @@ class PlayerActivity : AppCompatActivity() {
         audio = getSystemService(AUDIO_SERVICE) as AudioManager
         maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         volLevel = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
+        // Show the boost that is already on (e.g. 200%) instead of starting again at 100%.
+        if (volLevel >= maxVol) volLevel = maxVol + PlayerHolder.boost * maxVol
         touchSlop = ViewConfiguration.get(this).scaledTouchSlop * 2
         subSizeIdx = Prefs.getInt(this, "subSize", 1).coerceIn(0, SUB_SIZES.size - 1)
         bgPlay = Prefs.getInt(this, "bgPlay", 0) == 1
@@ -306,8 +305,6 @@ class PlayerActivity : AppCompatActivity() {
         super.onDestroy()
         handler.removeCallbacksAndMessages(null)
         bg.shutdown()
-        try { enhancer?.release() } catch (_: Exception) {}
-        enhancer = null
         if (::player.isInitialized) {
             player.removeListener(listener)
             playerView.player = null
@@ -1084,29 +1081,10 @@ class PlayerActivity : AppCompatActivity() {
         val sys = min(level, maxVol.toFloat()).roundToInt()
         audio.setStreamVolume(AudioManager.STREAM_MUSIC, sys, 0)
         val boost = level - maxVol
-        val fx = if (boost > 0) ensureEnhancer() else enhancer
-        try {
-            if (boost > 0 && fx != null) {
-                fx.setTargetGain((boost / maxVol * 1500).roundToInt()) // up to +15 dB
-                fx.setEnabled(true)
-            } else {
-                fx?.setEnabled(false)
-            }
-        } catch (_: Exception) {}
+        PlayerHolder.setBoost(if (boost > 0) boost / maxVol else 0f)
         val pct = (level / maxVol * 100).roundToInt()
         showHud(if (level <= 0f) R.drawable.ic_volume_off else R.drawable.ic_volume,
             if (boost > 0) "$pct%  BOOST" else "$pct%")
-    }
-
-    private fun ensureEnhancer(): LoudnessEnhancer? {
-        val sid = player.audioSessionId
-        if (sid == C.AUDIO_SESSION_ID_UNSET) return null
-        if (enhancer == null || enhancerSession != sid) {
-            try { enhancer?.release() } catch (_: Exception) {}
-            enhancer = try { LoudnessEnhancer(sid) } catch (_: Exception) { null }
-            enhancerSession = sid
-        }
-        return enhancer
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
