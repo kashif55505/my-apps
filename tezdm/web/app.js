@@ -208,6 +208,11 @@ $("#mHelp").onclick = () => alert("TezDM " + (state.version || "") + "\n\n• Ev
 
 // ----- updates -----
 let firstVersion = null;
+// Opened by TezDM itself right after a self-update
+(() => {
+  const v = new URLSearchParams(location.search).get("updated");
+  if (v) { try { sessionStorage.setItem("tezdmUpdatedTo", v); } catch (e) {} history.replaceState(null, "", "/"); }
+})();
 function renderUpdate() {
   if (firstVersion === null && state.version) firstVersion = state.version;
   if (firstVersion && state.version && state.version !== firstVersion) {

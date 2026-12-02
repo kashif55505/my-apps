@@ -53,6 +53,9 @@ var openWindow = openAppWindow
 
 func (s *Server) openMain() { openWindow(baseURL()+"/", 920, 540) }
 
+// After a self-update: open the window with "TezDM was updated" shown
+func (s *Server) openUpdated() { openWindow(baseURL()+"/?updated="+Version, 920, 540) }
+
 func (s *Server) setupExtension() {
 	setClipboard(extDir())
 	openInChrome("chrome://extensions/")
@@ -168,7 +171,9 @@ func (s *Server) routes() http.Handler {
 		s.mu.Unlock()
 		var views []TaskView
 		for _, t := range s.m.Sorted() {
-			views = append(views, t.View())
+			if !t.Update { // TezDM's own update is shown in the Update dialog, not as a download
+				views = append(views, t.View())
+			}
 		}
 		ts, td := tools.Get()
 		s.m.mu.Lock()
@@ -178,8 +183,9 @@ func (s *Server) routes() http.Handler {
 		}
 		s.m.mu.Unlock()
 		latest, avail := upd.Latest()
+		ust, udetail := upd.statusDetail(s.m)
 		upd.mu.Lock()
-		ust, udetail, cerr := upd.status, upd.detail, upd.checkErr
+		cerr := upd.checkErr
 		var notes string
 		if upd.info != nil {
 			notes = upd.info.Notes
@@ -423,7 +429,6 @@ func (s *Server) routes() http.Handler {
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 
-	// Update: ask Chrome (signed in to GitHub) to download the latest installer
 	// Update: download the newest installer from the public repository and install it
 	api("/api/update/start", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.StartUpdate(r.Context()); err != nil {

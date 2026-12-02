@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -70,7 +71,9 @@ func TestPublicUpdateFlow(t *testing.T) {
 	defer func() { startInstaller = startDetached }()
 	info := &releaseInfo{Version: "99.0.0", URL: srv.URL + "/TezDM_Setup.exe", SHA256: good}
 	oldOpen := openWindow
-	openWindow = func(string, int, int) {} // no browser windows in tests
+	var opened []string
+	var openedMu sync.Mutex
+	openWindow = func(u string, _, _ int) { openedMu.Lock(); opened = append(opened, u); openedMu.Unlock() } // no browser windows in tests
 	defer func() { openWindow = oldOpen }()
 	oldVersion := Version
 	Version = "2.6.3"
@@ -90,8 +93,22 @@ func TestPublicUpdateFlow(t *testing.T) {
 
 	// 1) good installer: verified and started silently
 	uiRequest(t, h, "POST", "/api/update/start", map[string]string{})
-	if st, got := waitUpdate(t, "", started); st != "started" || !strings.HasSuffix(got, "TezDM_Setup_99.0.0.exe /S") {
+	if st, got := waitUpdate(t, "", started); st != "started" || !strings.HasSuffix(got, "TezDM_Setup_99.0.0.exe /S /UPDATE") {
 		t.Fatalf("installer not started: %s %q (%s)", st, got, upd.detail)
+	}
+	// quiet: no download window, and the installer is not listed as a download
+	openedMu.Lock()
+	if len(opened) > 0 {
+		t.Fatalf("update opened windows: %v", opened)
+	}
+	openedMu.Unlock()
+	if st := uiRequest(t, h, "GET", "/api/state", nil); st["tasks"] != nil {
+		t.Fatalf("update shown in the downloads list: %v", st["tasks"])
+	}
+	// after the restart the downloaded installer and its entry are removed
+	cleanupUpdates(s.m)
+	if len(s.m.Sorted()) != 0 || exists(updatesDir()) {
+		t.Fatal("update leftovers not cleaned up")
 	}
 
 	// 2) wrong checksum (damaged or replaced file): never run

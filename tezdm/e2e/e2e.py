@@ -283,6 +283,74 @@ def t_all_types(group):
     return run
 
 
+def procs(pattern):
+    """Running processes whose name matches: [(pid, command line)]"""
+    import subprocess
+    ps = ("Get-CimInstance Win32_Process | Where-Object { $_.Name -like '%s' } | "
+          "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }" % pattern)
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True).stdout
+    return [tuple(l.split("\t", 1)) for l in out.splitlines() if "\t" in l]
+
+
+def ping_ok():
+    try:
+        call("/ping", ext=True)
+        return True
+    except Exception:
+        return False
+
+
+def t_self_update():
+    """The real Update button flow: download, verify, install silently, restart. No setup screens."""
+    import subprocess
+    app = os.path.join(os.environ["LOCALAPPDATA"], "Programs", "TezDM", "TezDM.exe")
+    os.makedirs(os.path.join(SERVE, "upd"), exist_ok=True)
+    inst = os.path.join(SERVE, "upd", "TezDM_Setup.exe")
+    shutil.copy(os.path.join("dist", "TezDM_Setup.exe"), inst)
+    json.dump({"version": "99.0.0", "url": BASE + "upd/TezDM_Setup.exe", "sha256": sha(inst),
+               "size": os.path.getsize(inst), "notes": "e2e"}, open(os.path.join(SERVE, "upd", "version.json"), "w"))
+    # restart TezDM so it reads updates from the local test server
+    subprocess.run(["taskkill", "/f", "/im", "TezDM.exe"], capture_output=True)
+    time.sleep(1)
+    env = dict(os.environ, TEZDM_UPDATE_URL=BASE + "upd/version.json")
+    subprocess.Popen([app, "--minimized"], env=env, creationflags=0x00000008 | 0x00000200)
+    end = time.time() + 30
+    while not ping_ok():
+        assert time.time() < end, "TezDM did not start again"
+        time.sleep(0.5)
+    old_pids = {p for p, _ in procs("TezDM.exe")}
+    old_mtime = os.path.getmtime(app)
+    _, j = call("/api/update/check", {})
+    assert j.get("latest") == "99.0.0" and j.get("updateAvailable"), "update not offered: %s" % j
+    call("/api/update/start", {})
+    seen, listed = set(), False
+    end = time.time() + 180
+    while time.time() < end:
+        try:
+            st = call("/api/state")[1]
+            seen.add((st.get("updateStatus") or "") + ": " + (st.get("updateDetail") or ""))
+            listed = listed or any("TezDM_Setup" in (t.get("name") or "") for t in st["tasks"] or [])
+        except Exception:
+            pass
+        new = [(p, c) for p, c in procs("TezDM.exe") if p not in old_pids]
+        if new and ping_ok():
+            break
+        time.sleep(0.3)
+    else:
+        raise AssertionError("TezDM did not come back after the update; seen: %s; setup processes: %s"
+                             % (sorted(seen), procs("TezDM_Setup*")))
+    assert "--updated" in new[0][1], "new TezDM not started by the update: %s" % new[0][1]
+    assert os.path.getmtime(app) > old_mtime, "TezDM.exe was not replaced"
+    assert not listed, "the update was listed as a normal download"
+    time.sleep(3)
+    left = procs("TezDM_Setup*")
+    assert not left, "installer still running (waiting for a click?): %s" % left
+    assert not os.path.exists(os.path.join(os.environ["LOCALAPPDATA"], "TezDM", "updates")), "downloaded installer not cleaned up"
+    assert not any("TezDM_Setup" in (t.get("name") or "") for t in tasks()), "update entry left in the list"
+    shown = [x for x in seen if "%" in x]
+    return "installed silently and restarted (progress shown: %s)" % (shown[-1] if shown else sorted(seen))
+
+
 check("TezDM runs after install", t_running)
 check("Options are saved (folder, autostart)", t_settings)
 check("Window pages load", t_pages)
@@ -297,6 +365,7 @@ check("Open folder", t_folder_actions)
 check("Folder browser (drives, new folder)", t_folder_browser)
 check("Update check from the public repository", t_update_check)
 check("Video download (yt-dlp) and Open", t_video)
+check("Update button: installs silently and restarts by itself", t_self_update)  # last: restarts TezDM
 
 print("\n===== TezDM end-to-end on Windows =====")
 for ok, name, d in results:

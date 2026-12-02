@@ -81,6 +81,7 @@ func hasArg(a string) bool {
 func main() {
 	minimized := hasArg("--minimized")
 	setupExt := hasArg("--setup-extension")
+	updated := hasArg("--updated") // started by the installer after a self-update
 
 	ln, err := net.Listen("tcp", "127.0.0.1:"+itoa(Port))
 	if err != nil {
@@ -101,6 +102,7 @@ func main() {
 	os.MkdirAll(dataDir(), 0o755)
 	writeExtension()
 	m := NewManager(dataDir())
+	cleanupUpdates(m)
 	go EnsureTools()
 	go upd.AutoCheck()
 
@@ -110,7 +112,9 @@ func main() {
 		if setupExt && !m.Settings().ExtSeen {
 			srv.setupExtension()
 		}
-		if !minimized {
+		if updated {
+			srv.openUpdated()
+		} else if !minimized {
 			srv.openMain()
 		}
 	}()

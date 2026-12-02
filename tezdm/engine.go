@@ -372,12 +372,14 @@ func (t *Task) run(ctx context.Context, m *Manager) {
 	if t.Update && t.Status == "error" {
 		upd.set("error", "Downloading the update failed: "+t.Error)
 	}
-	t.running = false
 	t.speed = 0
 	t.active = 0
 	t.cancel = nil
 	t.mu.Unlock()
-	m.Save()
+	m.Save() // saved before the task counts as stopped, so nothing writes after that
+	t.mu.Lock()
+	t.running = false
+	t.mu.Unlock()
 }
 
 func (t *Task) reqHeaders(req *http.Request) {

@@ -2,6 +2,7 @@
 Unicode true
 Target amd64-unicode
 !include "MUI2.nsh"
+!include "FileFunc.nsh"
 
 !define APPNAME "TezDM"
 !ifndef VERSION
@@ -82,7 +83,17 @@ Section "Install"
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
   WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" 8000
   ; Always start TezDM again after installing or updating, so the extension and open windows keep working
-  Exec '"$INSTDIR\TezDM.exe" --minimized'
+  ; Self-update from inside TezDM (/S /UPDATE): start the new TezDM with its window
+  ; showing "updated"; a normal silent install starts it in the background
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  IfErrors 0 selfUpdate
+    Exec '"$INSTDIR\TezDM.exe" --minimized'
+    Goto started
+  selfUpdate:
+    Exec '"$INSTDIR\TezDM.exe" --updated'
+  started:
 SectionEnd
 
 Section "Uninstall"

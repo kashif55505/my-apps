@@ -60,7 +60,8 @@ var startInstaller = startDetached
 var fetchReleaseInfo = func(ctx context.Context) (*releaseInfo, error) {
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(cctx, "GET", versionURL+"?t="+strconv.FormatInt(time.Now().Unix(), 10), nil)
+	src, local := updateSource()
+	req, _ := http.NewRequestWithContext(cctx, "GET", src+"?t="+strconv.FormatInt(time.Now().Unix(), 10), nil)
 	req.Header.Set("Cache-Control", "no-cache")
 	resp, err := httpClient.Do(req)
 	if err != nil {
@@ -74,10 +75,19 @@ var fetchReleaseInfo = func(ctx context.Context) (*releaseInfo, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&ri); err != nil {
 		return nil, err
 	}
-	if ri.Version == "" || !strings.HasPrefix(ri.URL, "https://") {
+	if ri.Version == "" || !(strings.HasPrefix(ri.URL, "https://") || (local && strings.HasPrefix(ri.URL, "http://127.0.0.1:"))) {
 		return nil, errors.New("update information is incomplete")
 	}
 	return &ri, nil
+}
+
+// updateSource: version.json address. TEZDM_UPDATE_URL (a local test server only)
+// lets the Windows end-to-end test run a real self-update.
+func updateSource() (string, bool) {
+	if v := os.Getenv("TEZDM_UPDATE_URL"); strings.HasPrefix(v, "http://127.0.0.1:") {
+		return v, true
+	}
+	return versionURL, false
 }
 
 func (u *updater) set(status, detail string) {
@@ -182,7 +192,8 @@ func installUpdate(path, wantSHA string) {
 	}
 	upd.set("installing", "Installing the update. TezDM will close and start again by itself.")
 	time.Sleep(1500 * time.Millisecond) // let the UI show the message
-	if err := startInstaller(path, "/S"); err != nil {
+	// /S: no setup screens. /UPDATE: the installer starts the new TezDM with its window open
+	if err := startInstaller(path, "/S", "/UPDATE"); err != nil {
 		upd.set("error", "Could not start the installer: "+err.Error())
 	}
 }
@@ -222,6 +233,34 @@ func (s *Server) StartUpdate(ctx context.Context) error {
 	upd.mu.Lock()
 	upd.status, upd.detail, upd.taskID = "downloading", "Downloading TezDM "+info.Version+"...", t.ID
 	upd.mu.Unlock()
-	go s.openProgress(t.ID)
+	// No download window: the Update dialog shows the progress, and TezDM installs it by itself
 	return nil
+}
+
+// Status text with progress while the update downloads
+func (u *updater) statusDetail(m *Manager) (string, string) {
+	u.mu.Lock()
+	st, detail, id := u.status, u.detail, u.taskID
+	u.mu.Unlock()
+	if st == "downloading" {
+		if t := m.Get(id); t != nil {
+			if v := t.View(); v.Size > 0 {
+				detail = fmt.Sprintf("%s %d%%", strings.TrimSuffix(detail, "..."), v.Done*100/v.Size)
+			}
+		}
+	}
+	return st, detail
+}
+
+// cleanupUpdates: after an update, remove the downloaded installer and its entry
+func cleanupUpdates(m *Manager) {
+	for _, t := range m.Sorted() {
+		t.mu.Lock()
+		isUpd, running := t.Update, t.running
+		t.mu.Unlock()
+		if isUpd && !running {
+			m.Remove(t.ID, true)
+		}
+	}
+	os.RemoveAll(updatesDir())
 }
