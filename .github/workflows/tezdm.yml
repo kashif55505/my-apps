@@ -120,12 +120,17 @@ jobs:
 
       - name: Install TezDM (silent, like an update)
         shell: pwsh
+        timeout-minutes: 5
         run: |
-          Start-Process -FilePath dist\TezDM_Setup.exe -ArgumentList '/S' -Wait
+          # wait for the installer only (-Wait would also wait for TezDM, which it starts and which keeps running)
+          $p = Start-Process -FilePath dist\TezDM_Setup.exe -ArgumentList '/S' -PassThru
+          if (-not $p.WaitForExit(180000)) { throw "installer did not finish in 3 minutes" }
+          "installer exit code: $($p.ExitCode)"
           Get-ChildItem "$env:LOCALAPPDATA\Programs\TezDM"
 
       - name: Use TezDM end to end
         shell: pwsh
+        timeout-minutes: 25
         env:
           PYTHONIOENCODING: utf-8
           PYTHONUTF8: "1"
