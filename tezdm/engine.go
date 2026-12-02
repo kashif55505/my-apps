@@ -239,6 +239,7 @@ type TaskDetail struct {
 	Resumable bool      `json:"resumable"`
 	Segs      []SegView `json:"segs"`
 	Path      string    `json:"path"`
+	HideDone  bool      `json:"hide_complete"`
 }
 
 func (t *Task) Detail() TaskDetail {
@@ -1062,7 +1063,8 @@ type Settings struct {
 	MaxParallel int    `json:"max_parallel"`
 	Confirm     bool   `json:"confirm_dialog"`
 	ShowProg    bool   `json:"show_progress"`
-	ExtSeen     bool   `json:"ext_seen"` // extension has connected at least once
+	ExtSeen     bool   `json:"ext_seen"`      // extension has connected at least once
+	HideDone    bool   `json:"hide_complete"` // no "Download complete" window
 }
 
 type Pending struct {
@@ -1148,6 +1150,13 @@ func (m *Manager) SetSettings(s Settings) {
 	m.mu.Lock()
 	s.ExtSeen = m.settings.ExtSeen
 	m.settings = s
+	m.mu.Unlock()
+	m.Save()
+}
+
+func (m *Manager) SetHideDone(v bool) {
+	m.mu.Lock()
+	m.settings.HideDone = v
 	m.mu.Unlock()
 	m.Save()
 }

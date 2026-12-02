@@ -82,3 +82,24 @@ func TestFolderBrowser(t *testing.T) {
 		t.Fatalf("cross-site request got HTTP %d, want 403", rec.Code)
 	}
 }
+
+// "Don't show this again" in the Download complete window, and the Options switch
+func TestHideCompleteWindow(t *testing.T) {
+	s := &Server{m: NewManager(t.TempDir())}
+	h := s.routes()
+	task := s.m.Add("http://127.0.0.1:1/x.zip", "x.zip", nil, "file", t.TempDir(), "", false)
+	if d := uiRequest(t, h, "GET", "/api/task?id="+task.ID, nil); d["hide_complete"] != false {
+		t.Fatalf("shown by default: %v", d["hide_complete"])
+	}
+	uiRequest(t, h, "POST", "/api/hide-complete", map[string]bool{"hide": true})
+	if d := uiRequest(t, h, "GET", "/api/task?id="+task.ID, nil); d["hide_complete"] != true {
+		t.Fatal("not saved")
+	}
+	// Options keeps it unless changed there
+	st := s.m.Settings()
+	st.HideDone = false
+	s.m.SetSettings(st)
+	if s.m.Settings().HideDone {
+		t.Fatal("Options could not turn the window back on")
+	}
+}

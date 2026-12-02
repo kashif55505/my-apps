@@ -188,7 +188,7 @@ async function pick(input) {
 function openSettings() {
   const s = state.settings;
   $("#sDir").value = s.download_dir; $("#sConn").value = s.connections; $("#sPar").value = s.max_parallel;
-  $("#sConfirm").checked = s.confirm_dialog; $("#sProg").checked = s.show_progress; $("#sAuto").checked = state.autostart;
+  $("#sConfirm").checked = s.confirm_dialog; $("#sProg").checked = s.show_progress; $("#sDone").checked = !s.hide_complete; $("#sAuto").checked = state.autostart;
   $("#dSet").showModal();
 }
 $("#bSettings").onclick = openSettings;
@@ -198,7 +198,7 @@ $("#sCancel").onclick = () => $("#dSet").close();
 $("#sSave").onclick = async () => {
   await api("/api/settings", {
     settings: { download_dir: $("#sDir").value.trim(), connections: +$("#sConn").value, max_parallel: +$("#sPar").value,
-                confirm_dialog: $("#sConfirm").checked, show_progress: $("#sProg").checked },
+                confirm_dialog: $("#sConfirm").checked, show_progress: $("#sProg").checked, hide_complete: !$("#sDone").checked },
     autostart: $("#sAuto").checked
   }).catch(e => alert(e.message));
   $("#dSet").close(); refresh();

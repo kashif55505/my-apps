@@ -274,7 +274,17 @@ func (s *Server) routes() http.Handler {
 			writeJSON(w, 404, map[string]string{"error": "not found"})
 			return
 		}
-		writeJSON(w, 200, t.Detail())
+		d := t.Detail()
+		d.HideDone = s.m.Settings().HideDone
+		writeJSON(w, 200, d)
+	})
+
+	// "Don't show this window again" in the Download complete window
+	api("/api/hide-complete", func(w http.ResponseWriter, r *http.Request) {
+		var q struct{ Hide bool }
+		json.NewDecoder(r.Body).Decode(&q)
+		s.m.SetHideDone(q.Hide)
+		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 
 	api("/api/action", func(w http.ResponseWriter, r *http.Request) {
@@ -319,6 +329,12 @@ func (s *Server) routes() http.Handler {
 					actionErr = "Could not open the file: " + err.Error() + "\n" + p
 				} else {
 					s.m.Save()
+				}
+			case "openwith":
+				if p := t.ResolvePath(); p == "" || !exists(p) {
+					actionErr = "The downloaded file was not found. It may have been moved, renamed or deleted:\n" + p
+				} else if err := openWith(p); err != nil {
+					actionErr = "Could not show the Open with list: " + err.Error()
 				}
 			case "folder":
 				if p := t.ResolvePath(); p != "" && exists(p) {

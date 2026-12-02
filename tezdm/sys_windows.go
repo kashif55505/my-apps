@@ -152,7 +152,21 @@ func isErrno(err error, code uintptr) bool {
 	return ok && uintptr(en) == code
 }
 
-func shellOpen(target string) error {
+func shellOpen(target string) error { return shellVerb(target, "open") }
+
+// openWith shows Windows' "How do you want to open this file?" list
+func openWith(p string) error {
+	res := make(chan error, 1)
+	go func() { res <- shellVerb(p, "openas") }()
+	select {
+	case err := <-res:
+		return err
+	case <-time.After(4 * time.Second):
+		return nil // the list is open, waiting for the user
+	}
+}
+
+func shellVerb(target, firstVerb string) error {
 	done := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
@@ -175,8 +189,8 @@ func shellOpen(target string) error {
 			release()
 			return ok, e
 		}
-		ok, callErr := run("open")
-		if ok == 0 && isErrno(callErr, errorNoAssoc) {
+		ok, callErr := run(firstVerb)
+		if ok == 0 && firstVerb == "open" && isErrno(callErr, errorNoAssoc) {
 			// no program is set for this kind of file: show Windows' "How do you want
 			// to open this file?" list, exactly what a double-click does
 			ok, callErr = run("openas")

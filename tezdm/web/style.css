@@ -166,6 +166,29 @@ dialog.fp { width: 560px; max-width: calc(100vw - 30px); }
 .pw .ctable td, .pw .ctable th { height: 17px; padding: 1px 6px; }
 .pw .wfoot { padding: 6px 10px; gap: 6px; }
 .pw .wfoot .btn { padding: 3px 12px; min-width: 72px; }
-.pw .donebox { padding: 12px 14px 4px; }
-.pw .donebox .dt { font-size: 14px; font-weight: 600; color: #23863a; margin-bottom: 8px; }
-.pw .donebox .kv { grid-template-columns: 70px 1fr; row-gap: 4px; }
+/* "Download complete" window */
+.pw .dhead { display: flex; align-items: center; gap: 8px; padding: 9px 14px; font-size: 14px; font-weight: 600; color: #fff;
+  background: linear-gradient(#2f9a4c, #1f7a37); border-bottom: 1px solid #17602b; }
+.pw .dok { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #fff; color: #1f7a37; font-size: 13px; }
+.pw .dbody { padding: 12px 14px 4px; }
+.pw .dfile { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.pw .dname { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.pw .dmeta { color: var(--muted); margin-top: 2px; }
+.ficon { position: relative; flex: 0 0 40px; width: 40px; height: 48px; background: #fff; border: 1px solid #b9c3cf; border-radius: 3px 12px 3px 3px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.ficon span { position: absolute; left: -5px; right: 5px; bottom: 8px; padding: 1px 0; border-radius: 2px; color: #fff; font-size: 9px; font-weight: 700;
+  text-align: center; letter-spacing: .3px; background: var(--fc, #6b7785); overflow: hidden; }
+.ficon i { position: absolute; right: -6px; bottom: -6px; width: 17px; height: 17px; border-radius: 50%; background: #23863a; color: #fff;
+  font: 700 10px/17px "Segoe UI", sans-serif; text-align: center; border: 2px solid #fff; }
+.c-pdf { --fc: #d93025; } .c-doc { --fc: #2b579a; } .c-xls { --fc: #217346; } .c-ppt { --fc: #d24726; }
+.c-video { --fc: #7b3fe4; } .c-music { --fc: #d63384; } .c-compressed { --fc: #b7791f; } .c-programs { --fc: #1a5fb4; }
+.c-documents { --fc: #4a6a8a; } .c-images { --fc: #0f9d58; } .c-general { --fc: #6b7785; }
+.pw .dfields { display: grid; grid-template-columns: 64px 1fr; gap: 6px 8px; align-items: center; }
+.pw .dfields label { color: var(--muted); }
+.pw .dfields input { padding: 3px 6px; background: #f7f9fb; color: var(--text); }
+.pw .dfoot { align-items: center; }
+.pw .dnot { display: flex; align-items: center; gap: 5px; color: var(--muted); white-space: nowrap; }
+.pw .dnot input { width: auto; margin: 0; }
+.pw .dfoot { gap: 5px; }
+.pw .dfoot .btn { min-width: 0; padding: 3px 9px; white-space: nowrap; }
+.pw .dfoot .btn:focus-visible, .pw .dfoot .btn:focus { outline: 1px dotted #fff; outline-offset: -4px; box-shadow: 0 0 0 2px #9cc3ef; }

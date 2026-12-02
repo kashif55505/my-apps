@@ -36,12 +36,18 @@
   </div>
 
   <div id="complete" class="hidden">
-    <div class="donebox">
-      <div class="dt">Download complete</div>
-      <div class="kv">
-        <div>Address</div><div id="curl"></div>
-        <div>Saved as</div><div id="cpath"></div>
-        <div>Size</div><div id="csize"></div>
+    <div class="dhead"><span class="dok">✓</span>Download complete</div>
+    <div class="dbody">
+      <div class="dfile">
+        <div class="ficon" id="ficon"><span id="fext"></span><i>✓</i></div>
+        <div style="min-width:0">
+          <div class="dname" id="cname"></div>
+          <div class="dmeta" id="cmeta"></div>
+        </div>
+      </div>
+      <div class="dfields">
+        <label for="curl">Address</label><input id="curl" readonly>
+        <label for="cpath">Saved as</label><input id="cpath" readonly>
       </div>
     </div>
   </div>
@@ -53,8 +59,11 @@
     <button class="btn primary" id="pause">Pause</button>
     <button class="btn" id="cancel">Cancel</button>
   </div>
-  <div class="wfoot hidden" id="footDone">
+  <div class="wfoot dfoot hidden" id="footDone">
+    <label class="dnot"><input type="checkbox" id="noshow"> Don't show this again</label>
+    <span class="grow"></span>
     <button class="btn primary" id="open">Open</button>
+    <button class="btn" id="openwith">Open with...</button>
     <button class="btn" id="folder">Open folder</button>
     <button class="btn" id="close">Close</button>
   </div>
@@ -62,9 +71,9 @@
 <script>
   const $ = (s) => document.querySelector(s);
   const id = new URLSearchParams(location.search).get("id");
-  let t = null, detailsOn = false, doneShown = false;
+  let t = null, detailsOn = false, doneShown = false, sawRunning = false;
   // Small like IDM's windows. Chrome may remember an older (bigger) size, so set it here too.
-  const SIZE = { run: [440, 285], details: [440, 440], done: [420, 205] };
+  const SIZE = { run: [440, 285], details: [440, 440], done: [520, 262] };
   function fit(w, h, center) {
     try {
       window.resizeTo(w, h);
@@ -84,7 +93,14 @@
     return t.status;
   }
 
+  function fileColor(t, ext) {
+    const by = { PDF: "c-pdf", DOC: "c-doc", DOCX: "c-doc", RTF: "c-doc", ODT: "c-doc", XLS: "c-xls", XLSX: "c-xls", CSV: "c-xls", ODS: "c-xls",
+                 PPT: "c-ppt", PPTX: "c-ppt", ODP: "c-ppt" };
+    return by[ext] || "c-" + catOf(t).id;
+  }
+
   function render() {
+    if (t.status !== "completed") sawRunning = true;
     const pct = t.progress;
     document.title = (t.status === "completed" ? "Complete" : pct.toFixed(0) + "%") + " " + t.name;
     $("#fname").textContent = t.name;
@@ -93,10 +109,21 @@
     if (t.status === "completed") {
       $("#running").classList.add("hidden"); $("#footRun").classList.add("hidden");
       $("#complete").classList.remove("hidden"); $("#footDone").classList.remove("hidden");
-      $("#curl").textContent = t.url; $("#curl").title = t.url;
-      $("#cpath").textContent = t.path || t.dir; $("#cpath").title = t.path || t.dir;
-      $("#csize").textContent = size(t.size);
-      if (!doneShown) { doneShown = true; fit(...SIZE.done); $("#open").focus(); }
+      if (!doneShown) {
+        // turned off by "Don't show this window again" (still shown when opened from the list)
+        if (t.hide_complete && sawRunning) { window.close(); return; }
+        doneShown = true;
+        document.title = "Download complete";
+        $("#cname").textContent = t.name; $("#cname").title = t.name;
+        const ext = (t.name.match(/\.([a-z0-9]{1,5})$/i) || [, ""])[1].toUpperCase();
+        $("#fext").textContent = ext || "FILE";
+        $("#ficon").className = "ficon " + fileColor(t, ext);
+        $("#cmeta").textContent = [ext ? ext + " file" : catOf(t).name, size(t.size)].filter(Boolean).join("  ·  ");
+        $("#curl").value = t.url; $("#curl").title = t.url;
+        $("#cpath").value = t.path || t.dir; $("#cpath").title = t.path || t.dir;
+        $("#noshow").checked = !!t.hide_complete;
+        fit(...SIZE.done, true); $("#open").focus();
+      }
       return;
     }
     const st = $("#status"); st.textContent = statusLine(t);
@@ -160,6 +187,11 @@
     }
     catch (e) { alert(e.message); }
   };
+  $("#openwith").onclick = async () => {
+    try { await api("/api/action", { ids: [id], action: "openwith" }); window.close(); }
+    catch (e) { alert(e.message); }
+  };
+  $("#noshow").onchange = () => api("/api/hide-complete", { hide: $("#noshow").checked }).catch(e => alert(e.message));
   $("#folder").onclick = async () => {
     try { await api("/api/action", { ids: [id], action: "folder" }); window.close(); }
     catch (e) { alert(e.message); }
