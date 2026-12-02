@@ -390,6 +390,19 @@ def load_accounts():
 
 
 def save_accounts(accounts):
+    # ek PRO = ek hi ID: agar kisi PRO par asli ID hai to usi PRO ki khaali (Empty) line hata do
+    used = {(a.get("profile") or "").strip() for a in accounts
+            if isinstance(a, dict) and not a.get("empty") and (a.get("profile") or "").strip()}
+    seen_empty = set()
+    clean = []
+    for a in accounts:
+        if isinstance(a, dict) and a.get("empty"):
+            pr = (a.get("profile") or "").strip()
+            if pr in used or pr in seen_empty:
+                continue
+            seen_empty.add(pr)
+        clean.append(a)
+    accounts = clean
     out = []
     for a in accounts:
         if isinstance(a, dict) and a.get("_noname"):
@@ -11986,7 +11999,17 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                     rec["email"] = email; rec["uid"] = uid
                     rec["password"] = r["password"]; rec["twofa"] = (r["twofa"] or "").replace(" ", "")
                     if r["browser"]:
-                        rec["profile"] = r["browser"] if not r["browser"].isdigit() else f"P{int(r['browser']):02d}"
+                        newp = r["browser"] if not r["browser"].isdigit() else f"P{int(r['browser']):02d}"
+                        other = next((x for x in accs if x is not rec and not x.get("empty")
+                                      and (x.get("profile") or "") == newp), None)
+                        if other:
+                            messagebox.showwarning("Edit Account", T(
+                                f"PRO {prof_disp(newp)} already belongs to {other.get('name') or other.get('email')}. "
+                                f"{rec.get('email')} keeps PRO {prof_disp(rec.get('profile'))}.",
+                                f"PRO {prof_disp(newp)} pehle se {other.get('name') or other.get('email')} ka hai. "
+                                f"{rec.get('email')} apne PRO {prof_disp(rec.get('profile'))} par hi rahegi."), parent=w)
+                        else:
+                            rec["profile"] = newp
                     n += 1
                 else:
                     save_accounts(accs)
