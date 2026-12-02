@@ -1,0 +1,267 @@
+"""
+TezDM end-to-end test on a real Windows machine.
+
+Runs against the INSTALLED TezDM (installer /S starts it in the background) through
+the same local API the TezDM window and the Chrome extension use, and checks every
+main feature for real. Any failure -> exit code 1 -> no release.
+
+  python e2e.py <marker.exe> <work folder>
+"""
+import hashlib, http.server, json, os, random, re, shutil, socketserver, sys, threading, time, urllib.request
+
+API = "http://127.0.0.1:47615"
+MARKER, WORK = sys.argv[1], sys.argv[2]
+SERVE, OUT = os.path.join(WORK, "serve"), os.path.join(WORK, "downloads ⚡ تجربہ")  # Unicode folder on purpose
+os.makedirs(SERVE, exist_ok=True)
+os.makedirs(OUT, exist_ok=True)
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+results = []
+
+
+def call(path, body=None, ext=False, expect=200):
+    h = {"X-TezDM-Ext": "1"} if ext else {"X-TezDM": "1"}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        h["Content-Type"] = "application/json"
+    req = urllib.request.Request(API + path, data=data, headers=h)
+    try:
+        with opener.open(req, timeout=120) as r:
+            code, txt = r.status, r.read().decode()
+    except urllib.error.HTTPError as e:
+        code, txt = e.code, e.read().decode()
+    if expect is not None and code != expect:
+        raise AssertionError(f"{path}: HTTP {code} {txt[:300]}")
+    return code, (json.loads(txt) if txt.strip().startswith(("{", "[")) else txt)
+
+
+def check(name, fn):
+    t0 = time.time()
+    try:
+        detail = fn() or ""
+        results.append((True, name, f"{time.time()-t0:.1f}s {detail}"))
+        print(f"PASS  {name}  {detail}", flush=True)
+    except Exception as e:  # noqa
+        results.append((False, name, str(e)))
+        print(f"FAIL  {name}: {e}", flush=True)
+
+
+# ---------- local download server with ranges (and optional speed limit) ----------
+class H(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def translate_path(self, path):
+        return os.path.join(SERVE, urllib.request.unquote(path.split("?")[0].lstrip("/")))
+    def do_GET(self):
+        p = self.translate_path(self.path)
+        if not os.path.isfile(p):
+            return self.send_error(404)
+        data = open(p, "rb").read()
+        n = len(data)
+        a, b = 0, n - 1
+        m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+        self.send_response(206 if m else 200)
+        if m:
+            a, b = int(m.group(1)), int(m.group(2) or n - 1)
+            self.send_header("Content-Range", f"bytes {a}-{b}/{n}")
+        self.send_header("Content-Length", str(b - a + 1))
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("ETag", '"%s"' % hashlib.md5(data).hexdigest())
+        self.end_headers()
+        slow = "slow" in self.path
+        try:
+            for i in range(a, b + 1, 65536):
+                self.wfile.write(data[i:min(i + 65536, b + 1)])
+                if slow:
+                    time.sleep(0.08)
+        except Exception:
+            pass
+
+
+class TS(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+
+
+srv = TS(("127.0.0.1", 8907), H)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+BASE = "http://127.0.0.1:8907/"
+
+
+def sha(p):
+    return hashlib.sha256(open(p, "rb").read()).hexdigest()
+
+
+def put(name, data):
+    open(os.path.join(SERVE, name), "wb").write(data)
+    return name
+
+
+def tasks():
+    return call("/api/state")[1]["tasks"] or []
+
+
+def wait_task(url_part, timeout=180):
+    end = time.time() + timeout
+    while time.time() < end:
+        for t in tasks():
+            if url_part in t["url"] and t["status"] in ("completed", "error"):
+                if t["status"] == "error":
+                    raise AssertionError("download failed: " + t["error"])
+                return t
+        time.sleep(0.3)
+    raise AssertionError("download did not finish in %ds" % timeout)
+
+
+def add(url, name=None, kind="file"):
+    call("/add", {"url": url, "filename": name or "", "kind": kind}, ext=True)
+
+
+# ---------- tests ----------
+def t_running():
+    end = time.time() + 60
+    while time.time() < end:
+        try:
+            _, j = call("/ping", ext=True)
+            return "TezDM %s, extension files %s" % (j["version"], j["ext_version"])
+        except Exception:
+            time.sleep(1)
+    raise AssertionError("TezDM is not running after install")
+
+
+def t_settings():
+    call("/api/settings", {"settings": {"download_dir": OUT, "connections": 16, "max_parallel": 3,
+                                        "confirm_dialog": False, "show_progress": False}, "autostart": True})
+    s = call("/api/state")[1]
+    assert s["settings"]["download_dir"] == OUT, s["settings"]
+    assert s["autostart"] is True, "autostart (Run key) not set"
+    return "folder + autostart saved"
+
+
+def t_pages():
+    for p in ("/", "/progress.html", "/confirm.html", "/guide.html", "/app.js", "/style.css"):
+        code, _ = call(p, expect=None)
+        assert code == 200, f"{p} -> {code}"
+    return "all UI pages load"
+
+
+def downloaded_exe_opens(name):
+    def run():
+        shutil.copy(MARKER, os.path.join(SERVE, name))
+        add(BASE + urllib.request.quote(name), name)
+        t = wait_task(urllib.request.quote(name))
+        path = os.path.join(OUT, t["name"])
+        assert sha(path) == sha(MARKER), "downloaded exe differs from the original"
+        call("/api/action", {"ids": [t["id"]], "action": "open"})
+        end = time.time() + 20
+        while time.time() < end:
+            if os.path.exists(path + ".ran"):
+                return "Open started the program"
+            time.sleep(0.3)
+        raise AssertionError("Open did not start the downloaded .exe")
+    return run
+
+
+def t_zip_integrity():
+    data = os.urandom(24 * 1024 * 1024 + 123)
+    put("archive.zip", data)
+    add(BASE + "archive.zip")
+    t = wait_task("archive.zip")
+    assert hashlib.sha256(data).hexdigest() == sha(os.path.join(OUT, t["name"])), "zip corrupted"
+    return "24 MB identical, %s" % t["name"]
+
+
+def t_pause_resume():
+    data = os.urandom(40 * 1024 * 1024)
+    put("slow_big.bin", data)
+    add(BASE + "slow_big.bin")
+    end = time.time() + 60
+    tid = None
+    while time.time() < end:
+        for t in tasks():
+            if "slow_big.bin" in t["url"]:
+                tid = t["id"]
+                if t["progress"] > 15:
+                    break
+        else:
+            time.sleep(0.2)
+            continue
+        break
+    assert tid, "download did not start"
+    call("/api/action", {"ids": [tid], "action": "pause"})
+    time.sleep(1.5)
+    st = [t for t in tasks() if t["id"] == tid][0]
+    assert st["status"] == "paused", st["status"]
+    p1 = st["progress"]
+    call("/api/action", {"ids": [tid], "action": "resume"})
+    t = wait_task("slow_big.bin", 240)
+    assert hashlib.sha256(data).hexdigest() == sha(os.path.join(OUT, t["name"])), "corrupted after pause/resume"
+    return "paused at %.0f%%, resumed, identical" % p1
+
+
+def t_missing_open():
+    put("gone.txt", b"bye")
+    add(BASE + "gone.txt")
+    t = wait_task("gone.txt")
+    os.remove(os.path.join(OUT, t["name"]))
+    code, j = call("/api/action", {"ids": [t["id"]], "action": "open"}, expect=None)
+    assert code == 400 and "not found" in json.dumps(j), (code, j)
+    return "clear message"
+
+
+def t_folder_actions():
+    t = [t for t in tasks() if "archive.zip" in t["url"]][0]
+    call("/api/action", {"ids": [t["id"]], "action": "folder"})
+    return "Open folder accepted"
+
+
+def t_folder_browser():
+    _, root = call("/api/dirs")
+    assert any(d.upper().startswith("C:") for d in root["drives"]), root["drives"]
+    _, d = call("/api/dirs?path=" + urllib.request.quote(OUT))
+    _, m = call("/api/mkdir", {"Path": OUT, "Name": "New folder ✓"})
+    assert os.path.isdir(m["path"]), m
+    return "drives %s, mkdir ok" % ",".join(root["drives"])
+
+
+def t_update_check():
+    _, j = call("/api/update/check", {})
+    assert j.get("latest"), "no version from the public update file: %s" % j
+    return "latest published version %s" % j["latest"]
+
+
+def t_video():
+    # video tools (yt-dlp, ffmpeg, Deno) download on first run
+    end = time.time() + 600
+    while time.time() < end:
+        s = call("/api/state")[1]
+        if s["tools"] == "ready":
+            break
+        time.sleep(3)
+    assert s["tools"] == "ready", "video tools not ready: %s" % s.get("toolsDetail")
+    put("clip_video.mp4", os.urandom(3 * 1024 * 1024))
+    add(BASE + "clip_video.mp4", kind="video")
+    t = wait_task("clip_video.mp4", 300)
+    assert t["name"] and os.path.exists(os.path.join(OUT, t["name"])), "video file missing: %s" % t["name"]
+    code, j = call("/api/action", {"ids": [t["id"]], "action": "open"}, expect=None)
+    assert code == 200 or "no program" in json.dumps(j), (code, j)  # servers may have no video player
+    return "%s (%s)" % (t["name"], "opened" if code == 200 else "no video player on this machine")
+
+
+check("TezDM runs after install", t_running)
+check("Options are saved (folder, autostart)", t_settings)
+check("Window pages load", t_pages)
+check("Download .exe and Open starts it", downloaded_exe_opens("setup.exe"))
+check("Unicode-named .exe (Urdu/emoji) download and Open", downloaded_exe_opens("My Setup ⚡ تجربہ.exe"))
+check("ZIP download is byte-identical", t_zip_integrity)
+check("Pause and resume keep the file intact", t_pause_resume)
+check("Open on a deleted file gives a clear message", t_missing_open)
+check("Open folder", t_folder_actions)
+check("Folder browser (drives, new folder)", t_folder_browser)
+check("Update check from the public repository", t_update_check)
+check("Video download (yt-dlp) and Open", t_video)
+
+print("\n===== TezDM end-to-end on Windows =====")
+for ok, name, d in results:
+    print(("PASS " if ok else "FAIL ") + name + "  -  " + d)
+failed = [r for r in results if not r[0]]
+print("\n%d passed, %d failed" % (len(results) - len(failed), len(failed)))
+sys.exit(1 if failed else 0)

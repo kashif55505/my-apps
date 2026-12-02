@@ -78,15 +78,74 @@ func openInChrome(url string) {
 }
 
 var (
-	shell32            = syscall.NewLazyDLL("shell32.dll")
-	ole32              = syscall.NewLazyDLL("ole32.dll")
-	procShellExecuteW  = shell32.NewProc("ShellExecuteW")
-	procCoInitializeEx = ole32.NewProc("CoInitializeEx")
+	shell32                      = syscall.NewLazyDLL("shell32.dll")
+	ole32                        = syscall.NewLazyDLL("ole32.dll")
+	user32                       = syscall.NewLazyDLL("user32.dll")
+	kernel32                     = syscall.NewLazyDLL("kernel32.dll")
+	procShellExecuteExW          = shell32.NewProc("ShellExecuteExW")
+	procCoInitializeEx           = ole32.NewProc("CoInitializeEx")
+	procGetForegroundWindow      = user32.NewProc("GetForegroundWindow")
+	procGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
+	procAttachThreadInput        = user32.NewProc("AttachThreadInput")
+	procAllowSetForegroundWindow = user32.NewProc("AllowSetForegroundWindow")
+	procGetCurrentThreadId       = kernel32.NewProc("GetCurrentThreadId")
 )
 
-// shellOpen opens a file or link with its default program, like a double-click.
-// It uses the Unicode Windows API, so names in any language (Urdu, emoji, ...) work;
-// the old "rundll32 url.dll" way silently failed on such names.
+// SHELLEXECUTEINFOW (64-bit layout)
+type shellExecuteInfo struct {
+	cbSize       uint32
+	fMask        uint32
+	hwnd         uintptr
+	lpVerb       *uint16
+	lpFile       *uint16
+	lpParameters *uint16
+	lpDirectory  *uint16
+	nShow        int32
+	hInstApp     uintptr
+	lpIDList     uintptr
+	lpClass      *uint16
+	hkeyClass    uintptr
+	dwHotKey     uint32
+	hIcon        uintptr
+	hProcess     uintptr
+}
+
+const (
+	seeMaskNoAsync   = 0x00000100 // finish before returning (our thread ends right after)
+	seeMaskFlagNoUI  = 0x00000400 // no Windows error boxes: TezDM shows its own message
+	swShowNormal     = 1
+	errorCancelled   = 1223 // the user said "No" to the administrator (UAC) question
+	errorNoAssoc     = 1155
+	errorFileMissing = 2
+	errorPathMissing = 3
+	errorAccess      = 5
+)
+
+// borrowForeground lets the program we start come to the front. TezDM runs in the
+// background, and Windows keeps windows started by background programs behind the
+// others (and an installer's administrator question only blinks in the taskbar),
+// so a launched program looked like "nothing happened". Joining the input of the
+// window the user just clicked in gives TezDM the right to pass the front on.
+func borrowForeground() (release func()) {
+	release = func() {}
+	fg, _, _ := procGetForegroundWindow.Call()
+	if fg == 0 {
+		return
+	}
+	fgThread, _, _ := procGetWindowThreadProcessId.Call(fg, 0)
+	me, _, _ := procGetCurrentThreadId.Call()
+	if fgThread != 0 && fgThread != me {
+		if ok, _, _ := procAttachThreadInput.Call(me, fgThread, 1); ok != 0 {
+			release = func() { procAttachThreadInput.Call(me, fgThread, 0) }
+		}
+	}
+	procAllowSetForegroundWindow.Call(^uintptr(0)) // ASFW_ANY
+	return
+}
+
+// shellOpen opens a file or link with its default program, exactly like a
+// double-click: programs (.exe) start, installers ask for administrator rights,
+// videos open in the player. Unicode API, so names in any language work.
 func shellOpen(target string) error {
 	done := make(chan error, 1)
 	go func() {
@@ -99,21 +158,33 @@ func shellOpen(target string) error {
 			done <- err
 			return
 		}
-		var dir *uint16
+		info := shellExecuteInfo{fMask: seeMaskNoAsync | seeMaskFlagNoUI, lpVerb: verb, lpFile: file, nShow: swShowNormal}
+		info.cbSize = uint32(unsafe.Sizeof(info))
 		if exists(target) {
-			dir, _ = syscall.UTF16PtrFromString(filepath.Dir(target))
+			info.lpDirectory, _ = syscall.UTF16PtrFromString(filepath.Dir(target))
 		}
-		r, _, _ := procShellExecuteW.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)),
-			0, uintptr(unsafe.Pointer(dir)), 1 /* SW_SHOWNORMAL */)
-		switch {
-		case r > 32:
+		release := borrowForeground()
+		ok, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&info)))
+		release()
+		if ok != 0 {
 			done <- nil
-		case r == 31: // SE_ERR_NOASSOC
+			return
+		}
+		code := uintptr(0)
+		if en, isErrno := callErr.(syscall.Errno); isErrno {
+			code = uintptr(en)
+		}
+		switch code {
+		case errorCancelled:
+			done <- errors.New("it was cancelled (the administrator question was answered No)")
+		case errorNoAssoc:
 			done <- errors.New("Windows has no program to open this kind of file")
-		case r == 2 || r == 3:
+		case errorFileMissing, errorPathMissing:
 			done <- errors.New("the file was not found")
+		case errorAccess:
+			done <- errors.New("Windows or the antivirus blocked it (access denied)")
 		default:
-			done <- fmt.Errorf("Windows could not open it (code %d)", r)
+			done <- fmt.Errorf("Windows could not open it (%v)", callErr)
 		}
 	}()
 	return <-done

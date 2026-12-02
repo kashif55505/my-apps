@@ -2,7 +2,8 @@
 #  - Release "tezdm-latest": always the newest build, with fixed file names
 #    (the download links in the main README never change)
 #  - Release "tezdm-vX.Y.Z": one per version, kept as history
-# Tests run first on Windows; a failing test stops the release.
+# Unit tests run first on Windows, then the built installer is installed and used
+# end to end on Windows; any failure stops the release.
 # To ship a new version: change tezdm/VERSION and push.
 name: TezDM
 
@@ -46,6 +47,8 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.v.outputs.version }}
     defaults:
       run:
         working-directory: tezdm
@@ -87,13 +90,67 @@ jobs:
           name: TezDM-${{ steps.v.outputs.version }}
           path: |
             tezdm/dist/TezDM_Setup_*.exe
+            tezdm/dist/TezDM_Setup.exe
             tezdm/dist/TezDM_Chrome_Extension.zip
+
+  # Install the real installer on a real Windows machine and use TezDM like a person
+  # would: download files, open them, pause/resume, folders, updates, video.
+  e2e:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: tezdm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tezdm/go.mod
+          cache: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: TezDM-${{ needs.build.outputs.version }}
+          path: tezdm/dist
+
+      - name: Build the test program
+        run: go build -o "$env:RUNNER_TEMP\marker.exe" ./e2e/marker
+
+      - name: Install TezDM (silent, like an update)
+        shell: pwsh
+        run: |
+          Start-Process -FilePath dist\TezDM_Setup.exe -ArgumentList '/S' -Wait
+          Get-ChildItem "$env:LOCALAPPDATA\Programs\TezDM"
+
+      - name: Use TezDM end to end
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: "1"
+        run: python e2e/e2e.py "$env:RUNNER_TEMP\marker.exe" "$env:RUNNER_TEMP\tezdm-e2e"
+
+  release:
+    needs: [build, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: tezdm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: TezDM-${{ needs.build.outputs.version }}
+          path: tezdm/dist
 
       - name: Publish releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          V="${{ steps.v.outputs.version }}"
+          V="${{ needs.build.outputs.version }}"
           NOTES="Version $V - $(git log -1 --pretty=%s)"
 
           # GitHub's API sometimes answers 502/503 for a moment: retry every call
