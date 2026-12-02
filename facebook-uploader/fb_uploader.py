@@ -12486,6 +12486,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         log = lambda m: self.log_q.put(m)
         st = load_active_settings() or {}
         folder = ((st.get("photo_post") or {}).get("folder") or (st.get("checkin") or {}).get("folder") or "").strip()
+        if not folder:
+            folder = os.path.join(DATA_DIR, "photos")      # folder set nahi — default folder (muft photos khud aayengi)
         log(T(f"[{acc['name']}] New ID tasks...", f"[{acc['name']}] Nayi ID ke kaam..."))
         steps = [("check-in + photo", lambda: bot.act_checkin_post(photo_folder=folder, with_photo=bool(folder), do_checkin=True)),
                  ("check-in", lambda: bot.act_checkin_post(do_checkin=True, with_photo=False)),
@@ -12499,9 +12501,6 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             except Exception as e:
                 add_id_history(acc["id"], f"New ID: {name} failed", str(e)[:120])
             time.sleep(random.uniform(20, 45))         # insaan ki tarah kaamon ke beech waqfa
-        if not folder:
-            log(T(f"[{acc['name']}] (no photo folder set in Active → Photo post — first check-in had no photo)",
-                  f"[{acc['name']}] (Active → Photo post mein folder nahi — pehla check-in bina photo)"))
 
     def _run_login_pool(self, accs, limit, detect):
         log = lambda m: self.log_q.put(m)
