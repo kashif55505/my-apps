@@ -12,14 +12,17 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    defaults:
-      run:
-        working-directory: .github/tezdm-bench
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.22"
+          go-version-file: tezdm/go.mod
           cache: false
-      - run: go run . 1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ
+      - name: Engine (current)
+        shell: bash
+        run: |
+          cp -r tezdm /tmp/cur && cp .github/tezdm-bench/drive_engine_test.go.txt /tmp/cur/drive_engine_test.go
+          cd /tmp/cur && go test -count=1 -run TestDriveEngine -v -timeout 30m . | grep -E "round|ok|FAIL|panic"
