@@ -6,17 +6,15 @@
 <link rel="icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
 </head>
-<body class="win">
-  <div class="whead">
-    <img src="icon.png" alt="">
-    <div style="min-width:0">
-      <div class="t" id="fname">...</div>
-      <div class="s" id="url"></div>
-    </div>
-  </div>
-
+<body class="win pw">
   <div id="running">
-    <div class="tabs"><span class="on">Download status</span></div>
+    <div class="whead">
+      <img src="icon.png" alt="">
+      <div style="min-width:0">
+        <div class="t" id="fname">...</div>
+        <div class="s" id="url"></div>
+      </div>
+    </div>
     <div class="panel" id="stbox">
       <div class="kv">
         <div>Status</div><div id="status">Connecting...</div>
@@ -28,29 +26,29 @@
       </div>
       <div class="bar big" id="bigbar"><i id="bigfill" style="width:0"></i></div>
     </div>
-    <div id="details" style="padding:8px 14px 0">
-      <div style="color:var(--muted)">Start positions and download progress by connections</div>
+    <div id="details" class="hidden">
       <div class="segs" id="segs"></div>
       <div class="ctable"><table>
-        <thead><tr><th style="width:44px">N.</th><th style="width:130px">Downloaded</th><th>Info</th></tr></thead>
+        <thead><tr><th style="width:34px">N.</th><th style="width:110px">Downloaded</th><th>Info</th></tr></thead>
         <tbody id="conns"></tbody>
       </table></div>
     </div>
   </div>
 
   <div id="complete" class="hidden">
-    <div class="done">
-      <div class="ic">✅</div>
-      <h2>Download complete</h2>
-      <div id="cname" style="font-weight:600"></div>
-      <div id="csize" style="color:var(--muted);margin:3px 0 8px"></div>
-      <div class="p" id="cpath"></div>
+    <div class="donebox">
+      <div class="dt">Download complete</div>
+      <div class="kv">
+        <div>Address</div><div id="curl"></div>
+        <div>Saved as</div><div id="cpath"></div>
+        <div>Size</div><div id="csize"></div>
+      </div>
     </div>
   </div>
 
   <div class="grow"></div>
   <div class="wfoot" id="footRun">
-    <button class="btn" id="toggle">&lt;&lt; Hide details</button>
+    <button class="btn" id="toggle">Show details &gt;&gt;</button>
     <span class="grow"></span>
     <button class="btn primary" id="pause">Pause</button>
     <button class="btn" id="cancel">Cancel</button>
@@ -64,7 +62,16 @@
 <script>
   const $ = (s) => document.querySelector(s);
   const id = new URLSearchParams(location.search).get("id");
-  let t = null, detailsOn = true, resized = false;
+  let t = null, detailsOn = false, doneShown = false;
+  // Small like IDM's windows. Chrome may remember an older (bigger) size, so set it here too.
+  const SIZE = { run: [440, 285], details: [440, 440], done: [420, 205] };
+  function fit(w, h, center) {
+    try {
+      window.resizeTo(w, h);
+      if (center) window.moveTo(Math.max(0, (screen.availWidth - w) / 2), Math.max(0, (screen.availHeight - h) / 2));
+    } catch (e) {}
+  }
+  fit(...SIZE.run, true);
 
   function statusLine(t) {
     if (t.status === "downloading") {
@@ -86,9 +93,10 @@
     if (t.status === "completed") {
       $("#running").classList.add("hidden"); $("#footRun").classList.add("hidden");
       $("#complete").classList.remove("hidden"); $("#footDone").classList.remove("hidden");
-      $("#cname").textContent = t.name;
+      $("#curl").textContent = t.url; $("#curl").title = t.url;
+      $("#cpath").textContent = t.path || t.dir; $("#cpath").title = t.path || t.dir;
       $("#csize").textContent = size(t.size);
-      $("#cpath").textContent = t.path || t.dir;
+      if (!doneShown) { doneShown = true; fit(...SIZE.done); $("#open").focus(); }
       return;
     }
     const st = $("#status"); st.textContent = statusLine(t);
@@ -115,7 +123,7 @@
         sh += `<i style="left:${l}%;width:${w}%"></i>`;
         if (i > 0) sh += `<b style="left:${l}%"></b>`;
         const done = s.p > s.e;
-        const info = done ? "Complete" : (s.busy ? "Receiving data..." : (t.running ? "Waiting..." : "Stopped"));
+        const info = done ? "Complete" : (s.busy || (segs.length === 1 && t.running && t.speed) ? "Receiving data..." : (t.running ? "Waiting..." : "Stopped"));
         rows += `<tr><td>${i + 1}</td><td>${size(Math.max(0, s.p - s.s)) || "0 B"}</td><td>${info}</td></tr>`;
       });
     }
@@ -133,7 +141,7 @@
     detailsOn = !detailsOn;
     $("#details").classList.toggle("hidden", !detailsOn);
     $("#toggle").innerHTML = detailsOn ? "&lt;&lt; Hide details" : "Show details &gt;&gt;";
-    try { window.resizeTo(window.outerWidth, detailsOn ? 580 : 400); } catch (e) {}
+    fit(...(detailsOn ? SIZE.details : SIZE.run));
   };
   $("#pause").onclick = async () => {
     const running = t && (t.running || t.status === "queued");
