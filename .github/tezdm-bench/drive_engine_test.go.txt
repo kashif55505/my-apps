@@ -29,14 +29,15 @@ func (c *countRT) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestDriveEngine(t *testing.T) {
-	ids := []string{"1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ"}
+	ids := []string{"0B_NiLAzvehC9R2stRmQyM3ZiVjQ", "0B7EVK8r0v71pZjFTYXZWM3FlRnM"}
 	h1, h2 := httpClient.Transport, httpClientH2.Transport
-	for round := 1; round <= 2; round++ {
+	for round := 1; round <= 1; round++ {
 		for _, id := range ids {
 			for _, c := range []struct{ name, url string; forceH1 bool }{
 				{"auto (uc link)", "https://drive.google.com/uc?id=" + id + "&export=download", false},
 				{"auto", "https://drive.usercontent.google.com/download?id=" + id + "&export=download&confirm=t", false},
 				{"forced h1", "https://drive.usercontent.google.com/download?id=" + id + "&export=download&confirm=t", true},
+				{"auto again", "https://drive.usercontent.google.com/download?id=" + id + "&export=download&confirm=t", false},
 			} {
 				cr := &countRT{rt: h2, codes: map[string]int{}}
 				if c.forceH1 {
