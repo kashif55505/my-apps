@@ -1656,11 +1656,10 @@ def profiles_auto_assign(acc_ids=None, per_profile=1):
 
 
 ACCOUNT_FIELDS = [("no", "No", 50), ("profile", "PRO", 60), ("name", "Name", 150), ("uid", "UID", 150),
-                  ("email", "Email", 230), ("email2", "Email2", 170), ("password", "Pass", 120),
-                  ("twofa", "2FA", 210), ("primary_loc", "Primary location", 150), ("created", "Creation date", 120),
-                  ("ip", "IP location", 230), ("status", "Status", 110), ("last_update", "Last update", 140),
-                  ("group", "Group", 110), ("country", "Country", 90), ("dob", "DOB", 100), ("gender", "Gender", 80),
-                  ("pages", "Pages (ticked)", 170)]
+                  ("email", "Email", 230), ("password", "Pass", 120), ("twofa", "2FA", 210),
+                  ("status", "Status", 130), ("primary_loc", "Primary location", 150), ("ip", "IP location", 170),
+                  ("country", "Country", 110), ("pages", "Pages (ticked)", 170), ("created", "Creation date", 120),
+                  ("last_update", "Last update", 140), ("group", "Group", 110), ("dob", "DOB", 100), ("gender", "Gender", 80)]
 
 
 def account_row(a, i):
@@ -1674,6 +1673,98 @@ def account_row(a, i):
     if a.get("_noname"):
         vals["name"] = ""                      # asli naam login par aayega
     return [vals.get(k, a.get(k, "")) for k, _, _ in ACCOUNT_FIELDS]
+
+
+EN_CAPTIONS = [
+    "Coffee and quiet mornings ☕", "Grateful for today 🙏", "Weekend vibes 🌿", "Small moments, big smiles 😊",
+    "Fresh air and good thoughts 🌤️", "Simple things make life beautiful ✨", "Sunday reset 🌸", "Golden hour glow 🌅",
+    "Taking it one day at a time", "Good food, good mood 🍽️", "Little walks, big thoughts 🚶", "Peace looks like this 🍃",
+    "Chasing sunsets 🌇", "Happy place 💛", "Slow days are the best days", "New week, new goals 💪",
+    "Rainy day feels 🌧️", "Making memories 📸", "Nature never disappoints 🌳", "Choose joy today 🌼",
+    "Cozy evening in 🕯️", "Here for the good vibes", "Blessed and thankful", "Breathe in, breathe out 🌊",
+]
+
+
+def vary_photo(path):
+    """Photo ki halki si alag copy: 2-7% crop, roshni/rang thora badla, EXIF hata — har ID ki file alag."""
+    try:
+        from PIL import Image, ImageEnhance
+        im = Image.open(path).convert("RGB")
+        w, h = im.size
+        cx, cy = int(w * random.uniform(0.02, 0.07)), int(h * random.uniform(0.02, 0.07))
+        ox, oy = random.randint(0, cx), random.randint(0, cy)
+        im = im.crop((ox, oy, w - (cx - ox), h - (cy - oy)))
+        im = ImageEnhance.Brightness(im).enhance(random.uniform(0.93, 1.08))
+        im = ImageEnhance.Contrast(im).enhance(random.uniform(0.94, 1.07))
+        im = ImageEnhance.Color(im).enhance(random.uniform(0.92, 1.10))
+        if random.random() < 0.5:
+            im = im.transpose(Image.FLIP_LEFT_RIGHT)
+        out_dir = os.path.join(DATA_DIR, "tmp"); os.makedirs(out_dir, exist_ok=True)
+        out = os.path.join(out_dir, f"IMG_{time.strftime('%Y%m%d')}_{random.randint(100000, 999999)}.jpg")
+        im.save(out, "JPEG", quality=random.randint(86, 94))
+        return out
+    except Exception:
+        return path
+
+
+def ensure_photos(folder, log=print, min_new=5, get=12):
+    """Folder mein photos kam hon to muft photos (picsum.photos, koi key nahi) download kar ke wahi daal do."""
+    import urllib.request
+    os.makedirs(folder, exist_ok=True)
+    have = list_media_in_folder(folder, "photo")
+    if len(have) >= min_new:
+        return 0
+    log(T(f"    Folder has only {len(have)} photo(s) - downloading {get} free photos...",
+          f"    Folder mein sirf {len(have)} photo - {get} muft photos download ho rahi hain..."))
+    n = 0
+    for k in range(get):
+        try:
+            req = urllib.request.Request(f"https://picsum.photos/1080/1080?random={random.randint(1, 10 ** 9)}",
+                                         headers={"User-Agent": "Mozilla/5.0"})
+            data = urllib.request.urlopen(req, timeout=30).read()
+            if len(data) > 20000:
+                with open(os.path.join(folder, f"photo_{int(time.time())}_{k}.jpg"), "wb") as f:
+                    f.write(data)
+                n += 1
+        except Exception:
+            continue
+    log(T(f"    {n} photo(s) downloaded.", f"    {n} photos download ho gayin."))
+    return n
+
+
+def login_issue(bot):
+    """Login fail ki saaf wajah: (status, issue). 'Die' sirf jab ID sach mein mojood na ho."""
+    try:
+        if bot._human_check():
+            return "Suspended (checkpoint)", "Suspended (checkpoint) — 'confirm you're human'"
+    except Exception:
+        pass
+    st = "Not login"
+    try:
+        st = bot.account_state()
+    except Exception:
+        pass
+    txt = ""
+    try:
+        txt = bot._page_text().lower()
+    except Exception:
+        pass
+    if any(k in txt for k in ("password you've entered is incorrect", "password you’ve entered is incorrect",
+                              "wrong password", "incorrect password", "password that you've entered is incorrect",
+                              "forgot password?" if "the password" in txt else "\0")):
+        return "Wrong password", "Wrong password"
+    if st == "Disabled":
+        return "Disabled", "Disabled — Facebook ne ID band kar di"
+    if st.startswith("Suspended"):
+        return st, st
+    if any(k in txt for k in ("enter the code", "two-factor", "login code", "authentication app", "approve from another device",
+                              "check your notifications on another device", "go to your authentication")):
+        return "2FA / code", "2FA / code — Facebook code ya doosre device se approve maang raha hai"
+    if st == "Verification":
+        return "Checkpoint", "Checkpoint — verification maang raha hai"
+    if st == "Die":
+        return "Die", "Die — account mojood nahi"
+    return "Not login", "Not login — wajah pata nahi chali"
 
 
 def _safe_call(fn, *a):
@@ -6263,8 +6354,9 @@ class Automation:
             except Exception:
                 pass
         else:
-            self.log(T("    primary location not found (send me the page link to add it)",
-                       "    primary location nahi mili (link do to add kar dunga)"))
+            update_account(acc["id"], primary_loc="Unknown", last_update=_now_str()[:16])
+            self.log(T("    primary location not shown by Facebook → Unknown",
+                       "    Facebook ne primary location nahi dikhayi → Unknown"))
         return found
 
     def act_professional_mode(self):
@@ -6493,8 +6585,18 @@ class Automation:
         city = info.get("city") or "" if do_checkin else ""
         place = ", ".join(x for x in (city, info.get("regionName", "")) if x) if do_checkin else ""
         photo = ""
-        if with_photo and photo_folder and os.path.isdir(photo_folder):
-            photo = self._pick_media(photo_folder, "checkin_photos", "photo")
+        upload = ""
+        if with_photo and photo_folder:
+            try:
+                ensure_photos(photo_folder, self.log)          # folder khaali/kam -> khud photos download
+            except Exception as e:
+                self.log(f"    photos download: {e}")
+            if os.path.isdir(photo_folder):
+                photo = self._pick_media(photo_folder, "checkin_photos", "photo")
+            if photo:
+                upload = vary_photo(photo)                    # har ID ke liye thori badli hui (crop/roshni/rang)
+        if not caption:
+            caption = random.choice(EN_CAPTIONS)              # hamesha English, aam aur saaf
         if not do_checkin and not photo:
             self.log(T("  • Photo post: no unused photo in folder — skipped.", "  • Photo post: folder mein nayi photo nahi — skip."))
             return False
@@ -6513,7 +6615,7 @@ class Automation:
                     self._click_button(["Photo/video", "Photo/Video"]); time.sleep(2)
                     fi = self._find_file_input(media="image")
                 if fi:
-                    fi.set_input_files(photo); time.sleep(6)
+                    fi.set_input_files(upload or photo); time.sleep(6)
             if place:
                 if self._click_button(["Check in", "Check In", "Check-in"]):
                     time.sleep(3)
@@ -7894,6 +7996,18 @@ class AccountPanel:
             self.tree.bind("<Double-1>", lambda e: (lambda r: r and self.on_pick and get_account(r) and
                                                     self.on_pick(get_account(r)))(self.tree.identify_row(e.y)))
         self.tree.bind("<Button-1>", self._on_click)
+        # Bob jaisi table: column ke beech khari lakeerein + rows halki dhaari (har row alag nazar aaye)
+        self._vlines = []
+        if detail:
+            self.tree.tag_configure("r0", background="#2b2f3b")
+            self.tree.tag_configure("r1", background="#252935")
+            self.tree.bind("<Configure>", lambda e: self.tree.after_idle(self._grid_lines), add="+")
+            self.tree.bind("<ButtonRelease-1>", lambda e: self.tree.after(30, self._grid_lines), add="+")
+            _xs_set = xs.set
+
+            def _xs(*a):
+                _xs_set(*a); self.tree.after_idle(self._grid_lines)
+            self.tree.configure(xscrollcommand=_xs)
         # mouse daba kar kheencho = kai rows green (select); phir right-click → Select = sab par tick
         self._drag_anchor = None
         self.tree.bind("<ButtonPress-1>", lambda e: setattr(self, "_drag_anchor", self.tree.identify_row(e.y)), add="+")
@@ -8134,7 +8248,8 @@ class AccountPanel:
                 live = self.status.get(a["id"])
                 if live:
                     row[[c for c, _, _ in ACCOUNT_FIELDS].index("status")] = live
-                self.tree.insert("", "end", iid=a["id"], image=img, values=row)
+                self.tree.insert("", "end", iid=a["id"], image=img, values=row, tags=("r0" if i % 2 else "r1",))
+            self.tree.after_idle(self._grid_lines)
             self.lbl_total.config(text=f"Total {len(accs)}  |  Selected {len(self.checked)}"); self._persist()
             if self.show_pages:
                 self._render_pages()
@@ -8220,6 +8335,29 @@ class AccountPanel:
                 pass
         threading.Thread(target=work, daemon=True).start()
         return hit[1] if hit else "…"
+
+    def _grid_lines(self):
+        """Treeview mein column ke beech patli lakeerein (Bob Prime jaisi)."""
+        try:
+            for f in self._vlines:
+                f.destroy()
+            self._vlines = []
+            cols = ["#0"] + list(self.tree["displaycolumns"] if self.tree["displaycolumns"] != ("#all",) else self.tree["columns"])
+            widths = [int(self.tree.column(c, "width")) for c in cols]
+            total = sum(widths)
+            off = int((self.tree.xview()[0] or 0) * total)
+            h = self.tree.winfo_height()
+            x = 0
+            for w in widths[:-1]:
+                x += w
+                xx = x - off
+                if 0 < xx < self.tree.winfo_width():
+                    ln = tk.Frame(self.tree, bg="#4a5163", width=1, height=h)
+                    ln.place(x=xx - 1, y=0, width=1, relheight=1.0)
+                    ln.bind("<Button-1>", lambda e: "break")
+                    self._vlines.append(ln)
+        except Exception:
+            pass
 
     def _persist(self):
         """Tick kiye IDs yaad rakho (app band/khulne ke baad bhi) — jab tak khud na hatayein."""
@@ -12354,11 +12492,18 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         try:
             bot.start(acc)
             if not bot.login(wait_for_2fa_callback=self._wait_2fa):
-                st = bot.account_state()
+                st, issue = login_issue(bot)
                 self.after(0, lambda: self._set_status_all(acc["id"], st))
-                add_id_history(acc["id"], "login failed", f"{st}: " + (bot.last_error or "login failed"))
+                update_account(acc["id"], status=st)
+                add_id_history(acc["id"], "Login failed", issue)
                 return
             self.after(0, lambda: self._set_status_all(acc["id"], "Live"))
+            try:
+                _uid = bot._fb_uid()
+                if _uid:
+                    update_account(acc["id"], uid=_uid, status="Live")
+            except Exception:
+                pass
             add_id_history(acc["id"], _login_hist(bot), ""); _safe_call(save_login_cookies, bot.context, acc)
             if not self.stop_flag.is_set():
                 try:      # insaan ki tarah thora feed scroll, phir details
@@ -13877,7 +14022,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             for r in lst:
                 recs.append((str(r.get("time", "")), k, a, r))
         recs.sort(key=lambda x: x[0], reverse=True)          # naya upar
-        rows, out = [], []
+        rows, out, keymap = [], [], {}
         for i, (t, k, a, r) in enumerate(recs, 1):
             g = lambda key, akey=None: r.get(key) or a.get(akey or key, "") or ""
             who = r.get("name") or ("" if a.get("_noname") else a.get("name", "")) or r.get("email") or a.get("email") or k
@@ -13889,7 +14034,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             evl = ev.lower()
             tag = "ok" if " ok" in f" {evl}" else ("fail" if ("fail" in evl or "error" in evl or "suspend" in evl
                                                               or "checkpoint" in evl) else "ok")
-            out.append((f"h{i}", vals, tag)); rows.append(vals)
+            out.append((f"h{i}", vals, tag)); rows.append(vals); keymap[f"h{i}"] = k
         win = tk.Toplevel(self); win.title("ID History"); win.configure(bg="#1e2229")
         try:
             win.geometry("1500x700+40+40")
@@ -13903,6 +14048,32 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                       fixed=("no", "t", "id", "ev", "issue", "ip", "pl", "cr", "st", "vpn", "gr", "co", "dob", "ge"))
         tbl.pack(fill="both", expand=True)
         tbl.set_rows(out)
+
+        def relogin(ids):
+            accs2 = [x for x in load_accounts() if x["id"] in ids and not x.get("empty")]
+            if not accs2:
+                return
+            try:
+                n = max(1, int(self.login_threads.get().strip() or "5"))
+            except Exception:
+                n = 5
+            self.log_q.put(T(f"[ID History] Logging in again: {len(accs2)} ID(s)", f"[ID History] Dobara login: {len(accs2)} IDs"))
+            self._start_login_job(accs2, n, bool(self.login_detect.get()))
+
+        def hmenu(row, e):
+            if row[0] not in tbl.selected:
+                tbl._sel_set([row[0]])
+            ids = {keymap[x] for x in tbl.selected if x in keymap}
+            m = tk.Menu(win, tearoff=0, font=("Segoe UI", 11))
+            m.add_command(label="▶  " + T(f"Login again ({len(ids)} ID)", f"Dobara login ({len(ids)} ID)"), command=lambda: relogin(ids))
+            m.add_command(label="✔  " + T("Select all failed", "Sab failed select"),
+                          command=lambda: tbl._sel_set([key for key, v, tg in out if tg == "fail"]))
+            m.add_command(label="✔  " + T("Select all", "Sab select"), command=lambda: tbl._sel_set([key for key, _, _ in out]))
+            try:
+                m.tk_popup(e.x_root, e.y_root)
+            finally:
+                m.grab_release()
+        tbl.on_menu = hmenu
         bar = tk.Frame(win, bg="#1e2229"); bar.pack(fill="x", pady=6)
         ttk.Button(bar, text=T("Export CSV", "CSV export"),
                    command=lambda: self._export_csv([h for _, h in cols], rows, "ID History")).pack(side="left", padx=10)
@@ -15881,7 +16052,7 @@ downloads and replaces itself, then restarts. No manual download needed.
             bot.start(account)
             if not bot.login(wait_for_2fa_callback=self._wait_2fa):
                 if panel: panel.set_status(account["id"], bot.account_state())
-                add_id_history(account["id"], "login failed", bot.last_error or T("login did not happen", "login nahi hui"))
+                add_id_history(account["id"], "Login failed", login_issue(bot)[1])
                 return
             if panel: panel.set_status(account["id"], "Live")
             add_id_history(account["id"], _login_hist(bot), ""); _safe_call(save_login_cookies, bot.context, account)
@@ -16165,7 +16336,7 @@ downloads and replaces itself, then restarts. No manual download needed.
             bot.start(account)
             if not bot.login(wait_for_2fa_callback=self._wait_2fa):
                 if panel: panel.set_status(account["id"], bot.account_state())
-                add_id_history(account["id"], "login failed", bot.last_error or T("login did not happen", "login nahi hui"))
+                add_id_history(account["id"], "Login failed", login_issue(bot)[1])
                 return
             if panel: panel.set_status(account["id"], "Live")
             bot.run_active(settings, stop_check=self.stop_flag.is_set)
