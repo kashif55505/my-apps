@@ -1501,6 +1501,13 @@ def account_row(a, i):
     return [vals.get(k, a.get(k, "")) for k, _, _ in ACCOUNT_FIELDS]
 
 
+def _safe_call(fn, *a):
+    try:
+        return fn(*a)
+    except Exception:
+        return None
+
+
 def _login_hist(bot):
     """ID History ke liye saaf lafz: purana session khula, ya sach mein password se login hua."""
     return ("opened (already logged in)" if getattr(bot, "login_kind", "") == "session"
@@ -1694,6 +1701,127 @@ def _empty_row(prof):
     return {"id": f"empty:{prof}", "empty": True, "name": "", "email": "", "password": "", "page_name": "",
             "proxy": "", "ix_profile": "", "folder": "", "twofa": "", "ld_index": "", "profile": prof,
             "status": "Empty", "created": _now_str()[:16]}
+
+
+COOKIES_DIR = os.path.join(DATA_DIR, "cookies")
+
+
+def _cookie_file(acc_id):
+    return os.path.join(COOKIES_DIR, _safe_fname(str(acc_id), 80) + ".json")
+
+
+def save_login_cookies(ctx, acc):
+    """Browser band hote waqt Facebook login (cookies) alag file mein — backup se naye PC par login wapas."""
+    if not ctx or not acc or acc.get("empty"):
+        return
+    ck = [c for c in ctx.cookies() if "facebook.com" in (c.get("domain") or "")]
+    if not any(c.get("name") == "c_user" for c in ck):
+        return
+    os.makedirs(COOKIES_DIR, exist_ok=True)
+    _save(_cookie_file(acc["id"]), ck)
+
+
+def restore_login_cookies(ctx, acc, log=print):
+    """Browser mein login nahi (naya PC / restore) aur saved login maujood -> wahi daal do (password nahi)."""
+    try:
+        if not acc or any(c.get("name") == "c_user" for c in ctx.cookies("https://www.facebook.com")):
+            return
+        f = _cookie_file(acc["id"])
+        if not os.path.exists(f):
+            return
+        ck = _load(f, [])
+        if ck:
+            ctx.add_cookies(ck)
+            log(T(f"[{acc['name']}] Saved login restored (from backup).", f"[{acc['name']}] Saved login wapas lag gaya (backup se)."))
+    except Exception:
+        pass
+
+
+# ---------- Backup / Restore (Google Drive folder) ----------
+_BACKUP_SKIP = {"sessions", "media", "bin", "dp", "logs", ".chromium_ok", "owner.key", "tmp", "_deleted"}
+
+
+def gdrive_folder():
+    """Google Drive for Desktop ka folder dhoondo (G:\\My Drive waghera). Na mile to ''."""
+    cands = []
+    for d in "GHIJKLMNOPQRSTUVWXYZDEF":
+        for nm in ("My Drive", "Meri Drive", "Mi unidad", "Google Drive"):
+            cands.append(f"{d}:\\{nm}")
+    home = os.path.expanduser("~")
+    cands += [os.path.join(home, "Google Drive"), os.path.join(home, "My Drive"),
+              os.path.join(home, "Google Drive", "My Drive")]
+    for c in cands:
+        if os.path.isdir(c):
+            return c
+    return ""
+
+
+def backup_dir():
+    d = (load_settings().get("backup_dir") or "").strip()
+    if not d:
+        g = gdrive_folder()
+        d = os.path.join(g, "DK Facebook Uploader Backup") if g else ""
+    return d
+
+
+def make_backup(log=print):
+    """IDs, logins, pages, settings, tunnels, posted record — ek .zip Google Drive folder mein (videos nahi)."""
+    import zipfile
+    d = backup_dir()
+    if not d:
+        raise RuntimeError(T("Google Drive folder not found — install Google Drive for Desktop or choose a folder.",
+                             "Google Drive folder nahi mila — Google Drive for Desktop install karein ya folder chunein."))
+    os.makedirs(d, exist_ok=True)
+    # khule browsers ka login bhi abhi save ho (jo band hain un ka pehle se file mein hai)
+    out = os.path.join(d, time.strftime("FB_Uploader_backup_%Y-%m-%d_%H%M.zip"))
+    n = 0
+    with zipfile.ZipFile(out + ".part", "w", zipfile.ZIP_DEFLATED) as z:
+        for root, dirs, files in os.walk(DATA_DIR):
+            rel = os.path.relpath(root, DATA_DIR)
+            top = rel.split(os.sep)[0]
+            if top in _BACKUP_SKIP:
+                dirs[:] = []; continue
+            dirs[:] = [x for x in dirs if not (rel == "." and x in _BACKUP_SKIP)]
+            for fn in files:
+                if rel == "." and fn in _BACKUP_SKIP:
+                    continue
+                if fn.endswith((".tmp", ".part", ".lock")):
+                    continue
+                fp = os.path.join(root, fn)
+                try:
+                    z.write(fp, os.path.relpath(fp, DATA_DIR)); n += 1
+                except Exception:
+                    pass
+    os.replace(out + ".part", out)
+    olds = sorted(x for x in os.listdir(d) if x.startswith("FB_Uploader_backup_") and x.endswith(".zip"))
+    for x in olds[:-7]:                                   # aakhri 7 backup rakho
+        try:
+            os.remove(os.path.join(d, x))
+        except Exception:
+            pass
+    save_settings({"backup_last": time.time()})
+    log(T(f"[Backup] Saved {n} files → {out}", f"[Backup] {n} files save → {out}"))
+    return out
+
+
+def restore_backup(zpath, log=print):
+    """Backup .zip se sab wapas. Videos ke purane folders na milein to un ka record hata do (app dobara banayega)."""
+    import zipfile
+    with zipfile.ZipFile(zpath) as z:
+        for m in z.namelist():
+            if m.startswith(("/", "\\")) or ".." in m.replace("\\", "/").split("/") or m == "owner.key":
+                continue
+            z.extract(m, DATA_DIR)
+    try:
+        st = load_settings()
+        pf = {k: v for k, v in (st.get("page_folders") or {}).items() if v and os.path.isdir(v)}
+        upd = {"page_folders": pf}
+        if st.get("media_root") and not os.path.isdir(st.get("media_root")):
+            upd["media_root"] = ""
+        save_settings(upd)
+    except Exception:
+        pass
+    log(T("[Backup] Restored. Restart the app.", "[Backup] Restore ho gaya. App dobara kholein."))
 
 
 def remove_account(acc_id, delete_profile=False):
@@ -3319,6 +3447,7 @@ class Automation:
         if b0 in ("fbbrowser", "chromium", "") or b0 is None:
             self.context, self._grid_slot = fb_browser_launch(self._pw, account, cfg, self.headless, self.log)
             self.page = self.context.pages[0] if self.context.pages else self.context.new_page()
+            restore_login_cookies(self.context, account, self.log)
             return
 
         user_dir = session_dir_for(account["id"])
@@ -3544,6 +3673,10 @@ class Automation:
                     pass
                 self._ix_browser = None
             elif self.context:
+                try:
+                    save_login_cookies(self.context, self.current_acc)   # backup / naye PC ke liye login
+                except Exception:
+                    pass
                 self.context.close()
             if self._pw:
                 self._pw.stop()
@@ -9070,7 +9203,8 @@ class ProUIMixin:
     def _status_tick(self):
         try:
             accs = load_accounts()
-            live = sum(1 for a in accs if str(self.api_status_map.get(a["id"], "")).lower().startswith("live"))
+            accs = [a for a in accs if not a.get("empty")]          # khaali PRO lines ID nahi
+            live = sum(1 for a in accs if str(self.api_status_map.get(a["id"], "") or a.get("status", "")).lower().startswith("live"))
             br = {"fbbrowser": "FB Browser", "ixbrowser": "ixBrowser", "chrome": "Chrome", "custom": "Custom"}.get(
                 load_settings().get("browser", "fbbrowser"), "FB Browser")
             self._status_lbl.config(text=f"●  Ready   ·   {len(accs)} profiles   ·   {live} live   ·   {br}")
@@ -9160,7 +9294,8 @@ class ProUIMixin:
         P = PAL
         try:
             accs = load_accounts()
-            live = sum(1 for a in accs if str(self.api_status_map.get(a["id"], "")).lower().startswith("live"))
+            accs = [a for a in accs if not a.get("empty")]          # khaali PRO lines ID nahi
+            live = sum(1 for a in accs if str(self.api_status_map.get(a["id"], "") or a.get("status", "")).lower().startswith("live"))
             pages = sum(1 for a in accs for p in (a.get("pages") or []) if p.get("enabled"))
             api_on = sum(1 for p in api_load()["pages"].values() if p.get("enabled"))
             today = time.strftime("%Y-%m-%d")
@@ -11807,7 +11942,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 add_id_history(acc["id"], "login failed", f"{st}: " + (bot.last_error or "login failed"))
                 return
             self.after(0, lambda: self._set_status_all(acc["id"], "Live"))
-            add_id_history(acc["id"], _login_hist(bot), "")
+            add_id_history(acc["id"], _login_hist(bot), ""); _safe_call(save_login_cookies, bot.context, acc)
             if not self.stop_flag.is_set():
                 try:      # insaan ki tarah thora feed scroll, phir details
                     bot.page.goto(FB_HOME, wait_until="domcontentloaded")
@@ -14126,6 +14261,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._sch_upd_until()
         self.after(1500, self._sch_refresh)
         threading.Thread(target=self._sch_loop, daemon=True).start()
+        self.after(90 * 1000, self._backup_auto_loop)      # roz ka backup (Google Drive)
 
     def _sch_data(self):
         return load_settings().get("page_sched", {}) or {}
@@ -14767,6 +14903,35 @@ downloads and replaces itself, then restarts. No manual download needed.
         self.set_tunnel_on = tk.IntVar(value=1 if s.get("tunnel_on") else 0)
         self.set_ld_path = tk.StringVar(value=s.get("ld_console_path", ""))
 
+        # Backup (Google Drive) — naye PC par sab wapas
+        bk = ttk.LabelFrame(colR, text=T("Backup — Google Drive (IDs, logins, pages, tunnels, settings)",
+                                         "Backup — Google Drive (IDs, login, pages, tunnels, settings)"), style="Set.TLabelframe")
+        bk.pack(fill="x", padx=12, pady=10)
+        self.set_backup_dir = tk.StringVar(value=backup_dir())
+        br = ttk.Frame(bk); br.pack(fill="x", padx=10, pady=(8, 4))
+        L(br, T("Folder:", "Folder:")).pack(side="left")
+        E(br, self.set_backup_dir, 26)
+        def _pick_bk():
+            d = filedialog.askdirectory(title="Backup folder (Google Drive)")
+            if d:
+                self.set_backup_dir.set(d)
+                save_settings({"backup_dir": d})
+        ttk.Button(br, text="...", width=3, command=_pick_bk).pack(side="left")
+        self.set_backup_auto = tk.IntVar(value=1 if s.get("backup_auto", True) else 0)
+        C(bk, T("Automatic backup every day", "Har roz khud backup"), self.set_backup_auto).pack(anchor="w", padx=10, pady=2)
+        bb = ttk.Frame(bk); bb.pack(fill="x", padx=10, pady=(4, 6))
+        tk.Button(bb, text=T("⬆ Backup now", "⬆ Abhi backup"), command=self._backup_now, bg="#1667d9", fg="white",
+                  relief="flat", font=("Segoe UI", 12, "bold"), padx=12, pady=3, cursor="hand2").pack(side="left")
+        tk.Button(bb, text=T("⬇ Restore from backup", "⬇ Backup se wapas"), command=self._restore_now, bg="#8a5a12",
+                  fg="white", relief="flat", font=("Segoe UI", 12, "bold"), padx=12, pady=3, cursor="hand2").pack(side="left", padx=8)
+        _bl = s.get("backup_last")
+        self._bk_lbl = ttk.Label(bk, text=(T("Last backup: ", "Aakhri backup: ") + time.strftime("%Y-%m-%d %H:%M", time.localtime(_bl)))
+                                 if _bl else T("No backup yet.", "Abhi koi backup nahi."), style="SetM.TLabel")
+        self._bk_lbl.pack(anchor="w", padx=10, pady=(0, 2))
+        ttk.Label(bk, text=T("Needs Google Drive for Desktop on this PC. Videos are not backed up — they download again from TikTok links.",
+                             "Is PC par Google Drive for Desktop chahiye. Videos backup nahi hoti — TikTok links se dobara download hongi."),
+                  style="SetM.TLabel", wraplength=600, justify="left").pack(anchor="w", padx=10, pady=(0, 8))
+
         # Daily auto-upload
         da = ttk.LabelFrame(colR, text=T("Daily auto-upload (runs automatically at this time)", "Daily auto-upload (roz isi time khud chale)"),
                             style="Set.TLabelframe")
@@ -14813,6 +14978,57 @@ downloads and replaces itself, then restarts. No manual download needed.
                        bg="#1f8a3a", fg="white", activebackground="#25a046", activeforeground="white",
                        relief="flat", font=("Segoe UI", 13, "bold"), padx=18, pady=6, cursor="hand2")
         sv.pack(anchor="w", padx=14, pady=14)
+
+    def _backup_now(self, quiet=False):
+        try:
+            d = (getattr(self, "set_backup_dir", None).get().strip() if getattr(self, "set_backup_dir", None) else "")
+            if d:
+                save_settings({"backup_dir": d})
+        except Exception:
+            pass
+
+        def work():
+            try:
+                out = make_backup(lambda m: self.log_q.put(m))
+                def ok():
+                    try:
+                        self._bk_lbl.config(text=T("Last backup: ", "Aakhri backup: ") + time.strftime("%Y-%m-%d %H:%M"))
+                    except Exception:
+                        pass
+                    if not quiet:
+                        messagebox.showinfo("Backup", T(f"Backup saved:\n{out}", f"Backup save ho gaya:\n{out}"))
+                self.after(0, ok)
+            except Exception as e:
+                self.log_q.put(f"[Backup] {e}")
+                if not quiet:
+                    self.after(0, lambda: messagebox.showerror("Backup", str(e)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _restore_now(self):
+        z = filedialog.askopenfilename(title=T("Choose backup .zip", "Backup .zip chunein"), initialdir=backup_dir() or None,
+                                       filetypes=[("Backup", "FB_Uploader_backup_*.zip"), ("Zip", "*.zip")])
+        if not z:
+            return
+        if not messagebox.askyesno("Restore", T("Restore this backup? Current IDs/settings on this PC will be replaced by the backup.",
+                                                 "Yeh backup lagayein? Is PC ki IDs/settings backup wali se badal jayengi.")):
+            return
+        try:
+            restore_backup(z, lambda m: self.log_q.put(m))
+            messagebox.showinfo("Restore", T("Done. The app will close now — open it again.",
+                                             "Ho gaya. App ab band hoga — dobara kholein."))
+            self.after(300, lambda: os._exit(0))
+        except Exception as e:
+            messagebox.showerror("Restore", str(e))
+
+    def _backup_auto_loop(self):
+        """Har 6 ghante dekho: 24 ghante se backup nahi hua aur auto on -> chupke se backup."""
+        try:
+            st = load_settings()
+            if st.get("backup_auto", True) and backup_dir() and time.time() - float(st.get("backup_last") or 0) > 24 * 3600:
+                self._backup_now(quiet=True)
+        except Exception:
+            pass
+        self.after(6 * 3600 * 1000, self._backup_auto_loop)
 
     def _ai_apply_preset(self):
         name = self.set_ai_provider.get()
@@ -14928,6 +15144,8 @@ downloads and replaces itself, then restarts. No manual download needed.
                        "use_ixbrowser": br == "ixbrowser", "ix_max_per_day": ix_max,
                        "ix_limit_on": bool(self.set_ix_limit_on.get()),
                        "daily_auto": bool(self.set_daily_auto.get()),
+                       "backup_auto": bool(self.set_backup_auto.get()),
+                       "backup_dir": self.set_backup_dir.get().strip(),
                        "daily_time": self.set_daily_time.hhmm24(),
                        "daily_kind": self.set_daily_kind.get(),
                        "daily_threads": 5,
@@ -15202,7 +15420,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                 add_id_history(account["id"], "login failed", bot.last_error or T("login did not happen", "login nahi hui"))
                 return
             if panel: panel.set_status(account["id"], "Live")
-            add_id_history(account["id"], _login_hist(bot), "")
+            add_id_history(account["id"], _login_hist(bot), ""); _safe_call(save_login_cookies, bot.context, account)
             targets = posting_targets(account)
             if cfg.get("only_pages") is not None:
                 want = cfg["only_pages"].get(account["id"], set())
