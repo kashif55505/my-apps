@@ -14278,7 +14278,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         LATEST = T("Latest run", "Latest run")
         win = tk.Toplevel(self); win.title("ID History"); win.configure(bg="#1e2229")
         try:
-            win.geometry("1500x700+40+40")
+            win.geometry("1500x700+40+40"); win.minsize(900, 400)
+            win.after(50, lambda: win.state("zoomed"))     # poori screen par khule
         except Exception:
             pass
         hdr = tk.Frame(win, bg="#14171c"); hdr.pack(fill="x")
@@ -14312,7 +14313,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             if pick not in vals:
                 pick = LATEST; runv.set(LATEST)
             if pick == LATEST:
-                want = order[0] if order else None
+                want = order[0] if order else ""          # abhi koi run nahi -> purani history
             elif pick == OLD:
                 want = ""
             elif pick == ALL:
