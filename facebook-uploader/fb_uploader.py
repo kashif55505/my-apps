@@ -786,6 +786,41 @@ def wg_restart(name, log=print):
     return wg_ensure(name, log)
 
 
+def wg_heal(acc, log=print):
+    """Login se pehle: ID ka tunnel chal raha hai? Nahi to dobara jodo; phir bhi nahi to
+    kisi chalte (kam istemal wale) tunnel par shift karo. Return (acc, note)."""
+    px = str(acc.get("proxy", "") or "").strip()
+    if not px.lower().startswith("wg:"):
+        return acc, ""
+    cur = px[3:].strip()
+    try:
+        quick_ip_check(acc, timeout=20)
+        return acc, ""
+    except Exception:
+        pass
+    log(T(f"[{acc.get('name') or acc.get('email')}] VPN '{cur}' not working — looking for a working tunnel…",
+          f"[{acc.get('name') or acc.get('email')}] VPN '{cur}' nahi chal raha — chalta tunnel dhoond raha hoon…"))
+    use = {}
+    for a0 in load_accounts():
+        p0 = str(a0.get("proxy", "") or "")
+        if p0.lower().startswith("wg:"):
+            use[p0[3:]] = use.get(p0[3:], 0) + 1
+    cands = sorted([t["name"] for t in wg_list() if t["name"] != cur], key=lambda n: use.get(n, 0))
+    for n in cands[:8]:
+        try:
+            info = socks_ipinfo(wg_ensure(n, log), timeout=20)
+            if info.get("status") != "success":
+                continue
+        except Exception:
+            continue
+        update_account(acc["id"], proxy="wg:" + n, geo=None, ip_info=None)
+        acc = dict(acc, proxy="wg:" + n, geo=None, ip_info=None)
+        note = f"VPN {cur} dead → moved to {n}"
+        log(f"[{acc.get('name') or acc.get('email')}] {note}")
+        return acc, note
+    return acc, f"VPN {cur} dead (no working tunnel found)"
+
+
 def quick_ip_check(acc, timeout=20):
     """ID ka IP browser ke bina: WireGuard tunnel -> SOCKS se; http proxy -> urllib; kuch nahi -> seedha."""
     import urllib.request
@@ -12489,7 +12524,11 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         log = lambda m: self.log_q.put(m)
         bot = Automation(log=log, headless=False, browser_cfg=load_settings())
         self.after(0, lambda: self._set_status_all(acc["id"], "Login..."))
+        vpn_note = ""
         try:
+            acc, vpn_note = wg_heal(acc, log)
+            if vpn_note:
+                self.after(0, self._refresh_all_panels)
             bot.start(acc)
             if not bot.login(wait_for_2fa_callback=self._wait_2fa):
                 st, issue = login_issue(bot)
@@ -12526,7 +12565,16 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 self._new_id_tasks(bot, acc)
         except Exception as e:
             log(T(f"[{acc['name']}] Login error: {e}", f"[{acc['name']}] Login error: {e}"))
-            self.after(0, lambda: self._set_status_all(acc["id"], "Error"))
+            es = str(e)
+            if "could not be checked" in es or "check nahi hua" in es:
+                st, issue = "VPN error", (vpn_note or "VPN/IP check failed") + " — Facebook not opened"
+            elif "BLOCK IP" in es:
+                st, issue = "Blocked IP", "Blocked country IP — Facebook not opened"
+            else:
+                st, issue = "Error", es[:120]
+            self.after(0, lambda: self._set_status_all(acc["id"], st))
+            _safe_call(lambda: update_account(acc["id"], status=st))
+            _safe_call(add_id_history, acc["id"], "Login failed", issue)
         finally:
             time.sleep(3); bot.stop()
 
