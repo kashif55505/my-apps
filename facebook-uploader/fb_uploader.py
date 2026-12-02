@@ -781,6 +781,33 @@ def wg_restart(name, log=print):
     return wg_ensure(name, log)
 
 
+def quick_ip_check(acc, timeout=20):
+    """ID ka IP browser ke bina: WireGuard tunnel -> SOCKS se; http proxy -> urllib; kuch nahi -> seedha."""
+    import urllib.request
+    px = str(acc.get("proxy", "") or "").strip()
+    url = "http://ip-api.com/json/?fields=status,query,city,regionName,country,countryCode,timezone,lat,lon,isp"
+    if px.lower().startswith("wg:"):
+        last = None
+        for attempt in range(2):
+            try:
+                port = (wg_ensure if attempt == 0 else wg_restart)(px[3:].strip())
+                return socks_ipinfo(port, timeout=timeout if attempt == 0 else timeout + 10)
+            except Exception as e:
+                last = e
+        raise last
+    if px:
+        pp = parse_proxy(px) or {}
+        srv = str(pp.get("server", ""))
+        if srv.startswith("http"):
+            hostport = srv.split("://", 1)[1]
+            auth = f"{pp['username']}:{pp.get('password', '')}@" if pp.get("username") else ""
+            prox = f"http://{auth}{hostport}"
+            op = urllib.request.build_opener(urllib.request.ProxyHandler({"http": prox, "https": prox}))
+            return json.loads(op.open(url, timeout=timeout).read().decode())
+        raise RuntimeError("socks proxy with password — use Open in Browser")
+    return json.loads(urllib.request.urlopen(url, timeout=timeout).read().decode())
+
+
 def wg_stop_all():
     for p in list(_WG_PROCS.values()):
         try:
@@ -9602,7 +9629,7 @@ class ProUIMixin:
                 for attempt in range(2):
                     try:
                         port = (wg_ensure if attempt == 0 else wg_restart)(n, lambda m: self.log_q.put(m))
-                        j = socks_ipinfo(port, timeout=15 if attempt == 0 else 25)
+                        j = socks_ipinfo(port, timeout=25 if attempt == 0 else 35)
                         self._wg_status[n] = f"{j.get('query')} · {j.get('city')}, {j.get('countryCode')}"
                         break
                     except Exception as e:
@@ -13676,11 +13703,32 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.log_q.put(T(f"Bulk import: {added} added, {skipped} skipped.", f"Bulk import: {added} added, {skipped} skipped."))
 
     def _check_ip_selected(self):
-        accs = self.acc_table.checked_accounts()
+        """Tez IP check: browser khole bina, seedha har ID ke tunnel/proxy se — kai IDs ek saath."""
+        accs = [a for a in self.acc_table.checked_accounts() if not a.get("empty")]
         if not accs:
-            messagebox.showwarning(T("Wait", "Ruko"), T("Select one ID with ✔.", "Aik ID ✔ karein."))
+            messagebox.showwarning(T("Wait", "Ruko"), T("Tick ID(s) with ✔.", "ID(s) ✔ karein."))
             return
-        threading.Thread(target=self._run_ip_check, args=(accs[0],), daemon=True).start()
+        self.log_q.put(T(f"[IP] Checking {len(accs)} ID(s)...", f"[IP] {len(accs)} IDs check ho rahi hain..."))
+
+        def one(a):
+            try:
+                j = quick_ip_check(a)
+                update_account(a["id"], ip_info=j, last_ip=j.get("query"))
+                vpn = str(a.get("proxy", "") or "")
+                vpn = vpn[3:] if vpn.lower().startswith("wg:") else ("proxy" if vpn else T("NO VPN", "VPN NAHI"))
+                flag = "  ⚠ PAKISTAN" if str(j.get("countryCode", "")).upper() == "PK" else ""
+                self.log_q.put(f"[IP] {a['name']}: {j.get('query')} — {j.get('city')}, {j.get('countryCode')}  ({vpn}){flag}")
+            except Exception as e:
+                self.log_q.put(T(f"[IP] {a['name']}: FAILED ({str(e)[:70]}) — tunnel not working?",
+                                 f"[IP] {a['name']}: NAHI HUA ({str(e)[:70]}) — tunnel nahi chal raha?"))
+
+        def work():
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=6) as ex:
+                list(ex.map(one, accs))
+            self.log_q.put(T("[IP] Done — see the IP location column.", "[IP] Ho gaya — IP location column dekhein."))
+            self.after(0, self._refresh_all_panels)
+        threading.Thread(target=work, daemon=True).start()
 
     def _refresh_all_panels(self):
         for p in self._panels:
