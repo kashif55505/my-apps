@@ -29,44 +29,48 @@ func (c *countRT) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestDriveEngine(t *testing.T) {
-	u := "https://drive.usercontent.google.com/download?id=1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ&export=download&confirm=t"
-	h1 := httpClient.Transport
-	h2 := &http.Transport{Proxy: http.ProxyFromEnvironment, MaxIdleConnsPerHost: 64, DisableCompression: true, ForceAttemptHTTP2: true, ResponseHeaderTimeout: 30 * time.Second}
+	ids := []string{"1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ"}
+	h1, h2 := httpClient.Transport, httpClientH2.Transport
 	for round := 1; round <= 2; round++ {
-		for _, c := range []struct {
-			name  string
-			rt    http.RoundTripper
-			conns int
-		}{{"engine h1 16", h1, 16}, {"engine h1 8", h1, 8}, {"engine h2 16", h2, 16}, {"engine h2 8", h2, 8}} {
-			cr := &countRT{rt: c.rt, codes: map[string]int{}}
-			httpClient.Transport = cr
-			dir := t.TempDir()
-			m := NewManager(filepath.Join(dir, "data"))
-			m.SetSettings(Settings{DownloadDir: filepath.Join(dir, "out"), Connections: c.conns, MaxParallel: 3})
-			t0 := time.Now()
-			task := m.Add(u, "", nil, "file", "", "", true)
-			peak := 0
-			for time.Since(t0) < 3*time.Minute {
+		for _, id := range ids {
+			for _, c := range []struct{ name, url string; forceH1 bool }{
+				{"auto (uc link)", "https://drive.google.com/uc?id=" + id + "&export=download", false},
+				{"auto", "https://drive.usercontent.google.com/download?id=" + id + "&export=download&confirm=t", false},
+				{"forced h1", "https://drive.usercontent.google.com/download?id=" + id + "&export=download&confirm=t", true},
+			} {
+				cr := &countRT{rt: h2, codes: map[string]int{}}
+				if c.forceH1 {
+					cr.rt = h1
+				}
+				httpClientH2.Transport = cr
+				httpClient.Transport = &countRT{rt: h1, codes: cr.codes}
+				dir := t.TempDir()
+				m := NewManager(filepath.Join(dir, "data"))
+				m.SetSettings(Settings{DownloadDir: filepath.Join(dir, "out"), Connections: 16, MaxParallel: 3})
+				t0 := time.Now()
+				task := m.Add(c.url, "", nil, "file", "", "", true)
+				peak := 0
+				for time.Since(t0) < 3*time.Minute {
+					v := task.View()
+					if v.Conns > peak {
+						peak = v.Conns
+					}
+					if v.Status == "completed" || v.Status == "error" {
+						break
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
 				v := task.View()
-				if v.Conns > peak {
-					peak = v.Conns
+				secs := time.Since(t0).Seconds()
+				var sz int64
+				if fi, _ := os.Stat(task.FullPath()); fi != nil {
+					sz = fi.Size()
 				}
-				if v.Status == "completed" || v.Status == "error" {
-					break
-				}
-				time.Sleep(100 * time.Millisecond)
+				t.Logf("round %d %s %-15s %s %q %.1f MB in %.1fs = %.1f MB/s peak %d responses %v %s", round, id[:6], c.name, v.Status, v.Name, float64(sz)/1048576, secs, float64(sz)/1048576/secs, peak, cr.codes, v.Error)
+				m.PauseAll()
+				os.RemoveAll(dir)
 			}
-			v := task.View()
-			secs := time.Since(t0).Seconds()
-			fi, _ := os.Stat(task.FullPath())
-			var sz int64
-			if fi != nil {
-				sz = fi.Size()
-			}
-			t.Logf("round %d %-13s %s %.1f MB in %.1fs = %.1f MB/s peak conns %d responses %v %s", round, c.name, v.Status, float64(sz)/1048576, secs, float64(sz)/1048576/secs, peak, cr.codes, v.Error)
-			m.PauseAll()
-			os.RemoveAll(dir)
 		}
 	}
-	httpClient.Transport = h1
+	httpClient.Transport, httpClientH2.Transport = h1, h2
 }

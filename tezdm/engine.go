@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"mime"
 	"net/http"
@@ -404,6 +405,64 @@ var httpClient = &http.Client{Transport: &http.Transport{
 	TLSNextProto:          map[string]func(string, *tls.Conn) http.RoundTripper{},
 }}
 
+// Google's download servers (Drive, googleusercontent ...) serve many parts best as
+// HTTP/2 streams over one connection, like Chrome does: many separate connections from
+// one home connection get throttled there. Everything else: one connection per part.
+var httpClientH2 = &http.Client{Transport: &http.Transport{
+	Proxy:                 http.ProxyFromEnvironment,
+	MaxIdleConnsPerHost:   64,
+	IdleConnTimeout:       60 * time.Second,
+	DisableCompression:    true,
+	TLSHandshakeTimeout:   20 * time.Second,
+	ResponseHeaderTimeout: 30 * time.Second,
+	ForceAttemptHTTP2:     true,
+}}
+
+func googleHost(host string) bool {
+	host = strings.ToLower(host)
+	for _, d := range []string{"google.com", "googleusercontent.com", "googleapis.com", "gvt1.com", "ggpht.com"} {
+		if host == d || strings.HasSuffix(host, "."+d) {
+			return true
+		}
+	}
+	return false
+}
+
+func clientFor(u string) *http.Client {
+	if pu, err := url.Parse(u); err == nil && pu.Scheme == "https" && googleHost(pu.Hostname()) {
+		return httpClientH2
+	}
+	return httpClient
+}
+
+func googleDrive(u *url.URL) bool {
+	h := strings.ToLower(u.Hostname())
+	return h == "drive.google.com" || h == "drive.usercontent.google.com" || h == "docs.google.com"
+}
+
+var errDriveLimit = errors.New("Google Drive did not give the file: too many people downloaded it recently (Drive's daily limit), or it needs you to be signed in. Open it in Chrome while signed in and download again, or try later")
+
+// Google Drive's "can't scan this file for viruses" page: a form that leads to the real file
+var driveForm = regexp.MustCompile(`(?is)<form[^>]+id="download-form"[^>]+action="([^"]+)"(.*?)</form>`)
+var driveInput = regexp.MustCompile(`(?i)<input[^>]+name="([^"]+)"[^>]+value="([^"]*)"`)
+
+func driveConfirmURL(page string) string {
+	m := driveForm.FindStringSubmatch(page)
+	if m == nil {
+		return ""
+	}
+	u, err := url.Parse(html.UnescapeString(m[1]))
+	if err != nil || u.Scheme != "https" || !googleDrive(u) {
+		return ""
+	}
+	q := u.Query()
+	for _, in := range driveInput.FindAllStringSubmatch(m[2], -1) {
+		q.Set(html.UnescapeString(in[1]), html.UnescapeString(in[2]))
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 // errConnLimit: the server refuses more connections while others are downloading;
 // the extra connection stops and its part goes to a connection that works
 var errConnLimit = errors.New("server allows fewer connections")
@@ -413,19 +472,33 @@ func refusalStatus(code int) bool {
 }
 
 func (t *Task) probe(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", t.URL, nil)
+	return t.probeURL(ctx, t.URL, true)
+}
+
+func (t *Task) probeURL(ctx context.Context, u string, followDrive bool) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 	if err != nil {
 		return err
 	}
 	t.reqHeaders(req)
 	req.Header.Set("Range", "bytes=0-")
-	resp, err := httpClient.Do(req)
+	resp, err := clientFor(u).Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("server returned HTTP %d", resp.StatusCode)
+	}
+	// Google Drive never sends a web page as the file: it is the virus-scan warning
+	// (follow its "Download anyway" form) or the download-limit / sign-in page
+	if googleDrive(resp.Request.URL) && strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+		page, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if next := driveConfirmURL(string(page)); next != "" && followDrive {
+			resp.Body.Close()
+			return t.probeURL(ctx, next, false)
+		}
+		return errDriveLimit
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -553,7 +626,7 @@ func (t *Task) single(ctx context.Context, part string) error {
 	t.mu.Unlock()
 	req, _ := http.NewRequestWithContext(ctx, "GET", t.FinalURL, nil)
 	t.reqHeaders(req)
-	resp, err := httpClient.Do(req)
+	resp, err := clientFor(t.FinalURL).Do(req)
 	if err != nil {
 		return err
 	}
@@ -851,7 +924,7 @@ func (t *Task) fetchSeg(ctx context.Context, f *os.File, seg *Seg) error {
 			if validator != "" {
 				req.Header.Set("If-Range", validator) // server sends the whole new file if it changed
 			}
-			resp, err := httpClient.Do(req)
+			resp, err := clientFor(t.FinalURL).Do(req)
 			if err != nil {
 				refused = true
 				return err
