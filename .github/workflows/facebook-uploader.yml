@@ -110,8 +110,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES=$(git log -1 --pretty=%B)
+          CORE=$(sed -n 's/^CORE_VERSION = \([0-9]*\).*/\1/p' fb_uploader.py | head -1)
+          cp fb_uploader.py "fb_uploader-core${CORE}-v${VERSION}.py"
           gh release create "fbu-v${VERSION}" \
             "Facebook_Uploader-v${VERSION}.exe" \
             "Facebook_Uploader_Setup-v${VERSION}.exe" \
+            "fb_uploader-core${CORE}-v${VERSION}.py" \
             --title "DK Facebook Uploader ${VERSION}" --latest=false \
             --notes "$NOTES" --target "$GITHUB_SHA"

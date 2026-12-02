@@ -67,6 +67,47 @@ if sys.platform.startswith("win"):
 # VERSION + AUTO-UPDATE (GitHub se)
 # ============================================================
 APP_VERSION = "2.008"
+# CORE_VERSION: exe ke andar ki cheezein (Python packages, browser). Jab tak yeh same hai, update sirf
+# chhoti code file (~0.5 MB) se hota hai. Koi naya package / bara badlaav ho to +1 -> poora exe update.
+CORE_VERSION = 1
+
+
+def _dk_code_boot():
+    """Chhota update: AppData\\Facebook Uploader\\code\\fb_uploader.py naya ho (aur core same) to wahi chalao.
+    Pichli dafa woh khul na saka ho (starting.flag reh gaya) to usay chhor kar exe wala code."""
+    if not getattr(sys, "frozen", False) or os.environ.get("DK_CODE_RUNNING"):
+        return
+    os.environ["DK_EXE_CORE"] = str(CORE_VERSION); os.environ["DK_EXE_VERSION"] = APP_VERSION
+    try:
+        import re as _re
+        d = os.path.join(os.environ.get("APPDATA") or os.path.dirname(sys.executable), "Facebook Uploader", "code")
+        f = os.path.join(d, "fb_uploader.py"); flag = os.path.join(d, "starting.flag")
+        if not os.path.isfile(f):
+            return
+        if os.path.exists(flag):
+            try:
+                os.replace(f, f + ".bad"); os.remove(flag)
+            except Exception:
+                pass
+            return
+        txt = open(f, encoding="utf-8").read()
+        mv = _re.search(r'^APP_VERSION = "([^"]+)"', txt, _re.M)
+        mc = _re.search(r'^CORE_VERSION = (\d+)', txt, _re.M)
+        vt = lambda v: tuple(int(x) for x in v.split("."))
+        if not mv or not mc or int(mc.group(1)) != CORE_VERSION or vt(mv.group(1)) <= vt(APP_VERSION):
+            return
+        open(flag, "w").write(mv.group(1))
+        os.environ["DK_CODE_RUNNING"] = "1"
+        import runpy
+        runpy.run_path(f, run_name="__main__")
+        sys.exit(0)
+    except SystemExit:
+        raise
+    except Exception:
+        return
+
+
+_dk_code_boot()
 # Apni GitHub repo (update isi se aayega)
 GITHUB_OWNER = "kashif55505"
 GITHUB_REPO = "my-apps"
@@ -209,6 +250,54 @@ def _do_update(log=print):
                     rels = [{"assets": [{"name": f"Facebook_Uploader-v{v_}.exe", "browser_download_url": u_, "size": sz}]}]
                 except Exception:
                     rels = []
+            # --- chhota update (sirf code, ~0.5 MB) agar exe ka core wahi hai ---
+            try:
+                import re as _re
+                exe_core = int(os.environ.get("DK_EXE_CORE") or CORE_VERSION)
+                fbu = [r for r in rels if str(r.get("tag_name", "")).startswith("fbu-v")]
+                if fbu:
+                    top = max(fbu, key=lambda r: _ver_tuple(r["tag_name"][5:]))
+                    rels = [top] + [r for r in rels if r is not top]
+                    topv = top["tag_name"][5:]
+                    cd = os.path.join(DATA_DIR, "code")
+                    bad = os.path.join(cd, "fb_uploader.py.bad")
+                    bad_v = ""
+                    if os.path.exists(bad):
+                        m_ = _re.search(r'^APP_VERSION = "([^"]+)"', open(bad, encoding="utf-8", errors="ignore").read(), _re.M)
+                        bad_v = m_.group(1) if m_ else ""
+                    for a in top.get("assets", []):
+                        m = _re.fullmatch(r"fb_uploader-core(\d+)-v[\d.]+\.py", a.get("name", ""))
+                        if m and int(m.group(1)) == exe_core and bad_v != topv:
+                            log(T("Update: small update (code only)...", "Update: chhota update (sirf code)..."))
+                            os.makedirs(cd, exist_ok=True)
+                            part = os.path.join(cd, "fb_uploader.py.download")
+                            if os.path.exists(part):
+                                os.remove(part)
+                            _download_resume(a["browser_download_url"], part, log)
+                            src = open(part, encoding="utf-8").read()
+                            compile(src, "fb_uploader.py", "exec")          # kharab file kabhi nahi lagegi
+                            if f'APP_VERSION = "{topv}"' not in src:
+                                raise RuntimeError("version mismatch")
+                            os.replace(part, os.path.join(cd, "fb_uploader.py"))
+                            for x in (os.path.join(cd, "starting.flag"), bad):
+                                try:
+                                    os.remove(x)
+                                except Exception:
+                                    pass
+                            _UPDATE_STAGED["done"] = True
+                            cur = sys.executable
+                            bat = os.path.join(cd, "_restart.bat")
+                            with open(bat, "w", encoding="utf-8") as f:
+                                f.write("@echo off\r\ntimeout /t 3 /nobreak >nul\r\n")
+                                f.write(f'start "" "{cur}"\r\ndel "%~f0"\r\n')
+                            env = {k: v for k, v in os.environ.items()
+                                   if not k.upper().startswith(("_MEI", "_PYI", "PYINSTALLER", "DK_"))}
+                            env.pop("TCL_LIBRARY", None); env.pop("TK_LIBRARY", None)
+                            subprocess.Popen(["cmd", "/c", bat], env=env, **_NOWIN)
+                            log(T(f"Update {topv} ready (small) — the app will restart.", f"Update {topv} tayyar (chhota) — app dobara khulega."))
+                            return "restart_exe"
+            except Exception as e:
+                log(f"Update: chhota update nahi chala ({e}) — poora update...")
             url = None
             want_size = 0
             for rel in rels:   # newest first
@@ -379,8 +468,18 @@ def _save(path, data):
                 pass
 
 
+def _pro_key(a):
+    import re as _re
+    m = _re.fullmatch(r"[Pp]0*(\d+)", str((a or {}).get("profile", "") or "").strip()) if isinstance(a, dict) else None
+    return (0, int(m.group(1))) if m else (1, 0)
+
+
 def load_accounts():
     accs = _load(ACCOUNTS_FILE, [])
+    try:
+        accs = sorted(accs, key=_pro_key)          # hamesha PRO tarteeb (01, 02, 03 …)
+    except Exception:
+        pass
     for a in accs:
         # naam abhi Facebook se nahi aaya: logs mein pehchan ke liye email dikhao (save nahi hota)
         if isinstance(a, dict) and not a.get("empty") and not (a.get("name") or "").strip():
@@ -1764,13 +1863,18 @@ def backup_dir():
     return d
 
 
+def backup_dir2():
+    """Doosri jagah: PC ka folder (Documents\\DK Facebook Uploader Backup, ya jo chuna ho)."""
+    d = (load_settings().get("backup_dir2") or "").strip()
+    return d or os.path.join(os.path.expanduser("~"), "Documents", "DK Facebook Uploader Backup")
+
+
 def make_backup(log=print):
-    """IDs, logins, pages, settings, tunnels, posted record — ek .zip Google Drive folder mein (videos nahi)."""
+    """IDs, logins, pages, settings, tunnels, posted record — .zip do jagah: Google Drive + PC folder (videos nahi)."""
     import zipfile
-    d = backup_dir()
-    if not d:
-        raise RuntimeError(T("Google Drive folder not found — install Google Drive for Desktop or choose a folder.",
-                             "Google Drive folder nahi mila — Google Drive for Desktop install karein ya folder chunein."))
+    dirs = [x for x in (backup_dir(), backup_dir2()) if x]
+    dirs = list(dict.fromkeys(dirs))
+    d = dirs[0]
     os.makedirs(d, exist_ok=True)
     # khule browsers ka login bhi abhi save ho (jo band hain un ka pehle se file mein hai)
     out = os.path.join(d, time.strftime("FB_Uploader_backup_%Y-%m-%d_%H%M.zip"))
@@ -1793,15 +1897,26 @@ def make_backup(log=print):
                 except Exception:
                     pass
     os.replace(out + ".part", out)
-    olds = sorted(x for x in os.listdir(d) if x.startswith("FB_Uploader_backup_") and x.endswith(".zip"))
-    for x in olds[:-7]:                                   # aakhri 7 backup rakho
+    outs = [out]
+    for d2 in dirs[1:]:
         try:
-            os.remove(os.path.join(d, x))
+            os.makedirs(d2, exist_ok=True)
+            o2 = os.path.join(d2, os.path.basename(out)); shutil.copy2(out, o2); outs.append(o2)
+        except Exception as e:
+            log(f"[Backup] {d2}: {e}")
+    for dd in dirs:
+        try:
+            olds = sorted(x for x in os.listdir(dd) if x.startswith("FB_Uploader_backup_") and x.endswith(".zip"))
         except Exception:
-            pass
+            continue
+        for x in olds[:-7]:                                   # aakhri 7 backup rakho
+            try:
+                os.remove(os.path.join(dd, x))
+            except Exception:
+                pass
     save_settings({"backup_last": time.time()})
-    log(T(f"[Backup] Saved {n} files → {out}", f"[Backup] {n} files save → {out}"))
-    return out
+    log(T(f"[Backup] Saved {n} files → " + "  +  ".join(outs), f"[Backup] {n} files save → " + "  +  ".join(outs)))
+    return "\n".join(outs)
 
 
 def restore_backup(zpath, log=print):
@@ -7556,8 +7671,6 @@ class AccountPanel:
         if show_delete:
             ttk.Button(head, text="Delete selected", command=self.app._delete_checked).pack(side="left", padx=2)
         if detail:
-            ttk.Button(head, text=T("✎ Edit", "✎ Edit"), style="Accent.TButton",
-                       command=self._edit_selected).pack(side="left", padx=2)
             tk.Button(head, text="👤⟳", command=self.app._account_manager, bg="#18a058", fg="white",
                       activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 13, "bold"), padx=8,
                       cursor="hand2").pack(side="left", padx=4)
@@ -7643,7 +7756,7 @@ class AccountPanel:
             ttk.Button(ph, text=T("Detect pages", "Pages dhoondo"), command=self._detect_cur).pack(side="right", padx=2)
             ttk.Button(ph, text=T("Untick all", "Sab untick"), command=lambda: self._tick_all_pages(False)).pack(side="right", padx=2)
             ttk.Button(ph, text=T("Tick all", "Sab tick"), command=lambda: self._tick_all_pages(True)).pack(side="right", padx=2)
-            self.ptree = ttk.Treeview(pb, columns=("pname", "pvid", "pacc", "ppro", "purl"), show="tree headings", height=3, selectmode="none")
+            self.ptree = ttk.Treeview(pb, columns=("pname", "pvid", "ppro", "pacc", "purl"), show="tree headings", height=3, selectmode="none")
             self.ptree.column("#0", width=66, anchor="center", stretch=False)
             self.ptree.heading("#0", text="Post", anchor="center")
             self.ptree.heading("pname", text=T("Page name", "Page ka naam"), anchor="w")
@@ -7652,10 +7765,11 @@ class AccountPanel:
             self.ptree.heading("pacc", text="ID", anchor="w")
             self.ptree.heading("ppro", text="PRO", anchor="center")
             # ✔ | Page name | Videos | ID | PRO | Link — sab mil kar poori chaurai bharein (Danish)
-            self.ptree.column("pname", width=280, minwidth=160, anchor="w", stretch=True)
-            self.ptree.column("pvid", width=150, minwidth=110, anchor="center", stretch=True)
-            self.ptree.column("pacc", width=220, minwidth=120, anchor="w", stretch=True)
-            self.ptree.column("ppro", width=90, minwidth=60, anchor="center", stretch=True)
+            # ✔ | Page name | Videos | PRO | ID | Link — kam aur barabar faasla, bachi jagah Link ko
+            self.ptree.column("pname", width=240, minwidth=160, anchor="w", stretch=False)
+            self.ptree.column("pvid", width=110, minwidth=90, anchor="center", stretch=False)
+            self.ptree.column("ppro", width=80, minwidth=60, anchor="center", stretch=False)
+            self.ptree.column("pacc", width=190, minwidth=120, anchor="w", stretch=False)
             self.ptree.column("purl", width=420, minwidth=200, anchor="w", stretch=True)
             pys = ttk.Scrollbar(pb, orient="vertical", command=self.ptree.yview)
             self.ptree.configure(yscrollcommand=pys.set)
@@ -7916,21 +8030,40 @@ class AccountPanel:
             img = self.app.img_check if p.get("enabled") else self.app.img_empty
             nm = p.get("name", "") + (f"   [{p['status']}]" if p.get("status") else "")
             self.ptree.insert("", "end", iid=str(i), image=img,
-                              values=("  " + nm, self._vid_count(p.get("name", "")),
-                                      "" if a.get("_noname") else a.get("name", ""), prof_disp(a.get("profile")),
+                              values=("  " + nm, self._vid_count(p.get("name", ""), self.ptree, str(i)),
+                                      prof_disp(a.get("profile")), "" if a.get("_noname") else a.get("name", ""),
                                       "  " + p.get("url", "")))
 
+    _VID_CACHE = {}
+
     @staticmethod
-    def _vid_count(page):
-        """Page ke folder mein kitni videos padi hain (aur kitni abhi post nahi hui)."""
+    def _vid_count_now(page):
         try:
             fs = page_files(page, "reel")
             if not fs:
                 return "0"
-            new = count_unposted(page, fs)
-            return f"{new} / {len(fs)}"
+            return f"{count_unposted(page, fs)} / {len(fs)}"
         except Exception:
             return "-"
+
+    @classmethod
+    def _vid_count(cls, page, tree=None, iid=None):
+        """Videos ki ginti peeche (thread) mein — ID par click se app na atke. 2 minute yaad rakhte hain."""
+        hit = cls._VID_CACHE.get(page)
+        if hit and time.time() - hit[0] < 120:
+            return hit[1]
+        if tree is None:
+            v = cls._vid_count_now(page); cls._VID_CACHE[page] = (time.time(), v); return v
+
+        def work():
+            v = cls._vid_count_now(page)
+            cls._VID_CACHE[page] = (time.time(), v)
+            try:
+                tree.after(0, lambda: tree.exists(iid) and tree.set(iid, "pvid", v))
+            except Exception:
+                pass
+        threading.Thread(target=work, daemon=True).start()
+        return hit[1] if hit else "…"
 
     def _persist(self):
         """Tick kiye IDs yaad rakho (app band/khulne ke baad bhi) — jab tak khud na hatayein."""
@@ -11175,13 +11308,17 @@ class LVTable(tk.Frame):
     COLORS = {"ok": ("#2b2f3b", "#ffffff"), "mon": ("#008000", "#ffffff"),
               "fail": ("#8b1e2a", "#ffffff"), "issue": ("#9a6a00", "#ffffff")}
 
-    def __init__(self, parent, cols, on_check=None, on_double=None, font_size=12, on_sort=None, on_menu=None, checkbox=True):
+    def __init__(self, parent, cols, on_check=None, on_double=None, font_size=12, on_sort=None, on_menu=None, checkbox=True,
+                 select=False, align="center", widths=None, fixed=(), on_select=None, row_scale=2.1):
         super().__init__(parent, bg=self.BG)
+        self.select, self.align, self.fixed_w, self.fixed = select, align, dict(widths or {}), set(fixed)
+        self.on_select = on_select
+        self.selected, self._anchor = set(), None
         import tkinter.font as tkfont
         self.cols = cols                       # [(key, title)]
         self.f = tkfont.Font(family="Segoe UI", size=font_size)
         self.fb = tkfont.Font(family="Segoe UI", size=font_size, weight="bold")
-        self.rh = int(self.f.metrics("linespace") * 2.1)
+        self.rh = int(self.f.metrics("linespace") * row_scale)
         self.hh = int(self.fb.metrics("linespace") * 2.3)
         self.on_check, self.on_double = on_check, on_double
         self.on_sort, self.on_menu, self.checkbox = on_sort, on_menu, checkbox
@@ -11199,6 +11336,7 @@ class LVTable(tk.Frame):
         self.grid_rowconfigure(1, weight=1); self.grid_columnconfigure(0, weight=1)
         self.body.bind("<Button-1>", self._click)
         self.body.bind("<Double-1>", self._dbl)
+        self.body.bind("<B1-Motion>", self._drag)
         self.body.bind("<Button-3>", self._rclick)
         self.head.bind("<Button-1>", self._hclick)
         for w in (self.body, self.head):
@@ -11226,18 +11364,22 @@ class LVTable(tk.Frame):
         caps = {"err": 460, "email": 420, "page": 300, "ip": 220, "mon": 240, "pst": 280, "t": 320}
         ws = [44 if self.checkbox else 0]
         for ci, (k, title) in enumerate(self.cols):
+            if k in self.fixed_w:
+                sc = max(1.0, self.f.measure("0000000000") / 85.0)      # bade text size par khane bhi bade
+                ws.append(max(int(self.fixed_w[k] * sc), self.fb.measure(title) + 24)); continue
             w = self.fb.measure(title + " ▼") + 30
             for rw in rows[:400]:
                 if rw[2] == "sep":
                     continue
                 w = max(w, self.f.measure(str(rw[1][ci])) + 30)
             ws.append(min(w, caps.get(k, 280)))
-        # bachi jagah barabar baant do (table poori chaurai bhare)
+        # bachi jagah baant do (table poori chaurai bhare) — 'fixed' columns (No., PRO) patle hi rahen
         try:
             avail = self.body.winfo_width()
-            if avail > 50 and sum(ws) < avail:
-                extra = (avail - sum(ws)) // max(1, len(ws) - 1)
-                ws = [ws[0]] + [w + extra for w in ws[1:]]
+            grow = [i for i, (k, _) in enumerate(self.cols, 1) if k not in self.fixed]
+            if avail > 50 and sum(ws) < avail and grow:
+                extra = (avail - sum(ws)) // len(grow)
+                ws = [w + (extra if i in grow else 0) for i, w in enumerate(ws)]
         except Exception:
             pass
         self.widths = ws
@@ -11269,6 +11411,8 @@ class LVTable(tk.Frame):
                 b.create_line(0, y0 + rh, total_w, y0 + rh, fill=self.LINE, width=2)
                 continue
             bg, fg = self.COLORS.get(tag, self.COLORS["ok"])
+            if key in self.selected:
+                bg = "#1f5fae"
             b.create_rectangle(0, y0, total_w, y0 + rh, fill=bg, outline="")
             x = 0
             if self.checkbox:
@@ -11282,8 +11426,12 @@ class LVTable(tk.Frame):
             x += self.widths[0]
             for ci, v in enumerate(vals):
                 w = self.widths[ci + 1]
-                b.create_text(x + w / 2, y0 + rh / 2, text=self._fit(v, w - 12, self.f), font=self.f,
-                              fill=cellfg.get(ci, fg))
+                if self.align == "w" and ci > 0:
+                    b.create_text(x + 8, y0 + rh / 2, text=self._fit(v, w - 14, self.f), font=self.f,
+                                  fill=cellfg.get(ci, fg), anchor="w")
+                else:
+                    b.create_text(x + w / 2, y0 + rh / 2, text=self._fit(v, w - 12, self.f), font=self.f,
+                                  fill=cellfg.get(ci, fg))
                 x += w
             b.create_line(0, y0 + rh, total_w, y0 + rh, fill=self.LINE, width=2)
         x = 0
@@ -11327,8 +11475,34 @@ class LVTable(tk.Frame):
             return
         self.on_menu(self.rows[r], e)
 
+    def _sel_set(self, keys):
+        self.selected = set(keys)
+        self._draw()
+        if self.on_select:
+            self.on_select(self.selected)
+
+    def _drag(self, e):
+        if not self.select or self._anchor is None:
+            return
+        r, x = self._row_at(e)
+        if r is None:
+            return
+        i0, i1 = sorted((self._anchor, r))
+        self._sel_set([self.rows[i][0] for i in range(i0, i1 + 1) if self.rows[i][2] != "sep"])
+
     def _click(self, e):
         r, x = self._row_at(e)
+        if self.select and r is not None and self.rows[r][2] != "sep" and (not self.checkbox or x > self.widths[0]):
+            key = self.rows[r][0]
+            if e.state & 0x0004:                      # Ctrl: ek aur jodo / hatao
+                self._sel_set(self.selected ^ {key}); self._anchor = r
+            elif e.state & 0x0001 and self._anchor is not None:   # Shift: range
+                i0, i1 = sorted((self._anchor, r))
+                self._sel_set([self.rows[i][0] for i in range(i0, i1 + 1) if self.rows[i][2] != "sep"])
+            else:
+                self._anchor = r
+                self._sel_set([key])
+            return
         if r is None or not self.checkbox or not self.widths or x > self.widths[0] or self.rows[r][2] == "sep":
             return
         key = self.rows[r][0]
@@ -12006,21 +12180,16 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         status = tk.Label(w, text="", bg="#23272f", fg="#9fb0cc", font=("Segoe UI", 10), anchor="w")
 
         def draw():
-            try:
-                sel = set(tree.selection())
-            except Exception:
-                sel = set()
-            tree.delete(*tree.get_children())
-            for i, r in enumerate(rows):
-                tree.insert("", "end", iid=f"r{i}", values=(i + 1, r["browser"] or "—", r["uid"], r["email"],
-                                                           r["password"], r["twofa"]),
-                            tags=("dirty",) if r["dirty"] else ())
-            keep = [x for x in sel if tree.exists(x)]
-            if keep:
-                tree.selection_set(keep)
-            status.config(text=T(f"{len(rows)} row(s) · {len(tree.selection())} selected · "
+            tbl.selected = {k for k in tbl.selected if k.startswith("r") and int(k[1:]) < len(rows)}
+            tbl.set_rows([(f"r{i}", [i + 1, r["browser"] or "—", r["uid"], r["email"], r["password"], r["twofa"]], "ok",
+                           ({k_: "#7dff9a" for k_ in range(6)} if r["dirty"] else {}))
+                          for i, r in enumerate(rows)])
+            upd_status()
+
+        def upd_status(*_):
+            status.config(text=T(f"{len(rows)} row(s) · {len(tbl.selected)} selected · "
                                  f"{sum(1 for r in rows if r['dirty'])} changed — press Add Now to save",
-                                 f"{len(rows)} rows · {len(tree.selection())} select · "
+                                 f"{len(rows)} rows · {len(tbl.selected)} select · "
                                  f"{sum(1 for r in rows if r['dirty'])} badli — Add Now se save"))
 
         def parse_lines(text):
@@ -12049,7 +12218,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             return out
 
         def sel_idx():
-            return sorted(int(x[1:]) for x in tree.selection())
+            return sorted(int(x[1:]) for x in tbl.selected)
 
         def new_row():
             return {"acc": None, "browser": "", "uid": "", "email": "", "password": "", "twofa": "", "dirty": False}
@@ -12090,12 +12259,12 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             for _ in range(n):
                 rows.append(new_row())
             draw()
-            tree.see(f"r{len(rows) - 1}")
+            tbl.body.yview_moveto(1.0)
 
         def remove_rows():
             for i in reversed(sel_idx()):
                 rows.pop(i)
-            tree.selection_set(()); draw()
+            tbl.selected = set(); draw()
 
         def clear_field(key):
             for i in sel_idx():
@@ -12185,66 +12354,33 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                            "Ctrl+V se lines paste · khane par double-click se badlein · right-click se aur options · drag / Shift / Ctrl se select"),
                  bg="#23272f", fg="#9fb0cc", font=("Segoe UI", 10), wraplength=860, justify="left").pack(anchor="w", padx=12)
 
-        # --- table: halki ttk.Treeview (hang nahi hoti), No. aur Browser patle ---
-        try:
-            _st = ttk.Style()
-            _st.configure("Ed.Treeview", rowheight=30, font=("Segoe UI", 11), background="#2b303a",
-                          fieldbackground="#2b303a", foreground="#e8edf5")
-            _st.configure("Ed.Treeview.Heading", font=("Segoe UI", 11, "bold"))
-            _st.map("Ed.Treeview", background=[("selected", "#1f6fd1")], foreground=[("selected", "white")])
-        except Exception:
-            pass
+        # --- table: Bob jaisi — har khane ke beech lines; No. aur PRO patle aur saath saath, UID thore faasle par ---
         tf = tk.Frame(w, bg="#23272f"); tf.pack(fill="both", expand=True, padx=10, pady=(6, 4))
-        cols = ("no", "browser", "uid", "email", "password", "twofa")
-        tree = ttk.Treeview(tf, columns=cols, show="headings", selectmode="extended", style="Ed.Treeview")
-        for c, h, wd, st in (("no", "No", 48, False), ("browser", "PRO", 54, False), ("uid", "UID", 150, True),
-                             ("email", "Email", 230, True), ("password", "Pass", 140, True), ("twofa", "2FA", 210, True)):
-            tree.heading(c, text=h)
-            tree.column(c, width=wd, minwidth=34 if not st else 70, stretch=st,
-                        anchor="center" if c in ("no", "browser") else "w")
-        tree.tag_configure("dirty", foreground="#7dff9a")
-        vs = ttk.Scrollbar(tf, orient="vertical", command=tree.yview); tree.configure(yscrollcommand=vs.set)
-        tree.pack(side="left", fill="both", expand=True); vs.pack(side="right", fill="y")
-        tree.bind("<<TreeviewSelect>>", lambda e: status.config(text=status.cget("text").split(" · ")[0] +
-                                                               f" · {len(tree.selection())} selected"))
+        ekeys = ["no", "browser", "uid", "email", "password", "twofa"]
+        tbl = LVTable(tf, [("no", "No."), ("browser", "PRO"), ("uid", "UID"), ("email", "Email"), ("password", "Pass"),
+                           ("twofa", "2FA")], checkbox=False, select=True, align="w", font_size=12, row_scale=2.3,
+                      widths={"no": 56, "browser": 60, "uid": 175, "email": 270, "password": 175, "twofa": 270},
+                      fixed=("no", "browser", "uid"), on_select=upd_status)
+        tbl.pack(fill="both", expand=True)
 
-        # drag se kai rows select
-        _drag = {"start": None}
-        def _press(e):
-            _drag["start"] = tree.identify_row(e.y)
-        def _motion(e):
-            r0, r1 = _drag["start"], tree.identify_row(e.y)
-            if r0 and r1:
-                i0, i1 = sorted((int(r0[1:]), int(r1[1:])))
-                tree.selection_set([f"r{i}" for i in range(i0, i1 + 1)])
-        tree.bind("<ButtonPress-1>", _press, add="+"); tree.bind("<B1-Motion>", _motion, add="+")
-
-        def edit(e):
-            iid = tree.identify_row(e.y); col = tree.identify_column(e.x)
-            if not iid or not col:
+        def edit(row, key, e=None):
+            if not key or key == "no":
                 return
-            key = cols[int(col[1:]) - 1]
-            if key == "no":
-                return
-            i = int(iid[1:]); r = rows[i]
-            bx = tree.bbox(iid, col)
-            if not bx:
-                return
-            x, y, cw, chh = bx
+            i = int(row[0][1:]); r = rows[i]
+            x, y, cw, chh = tbl.cell_box(i, key)
             var = tk.StringVar(value=r[key])
-            ent = tk.Entry(tree, textvariable=var, font=("Segoe UI", 11))
+            ent = tk.Entry(tbl.body, textvariable=var, font=("Segoe UI", 12))
             def save(_e=None):
                 if var.get().strip() != r[key]:
                     r[key] = var.get().strip(); r["dirty"] = True
                 ent.destroy(); draw()
             ent.bind("<Return>", save); ent.bind("<FocusOut>", save); ent.bind("<Escape>", lambda _e: ent.destroy())
             ent.place(x=x, y=y, width=cw, height=chh); ent.focus_set(); ent.select_range(0, "end")
-        tree.bind("<Double-1>", edit)
+        tbl.on_double = edit
 
-        def menu(e):
-            iid = tree.identify_row(e.y)
-            if iid and iid not in tree.selection():
-                tree.selection_set(iid)
+        def menu(row, e):
+            if row[0] not in tbl.selected:
+                tbl._sel_set([row[0]])
             m = tk.Menu(w, tearoff=0, font=("Segoe UI", 11))
             m.add_command(label="📋  Paste Clipboard", command=do_paste)
             pm = tk.Menu(m, tearoff=0, font=("Segoe UI", 11))
@@ -12262,15 +12398,16 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 cm.add_command(label=lab, command=lambda k_=k_: clear_field(k_))
             m.add_cascade(label="🗑  Clear", menu=cm)
             m.add_separator()
-            m.add_command(label=T("Select all", "Sab select"), command=lambda: tree.selection_set(tree.get_children()))
+            m.add_command(label=T("Select all", "Sab select"), command=lambda: tbl._sel_set([f"r{i}" for i in range(len(rows))]))
             try:
                 m.tk_popup(e.x_root, e.y_root)
             finally:
                 m.grab_release()
-        tree.bind("<Button-3>", menu)
+        tbl.on_menu = menu
         status.pack(fill="x", padx=12, pady=(0, 8))
         w.bind("<Control-v>", do_paste); w.bind("<Control-V>", do_paste)
-        w.bind("<Control-a>", lambda e: (tree.selection_set(tree.get_children()), "break")[1])
+        w.bind("<Control-a>", lambda e: (tbl._sel_set([f"r{i}" for i in range(len(rows))]), "break")[1])
+        w.bind("<Configure>", lambda e: (e.widget is w) and w.after_idle(draw))
         draw()
 
     def _auto_row(self, parent, label):
@@ -13153,7 +13290,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             b = tk.Button(bar, text=text, command=cmd, bg=bg, fg="white", relief="flat", font=FB, padx=10, pady=3,
                           cursor="hand2", activebackground="#0f4fa8", activeforeground="white")
             b.pack(side="left", padx=3); return b
-        tb("✎ Edit", lambda: self._edit_popup(None, sel_accounts()))
+        tb("✚", lambda: self._edit_popup(None, []))
         tb("🗑", lambda: delete(False), "#8b1e2a")
         tb("▶ Login", lambda: login())
         tb("⟳", lambda: reload())
@@ -13166,37 +13303,20 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         gc = ttk.Combobox(bar, textvariable=grp, state="readonly", width=16, font=F)
         gc.pack(side="right", padx=6)
 
-        cols = [("no", "No", 50), ("pro", "PRO", 62), ("name", "Name", 150), ("uid", "UID", 140), ("email", "Email", 210),
-                ("password", "Pass", 120), ("twofa", "2FA", 170), ("primary_loc", "Primary location", 150),
-                ("created", "Creation date", 120), ("ip", "IP location", 130), ("status", "Status", 100),
-                ("last_update", "Last update", 140), ("dob", "DOB", 110), ("gender", "Gender", 80),
+        cols = [("no", "No.", 52), ("pro", "PRO", 56), ("name", "Name", 120), ("uid", "UID", 110), ("email", "Email", 160),
+                ("password", "Pass", 110), ("twofa", "2FA", 120), ("primary_loc", "Primary Location", 170),
+                ("created", "Creation Date", 150), ("ip", "IP Location", 140), ("status", "Status", 110),
+                ("last_update", "Last Update", 150), ("dob", "DOB", 120), ("gender", "Gender", 90),
                 ("country", "Country", 110), ("group", "Group", 110)]
-        try:
-            _st = ttk.Style()
-            _st.configure("AM.Treeview", rowheight=32, font=("Segoe UI", 11), background="#262b34",
-                          fieldbackground="#262b34", foreground="#e8edf5")
-            _st.configure("AM.Treeview.Heading", font=("Segoe UI", 11, "bold"))
-            _st.map("AM.Treeview", background=[("selected", "#1f6fd1")], foreground=[("selected", "white")])
-        except Exception:
-            pass
         tf = tk.Frame(w, bg="#1e2229"); tf.pack(fill="both", expand=True, padx=10)
-        tree = ttk.Treeview(tf, columns=[c for c, _, _ in cols], show="tree headings", selectmode="extended",
-                            style="AM.Treeview")
-        tree.column("#0", width=40, stretch=False, anchor="center"); tree.heading("#0", text="✔")
-        for c, h, wd in cols:
-            tree.heading(c, text=h)
-            tree.column(c, width=wd, minwidth=40, stretch=c in ("name", "email"),
-                        anchor="center" if c in ("no", "pro", "created", "status", "last_update", "gender", "dob") else "w")
-        tree.tag_configure("cp", foreground="#ff7b7b"); tree.tag_configure("live", foreground="#7dff9a")
-        tree.tag_configure("empty", foreground="#7c879a")
-        vs = ttk.Scrollbar(tf, orient="vertical", command=tree.yview)
-        hs = ttk.Scrollbar(w, orient="horizontal", command=tree.xview)
-        tree.configure(yscrollcommand=vs.set, xscrollcommand=hs.set)
-        tree.pack(side="left", fill="both", expand=True); vs.pack(side="right", fill="y")
-        hs.pack(fill="x", padx=10)
+        tbl = LVTable(tf, [(c, h) for c, h, _ in cols], checkbox=True, select=True, align="center", font_size=12,
+                      widths={c: wd for c, _, wd in cols}, fixed=tuple(c for c, _, _ in cols), row_scale=2.3)
+        tbl.COLORS = dict(LVTable.COLORS, cp=("#2b2f3b", "#ff8a8a"), live=("#2b2f3b", "#8dffa8"), empty=("#2b2f3b", "#7c879a"))
+        tbl.pack(fill="both", expand=True)
         foot = tk.Label(w, text="", bg="#1e2229", fg="#e8edf5", font=("Segoe UI", 12), anchor="w")
         foot.pack(fill="x", padx=14, pady=6)
         shown = {}
+        ticked = tbl.checked
 
         def ip_txt(a):
             ii = a.get("ip_info") or {}
@@ -13212,7 +13332,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 if grp.get() not in ("", "All Groups") and (a.get("group") or "") != grp.get():
                     continue
                 vals = {"no": i, "pro": prof_disp(a.get("profile")), "name": "" if a.get("_noname") else a.get("name", ""),
-                        "ip": ip_txt(a)}
+                        "ip": ip_txt(a), "email": "" if a.get("empty") else a.get("email", "")}
                 row = [vals.get(c, a.get(c, "") or "") for c, _, _ in cols]
                 if needle and needle not in " ".join(str(x) for x in row).lower():
                     continue
@@ -13226,56 +13346,37 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 rows.sort(key=lambda r: str(r[1][11]), reverse=True)
             elif key == "Sort by IP location":
                 rows.sort(key=lambda r: str(r[1][9]))
-            sel = set(tree.selection())
-            tree.delete(*tree.get_children()); shown.clear()
+            shown.clear()
+            out = []
             for a, row in rows:
                 st = str(a.get("status", "")).lower()
-                tag = "empty" if a.get("empty") else ("cp" if ("checkpoint" in st or "die" in st or "lock" in st)
-                                                      else ("live" if st == "live" else ""))
-                tree.insert("", "end", iid=a["id"], text="☑" if a["id"] in ticked else "☐", values=row, tags=(tag,))
-                shown[a["id"]] = a
-            keep = [x for x in sel if tree.exists(x)]
-            if keep:
-                tree.selection_set(keep)
+                tag = "empty" if a.get("empty") else ("cp" if any(k in st for k in ("checkpoint", "die", "lock", "disabled", "suspend"))
+                                                      else ("live" if st == "live" else "ok"))
+                out.append((a["id"], row, tag)); shown[a["id"]] = a
+            tbl.checked.intersection_update(shown); tbl.selected.intersection_update(shown)
+            tbl.set_rows(out)
             count()
         w._reload = reload
 
-        def count():
+        def count(*_):
             accs = list(shown.values())
-            cp = sum(1 for a in accs if any(k in str(a.get("status", "")).lower() for k in ("checkpoint", "die", "lock")))
+            cp = sum(1 for a in accs if any(k in str(a.get("status", "")).lower() for k in ("checkpoint", "die", "lock", "disabled", "suspend")))
             lv = sum(1 for a in accs if str(a.get("status", "")).lower() == "live")
             foot.config(text=f"Total: {len([a for a in accs if not a.get('empty')])}      Selected: {len(ticked)}      "
                              f"Checkpoint: {cp}      Live: {lv}      Empty PRO: {sum(1 for a in accs if a.get('empty'))}")
+        tbl.on_check = count
 
         def set_tick(ids, on):
             for i in ids:
-                if not tree.exists(i):
-                    continue
-                (ticked.add if on else ticked.discard)(i)
-                tree.item(i, text="☑" if on else "☐")
-            count()
+                if i in shown:
+                    (ticked.add if on else ticked.discard)(i)
+            tbl._draw(); count()
 
         def sel_accounts():
-            ids = (ticked | set(tree.selection()))
+            ids = (ticked | tbl.selected)
             return [a for a in load_accounts() if a["id"] in ids]
 
-        def click(e):
-            if tree.identify_column(e.x) == "#0":
-                iid = tree.identify_row(e.y)
-                if iid:
-                    set_tick([iid], iid not in ticked)
-                    return "break"
-            _drag["s"] = tree.identify_row(e.y)
-        _drag = {"s": None}
-
-        def motion(e):
-            r0, r1 = _drag["s"], tree.identify_row(e.y)
-            if r0 and r1:
-                kids = tree.get_children()
-                i0, i1 = sorted((kids.index(r0), kids.index(r1)))
-                tree.selection_set(kids[i0:i1 + 1])
-        tree.bind("<ButtonPress-1>", click); tree.bind("<B1-Motion>", motion)
-        tree.bind("<Double-1>", lambda e: (tree.identify_row(e.y) and self._edit_popup(None, sel_accounts())))
+        tbl.on_double = lambda row, key=None, e=None: self._edit_popup(None, sel_accounts() or [shown.get(row[0])])
 
         def delete(prof):
             ids = [a["id"] for a in sel_accounts()]
@@ -13303,23 +13404,22 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                             "uid": a.get("uid", "") or "", "email": a.get("email", "")}[fmt])
             w.clipboard_clear(); w.clipboard_append("\n".join(out))
 
-        def menu(e):
-            iid = tree.identify_row(e.y)
-            if iid and iid not in tree.selection():
-                tree.selection_set(iid)
+        def menu(row, e):
+            if row[0] not in tbl.selected:
+                tbl._sel_set([row[0]])
             m = tk.Menu(w, tearoff=0, font=F)
-            selids = list(tree.selection())
+            selids = list(tbl.selected)
+            allids = list(shown)
             m.add_command(label="☑  " + T("Tick selected", "Select (tick)"), command=lambda: set_tick(selids, True))
             m.add_command(label="☐  " + T("Untick selected", "Unselect"), command=lambda: set_tick(selids, False))
             sm = tk.Menu(m, tearoff=0, font=F)
-            sm.add_command(label=T("All", "Sab"), command=lambda: set_tick(tree.get_children(), True))
-            sm.add_command(label="Live", command=lambda: set_tick([i for i in tree.get_children()
-                                                                   if str(shown[i].get("status", "")).lower() == "live"], True))
-            sm.add_command(label="Checkpoint", command=lambda: set_tick([i for i in tree.get_children() if any(
-                k in str(shown[i].get("status", "")).lower() for k in ("checkpoint", "die", "lock"))], True))
-            sm.add_command(label=T("Not logged in", "Login nahi"), command=lambda: set_tick([i for i in tree.get_children()
-                                                                   if not shown[i].get("empty") and str(shown[i].get("status", "")).lower() in ("", "not login")], True))
-            sm.add_command(label=T("Invert", "Ulta"), command=lambda: [set_tick([i], i not in ticked) for i in tree.get_children()])
+            sm.add_command(label=T("All", "Sab"), command=lambda: set_tick(allids, True))
+            sm.add_command(label="Live", command=lambda: set_tick([i for i in allids if str(shown[i].get("status", "")).lower() == "live"], True))
+            sm.add_command(label="Checkpoint", command=lambda: set_tick([i for i in allids if any(
+                k in str(shown[i].get("status", "")).lower() for k in ("checkpoint", "die", "lock", "disabled", "suspend"))], True))
+            sm.add_command(label=T("Not logged in", "Login nahi"), command=lambda: set_tick([i for i in allids
+                           if not shown[i].get("empty") and str(shown[i].get("status", "")).lower() in ("", "not login")], True))
+            sm.add_command(label=T("Invert", "Ulta"), command=lambda: [set_tick([i], i not in ticked) for i in allids])
             sm.add_command(label=T("None", "Koi nahi"), command=lambda: set_tick(list(ticked), False))
             m.add_cascade(label="✔  " + T("Select…", "Select…"), menu=sm)
             m.add_separator()
@@ -13339,10 +13439,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 m.tk_popup(e.x_root, e.y_root)
             finally:
                 m.grab_release()
-        tree.bind("<Button-3>", menu)
+        tbl.on_menu = menu
         q.trace_add("write", lambda *_: reload())
         gc.bind("<<ComboboxSelected>>", lambda e: reload()); sc.bind("<<ComboboxSelected>>", lambda e: reload())
-        w.bind("<Control-a>", lambda e: (set_tick(tree.get_children(), True), "break")[1])
+        w.bind("<Control-a>", lambda e: (set_tick(list(shown), True), "break")[1])
         reload()
 
     def _delete_checked(self, delete_profile=False, ids=None):
@@ -14263,6 +14363,13 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         threading.Thread(target=self._sch_loop, daemon=True).start()
         self.after(90 * 1000, self._backup_auto_loop)      # roz ka backup (Google Drive)
 
+        def _code_ok():          # chhota update wala code theek khul gaya -> nishan hatao
+            try:
+                os.remove(os.path.join(DATA_DIR, "code", "starting.flag"))
+            except Exception:
+                pass
+        self.after(5000, _code_ok)
+
     def _sch_data(self):
         return load_settings().get("page_sched", {}) or {}
 
@@ -14909,7 +15016,7 @@ downloads and replaces itself, then restarts. No manual download needed.
         bk.pack(fill="x", padx=12, pady=10)
         self.set_backup_dir = tk.StringVar(value=backup_dir())
         br = ttk.Frame(bk); br.pack(fill="x", padx=10, pady=(8, 4))
-        L(br, T("Folder:", "Folder:")).pack(side="left")
+        L(br, T("Google Drive:", "Google Drive:")).pack(side="left")
         E(br, self.set_backup_dir, 26)
         def _pick_bk():
             d = filedialog.askdirectory(title="Backup folder (Google Drive)")
@@ -14917,6 +15024,15 @@ downloads and replaces itself, then restarts. No manual download needed.
                 self.set_backup_dir.set(d)
                 save_settings({"backup_dir": d})
         ttk.Button(br, text="...", width=3, command=_pick_bk).pack(side="left")
+        br2 = ttk.Frame(bk); br2.pack(fill="x", padx=10, pady=(2, 4))
+        L(br2, T("PC folder:", "PC folder:")).pack(side="left")
+        self.set_backup_dir2 = tk.StringVar(value=backup_dir2())
+        E(br2, self.set_backup_dir2, 24)
+        def _pick_bk2():
+            d = filedialog.askdirectory(title="Backup folder (PC)")
+            if d:
+                self.set_backup_dir2.set(d); save_settings({"backup_dir2": d})
+        ttk.Button(br2, text="...", width=3, command=_pick_bk2).pack(side="left")
         self.set_backup_auto = tk.IntVar(value=1 if s.get("backup_auto", True) else 0)
         C(bk, T("Automatic backup every day", "Har roz khud backup"), self.set_backup_auto).pack(anchor="w", padx=10, pady=2)
         bb = ttk.Frame(bk); bb.pack(fill="x", padx=10, pady=(4, 6))
@@ -14928,8 +15044,10 @@ downloads and replaces itself, then restarts. No manual download needed.
         self._bk_lbl = ttk.Label(bk, text=(T("Last backup: ", "Aakhri backup: ") + time.strftime("%Y-%m-%d %H:%M", time.localtime(_bl)))
                                  if _bl else T("No backup yet.", "Abhi koi backup nahi."), style="SetM.TLabel")
         self._bk_lbl.pack(anchor="w", padx=10, pady=(0, 2))
-        ttk.Label(bk, text=T("Needs Google Drive for Desktop on this PC. Videos are not backed up — they download again from TikTok links.",
-                             "Is PC par Google Drive for Desktop chahiye. Videos backup nahi hoti — TikTok links se dobara download hongi."),
+        ttk.Label(bk, text=T("Saved in both places. Google Drive needs 'Google Drive for Desktop' on this PC. "
+                             "Videos are not backed up — they download again from TikTok links.",
+                             "Dono jagah save hota hai. Google Drive ke liye is PC par 'Google Drive for Desktop' chahiye. "
+                             "Videos backup nahi hoti — TikTok links se dobara download hongi."),
                   style="SetM.TLabel", wraplength=600, justify="left").pack(anchor="w", padx=10, pady=(0, 8))
 
         # Daily auto-upload
@@ -14984,6 +15102,9 @@ downloads and replaces itself, then restarts. No manual download needed.
             d = (getattr(self, "set_backup_dir", None).get().strip() if getattr(self, "set_backup_dir", None) else "")
             if d:
                 save_settings({"backup_dir": d})
+            d2 = (self.set_backup_dir2.get().strip() if getattr(self, "set_backup_dir2", None) else "")
+            if d2:
+                save_settings({"backup_dir2": d2})
         except Exception:
             pass
 
@@ -15005,7 +15126,7 @@ downloads and replaces itself, then restarts. No manual download needed.
         threading.Thread(target=work, daemon=True).start()
 
     def _restore_now(self):
-        z = filedialog.askopenfilename(title=T("Choose backup .zip", "Backup .zip chunein"), initialdir=backup_dir() or None,
+        z = filedialog.askopenfilename(title=T("Choose backup .zip", "Backup .zip chunein"), initialdir=backup_dir() or backup_dir2(),
                                        filetypes=[("Backup", "FB_Uploader_backup_*.zip"), ("Zip", "*.zip")])
         if not z:
             return
@@ -15024,7 +15145,7 @@ downloads and replaces itself, then restarts. No manual download needed.
         """Har 6 ghante dekho: 24 ghante se backup nahi hua aur auto on -> chupke se backup."""
         try:
             st = load_settings()
-            if st.get("backup_auto", True) and backup_dir() and time.time() - float(st.get("backup_last") or 0) > 24 * 3600:
+            if st.get("backup_auto", True) and time.time() - float(st.get("backup_last") or 0) > 24 * 3600:
                 self._backup_now(quiet=True)
         except Exception:
             pass
@@ -15146,6 +15267,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                        "daily_auto": bool(self.set_daily_auto.get()),
                        "backup_auto": bool(self.set_backup_auto.get()),
                        "backup_dir": self.set_backup_dir.get().strip(),
+                       "backup_dir2": self.set_backup_dir2.get().strip(),
                        "daily_time": self.set_daily_time.hhmm24(),
                        "daily_kind": self.set_daily_kind.get(),
                        "daily_threads": 5,
