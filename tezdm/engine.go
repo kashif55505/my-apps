@@ -162,10 +162,22 @@ func uniquePath(p string) string {
 }
 
 var extByType = map[string]string{
-	"application/zip": ".zip", "application/x-msdownload": ".exe", "application/pdf": ".pdf",
-	"video/mp4": ".mp4", "video/webm": ".webm", "audio/mpeg": ".mp3", "image/jpeg": ".jpg",
-	"image/png": ".png", "application/x-rar-compressed": ".rar", "application/vnd.rar": ".rar",
-	"application/x-7z-compressed": ".7z", "application/x-iso9660-image": ".iso",
+	"application/zip": ".zip", "application/x-zip-compressed": ".zip", "application/x-msdownload": ".exe",
+	"application/vnd.microsoft.portable-executable": ".exe", "application/x-msi": ".msi", "application/x-ms-installer": ".msi",
+	"application/vnd.android.package-archive": ".apk", "application/pdf": ".pdf",
+	"application/x-rar-compressed": ".rar", "application/vnd.rar": ".rar", "application/x-7z-compressed": ".7z",
+	"application/x-iso9660-image": ".iso", "application/gzip": ".gz", "application/x-tar": ".tar",
+	"application/msword": ".doc", "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+	"application/vnd.ms-excel": ".xls", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+	"application/vnd.ms-powerpoint": ".ppt", "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+	"application/epub+zip": ".epub", "text/plain": ".txt", "text/csv": ".csv", "application/rtf": ".rtf",
+	"video/mp4": ".mp4", "video/webm": ".webm", "video/x-matroska": ".mkv", "video/quicktime": ".mov",
+	"video/x-msvideo": ".avi", "video/mp2t": ".ts", "video/3gpp": ".3gp",
+	"audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/aac": ".aac",
+	"audio/wav": ".wav", "audio/x-wav": ".wav", "audio/wave": ".wav", "audio/flac": ".flac", "audio/x-flac": ".flac",
+	"audio/ogg": ".ogg", "audio/opus": ".opus", "audio/webm": ".weba", "audio/x-ms-wma": ".wma",
+	"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/svg+xml": ".svg",
+	"image/bmp": ".bmp", "image/tiff": ".tif", "image/heic": ".heic", "image/avif": ".avif",
 }
 
 func filenameFrom(resp *http.Response) string {

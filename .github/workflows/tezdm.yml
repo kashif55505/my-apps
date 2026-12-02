@@ -73,6 +73,9 @@ jobs:
           done
           exit 1
 
+      - name: File types land in the right category
+        run: node e2e/cats_test.js
+
       - name: Build exe and installer
         run: ./build.sh
 

@@ -146,26 +146,40 @@ func borrowForeground() (release func()) {
 // shellOpen opens a file or link with its default program, exactly like a
 // double-click: programs (.exe) start, installers ask for administrator rights,
 // videos open in the player. Unicode API, so names in any language work.
+func isErrno(err error, code uintptr) bool {
+	en, ok := err.(syscall.Errno)
+	return ok && uintptr(en) == code
+}
+
 func shellOpen(target string) error {
 	done := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		procCoInitializeEx.Call(0, 0x2|0x4) // apartment threaded, no OLE1 DDE
-		verb, _ := syscall.UTF16PtrFromString("open")
 		file, err := syscall.UTF16PtrFromString(target)
 		if err != nil {
 			done <- err
 			return
 		}
-		info := shellExecuteInfo{fMask: seeMaskNoAsync | seeMaskFlagNoUI, lpVerb: verb, lpFile: file, nShow: swShowNormal}
-		info.cbSize = uint32(unsafe.Sizeof(info))
-		if exists(target) {
-			info.lpDirectory, _ = syscall.UTF16PtrFromString(filepath.Dir(target))
+		run := func(verbName string) (uintptr, error) {
+			verb, _ := syscall.UTF16PtrFromString(verbName)
+			info := shellExecuteInfo{fMask: seeMaskNoAsync | seeMaskFlagNoUI, lpVerb: verb, lpFile: file, nShow: swShowNormal}
+			info.cbSize = uint32(unsafe.Sizeof(info))
+			if exists(target) {
+				info.lpDirectory, _ = syscall.UTF16PtrFromString(filepath.Dir(target))
+			}
+			release := borrowForeground()
+			ok, _, e := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&info)))
+			release()
+			return ok, e
 		}
-		release := borrowForeground()
-		ok, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&info)))
-		release()
+		ok, callErr := run("open")
+		if ok == 0 && isErrno(callErr, errorNoAssoc) {
+			// no program is set for this kind of file: show Windows' "How do you want
+			// to open this file?" list, exactly what a double-click does
+			ok, callErr = run("openas")
+		}
 		if ok != 0 {
 			done <- nil
 			return

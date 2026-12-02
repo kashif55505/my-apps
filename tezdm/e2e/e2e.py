@@ -103,7 +103,7 @@ def wait_task(url_part, timeout=180):
     end = time.time() + timeout
     while time.time() < end:
         for t in tasks():
-            if url_part in t["url"] and t["status"] in ("completed", "error"):
+            if (t["url"].endswith("/" + url_part) or t["url"].endswith(url_part)) and t["status"] in ("completed", "error"):
                 if t["status"] == "error":
                     raise AssertionError("download failed: " + t["error"])
                 return t
@@ -246,9 +246,48 @@ def t_video():
     return "%s (%s)" % (t["name"], "opened" if code == 200 else "no video player on this machine")
 
 
+TYPES = {
+    "Documents": "pdf docx xlsx pptx doc xls txt csv rtf epub odt json xml",
+    "Audio": "mp3 m4a aac wav flac ogg opus wma amr mid",
+    "Video": "mp4 mkv webm avi mov wmv flv 3gp mpg",
+    "Images": "jpg png gif webp bmp svg tiff heic",
+    "Archives": "zip rar 7z tar gz iso",
+}
+
+
+def t_all_types(group):
+    def run():
+        exts = TYPES[group].split()
+        sent = {}
+        for e in exts:
+            name = f"sample {group.lower()} ✓.{e}"
+            data = os.urandom(random.randint(300_000, 3_000_000))
+            put(name, data)
+            sent[name] = hashlib.sha256(data).hexdigest()
+            add(BASE + urllib.request.quote(name), name)
+        opened, problems = 0, []
+        for name, digest in sent.items():
+            t = wait_task(urllib.request.quote(name))
+            got = os.path.join(OUT, t["name"])
+            if sha(got) != digest:
+                problems.append(name + ": file differs")
+                continue
+            # Open: a program for the type, or Windows' "Open with" list when none is set
+            code, j = call("/api/action", {"ids": [t["id"]], "action": "open"}, expect=None)
+            if code == 200:
+                opened += 1
+            else:
+                problems.append(f"{name}: Open -> {j}")
+        assert not problems, "; ".join(problems)
+        return "%d types (%s): identical, all opened" % (len(exts), " ".join(exts))
+    return run
+
+
 check("TezDM runs after install", t_running)
 check("Options are saved (folder, autostart)", t_settings)
 check("Window pages load", t_pages)
+for g in TYPES:
+    check(f"All {g.lower()} types download and open", t_all_types(g))
 check("Download .exe and Open starts it", downloaded_exe_opens("setup.exe"))
 check("Unicode-named .exe (Urdu/emoji) download and Open", downloaded_exe_opens("My Setup ⚡ تجربہ.exe"))
 check("ZIP download is byte-identical", t_zip_integrity)

@@ -74,13 +74,14 @@
   function place() {
     if (!current || !current.isConnected) return hide(true);
     const r = current.getBoundingClientRect();
-    if (r.width < 160 || r.height < 90 || r.bottom < 0 || r.top > innerHeight) return hide(true);
+    if (!bigEnough(current, r) || r.bottom < 0 || r.top > innerHeight) return hide(true);
     attach();
     btn.style.display = "flex";
     const bw = btn.offsetWidth || 130, bh = btn.offsetHeight || 30;
     let left, top;
     if (!dragging) {
       if (offset) { left = r.right + offset.dx; top = r.top + offset.dy; }
+      else if (r.height < 90) { left = r.right - bw; top = r.top - bh - 6; }   // audio player: just above it
       else { left = r.right - bw - 10; top = r.top + 10; }
       left = clamp(left, 6, innerWidth - bw - 6);
       top = clamp(top, 6, innerHeight - bh - 6);
@@ -163,10 +164,22 @@
     current = null;
   }
 
+  // Video players, and audio players (an <audio> element, or the small player Chrome
+  // shows when an mp3/m4a/... link is opened directly in a tab)
+  function isAudioPlayer(m) {
+    if (m.tagName === "AUDIO") return true;
+    // a <video> with no picture (Chrome plays an mp3 opened in a tab with one of these)
+    if (m.readyState >= 1 && m.videoWidth === 0 && m.videoHeight === 0) return true;
+    const r = m.getBoundingClientRect();
+    return r.height < 90 && document.body && document.body.childElementCount <= 2 && m.parentElement === document.body;
+  }
+  function bigEnough(m, r) {
+    return isAudioPlayer(m) ? (r.width >= 150 && r.height >= 24) : (r.width >= 160 && r.height >= 90);
+  }
   function videoAt(x, y) {
-    for (const v of document.querySelectorAll("video")) {
+    for (const v of document.querySelectorAll("video, audio")) {
       const r = v.getBoundingClientRect();
-      if (r.width >= 160 && r.height >= 90 && inRect(x, y, r)) return v;
+      if (bigEnough(v, r) && inRect(x, y, r)) return v;
     }
     return null;
   }
@@ -244,7 +257,8 @@
 
   function renderOptions(data) {
     const info = data.info || {};
-    let h = `<div class="hd"><b>TezDM: choose quality</b><span>${esc(info.title || "")}</span></div>`;
+    const single = (info.options || []).length === 1 && info.options[0].id === "file";
+    let h = `<div class="hd"><b>${single ? "TezDM: download" : "TezDM: choose quality"}</b><span>${esc(info.title || "")}</span></div>`;
     (info.options || []).forEach((o, i) => {
       h += `<div class="it" data-i="${i}"><span class="l">${esc(o.label)}</span><span class="n">${esc(o.note)}</span><span class="s">${size(o.size)}</span></div>`;
     });
@@ -274,7 +288,8 @@
       menu.querySelector("#retry").addEventListener("click", (e) => { e.stopPropagation(); loadQualities(1); });
     }
     try {
-      chrome.runtime.sendMessage({ type: "qualities", pageUrl: page, src: videoSrc() }, (res) => {
+      chrome.runtime.sendMessage({ type: "qualities", pageUrl: page, src: videoSrc(),
+        media: current && isAudioPlayer(current) ? "audio" : "video" }, (res) => {
         const err = chrome.runtime.lastError;
         if (my !== reqId) return;
         if (err || !res) {

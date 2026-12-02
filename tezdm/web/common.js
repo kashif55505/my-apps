@@ -51,12 +51,12 @@ function dateStr(ms) {
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 const CATS = [
-  { id: "video", name: "Video", ic: "🎬", ext: /\.(mp4|mkv|webm|avi|mov|flv|wmv|m4v|3gp|ts)$/i },
-  { id: "music", name: "Music", ic: "🎵", ext: /\.(mp3|m4a|wav|flac|aac|ogg|opus|wma)$/i },
-  { id: "compressed", name: "Compressed", ic: "🗜️", ext: /\.(zip|rar|7z|tar|gz|bz2|xz|iso|cab)$/i },
-  { id: "programs", name: "Programs", ic: "⚙️", ext: /\.(exe|msi|apk|dmg|bat|msix|appx)$/i },
-  { id: "documents", name: "Documents", ic: "📄", ext: /\.(pdf|docx?|xlsx?|pptx?|txt|csv|epub|rtf|odt)$/i },
-  { id: "images", name: "Images", ic: "🖼️", ext: /\.(jpe?g|png|gif|webp|bmp|svg|ico)$/i },
+  { id: "video", name: "Video", ic: "🎬", ext: /\.(mp4|m4v|mkv|webm|avi|mov|wmv|flv|f4v|3gp|3g2|mpg|mpeg|m2ts|mts|ts|vob|ogv|rm|rmvb|asf|divx)$/i },
+  { id: "music", name: "Music", ic: "🎵", ext: /\.(mp3|m4a|m4b|aac|wav|flac|ogg|oga|opus|wma|aiff?|alac|amr|ape|mid|midi|mka|ac3|dts|weba)$/i },
+  { id: "compressed", name: "Compressed", ic: "🗜️", ext: /\.(zip|rar|7z|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|lz|lzma|cab|iso|img|dmg|z|arj|lzh|001)$/i },
+  { id: "programs", name: "Programs", ic: "⚙️", ext: /\.(exe|msi|msix|msixbundle|appx|appxbundle|apk|xapk|apks|aab|bat|cmd|com|scr|jar|deb|rpm|appimage|pkg|run|vsix|crx)$/i },
+  { id: "documents", name: "Documents", ic: "📄", ext: /\.(pdf|docx?|dotx?|xlsx?|xlsm|xltx?|pptx?|ppsx?|potx?|odt|ods|odp|rtf|txt|csv|tsv|md|epub|mobi|azw3|djvu|xps|oxps|pages|numbers|key|json|xml|html?|srt|vtt|ass|log|ini)$/i },
+  { id: "images", name: "Images", ic: "🖼️", ext: /\.(jpe?g|png|gif|webp|bmp|svg|ico|tiff?|heic|heif|avif|psd|raw|cr2|nef|arw|dng|jfif)$/i },
 ];
 
 function catOf(t) {

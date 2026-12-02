@@ -151,6 +151,12 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
 });
 chrome.tabs.onRemoved.addListener(tabId => chrome.storage.session.remove("m" + tabId));
 
+// A link that points straight at a file (opened in a tab: PDF viewer, audio/video player...)
+const FILE_EXT = /\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|txt|csv|epub|mobi|djvu|xps|mp3|m4a|m4b|aac|wav|flac|ogg|oga|opus|wma|aiff?|amr|mid|midi|mp4|m4v|mkv|webm|avi|mov|wmv|flv|3gp|mpg|mpeg|ts|zip|rar|7z|tar|gz|tgz|bz2|xz|iso|img|dmg|exe|msi|msix|appx|apk|xapk|jar|deb|rpm|jpe?g|png|gif|webp|bmp|svg|tiff?|heic|avif|psd)$/i;
+function isFileUrl(u) {
+  try { return FILE_EXT.test(decodeURIComponent(new URL(u).pathname)); } catch (e) { return false; }
+}
+
 // Decide what to download for a video: the page (yt-dlp), a stream, or a direct file
 async function resolveVideo(tabId, pageUrl, src) {
   const media = tabId >= 0 ? await getMedia(tabId) : [];
@@ -179,7 +185,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         const target = await resolveVideo(tabId, msg.pageUrl, msg.src);
         if (target.kind === "file") {
           reply({ ok: true, target, info: { title: baseName(target.url.split("?")[0]),
-            options: [{ id: "file", label: "Download video file", note: "Original quality", size: 0 }] } });
+            options: [{ id: "file", label: msg.media === "audio" ? "Download audio file" : "Download video file",
+              note: "Original quality", size: 0 }] } });
           return;
         }
         reply({ ok: true, target, info: await keepAwake(getFormats(target)) });
@@ -248,7 +255,7 @@ chrome.runtime.onInstalled.addListener(() => {
     chrome.contextMenus.create({ id: "link", title: "Download with TezDM", contexts: ["link"] });
     chrome.contextMenus.create({ id: "media", title: "Download this video/audio with TezDM", contexts: ["video", "audio"] });
     chrome.contextMenus.create({ id: "image", title: "Download image with TezDM", contexts: ["image"] });
-    chrome.contextMenus.create({ id: "page", title: "TezDM: download video on this page", contexts: ["page"] });
+    chrome.contextMenus.create({ id: "page", title: "TezDM: download this page's file or video", contexts: ["page", "frame"] });
   });
 });
 
@@ -263,7 +270,12 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     } else if (info.menuItemId === "media") {
       await downloadVideo(tab ? tab.id : -1, page, info.srcUrl);
     } else if (info.menuItemId === "page") {
-      await downloadVideo(tab ? tab.id : -1, page, null);
+      if (isFileUrl(page)) {
+        // the tab shows a file itself (PDF, audio, video, image...): download that file
+        await sendToApp({ url: page, referer: "", kind: "file" });
+      } else {
+        await downloadVideo(tab ? tab.id : -1, page, null);
+      }
     }
   } catch (e) {
     console.warn("TezDM app is not running", e);
