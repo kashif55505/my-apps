@@ -51,16 +51,26 @@ func (s *Server) extSeen(r *http.Request) {
 // openWindow opens a TezDM window (replaced in tests so no browser is started)
 var openWindow = openAppWindow
 
-func (s *Server) openMain() { openWindow(baseURL()+"/", 920, 540) }
+// openSized opens a TezDM window; the page sets this size itself on load too, because
+// Chrome reuses the last size of a TezDM window and ignores the one asked for
+func openSized(u string, w, h int) {
+	sep := "?"
+	if strings.Contains(u, "?") {
+		sep = "&"
+	}
+	openWindow(u+sep+"ww="+itoa(w)+"&wh="+itoa(h), w, h)
+}
+
+func (s *Server) openMain() { openSized(baseURL()+"/", 920, 540) }
 
 // After a self-update: open the window with "TezDM was updated" shown
-func (s *Server) openUpdated() { openWindow(baseURL()+"/?updated="+Version, 920, 540) }
+func (s *Server) openUpdated() { openSized(baseURL()+"/?updated="+Version, 920, 540) }
 
 func (s *Server) setupExtension() {
 	setClipboard(extDir())
 	openInChrome("chrome://extensions/")
 	time.Sleep(700 * time.Millisecond)
-	openWindow(baseURL()+"/guide.html", 760, 820)
+	openSized(baseURL()+"/guide.html", 760, 820)
 }
 
 func (s *Server) routes() http.Handler {
@@ -481,11 +491,11 @@ func (s *Server) askUser(p *Pending) {
 	if p.Kind == "video" {
 		h = 560
 	}
-	go openWindow(baseURL()+"/confirm.html?id="+p.ID, 640, h)
+	go openSized(baseURL()+"/confirm.html?id="+p.ID, 640, h)
 }
 
 func (s *Server) openProgress(id string) {
-	openWindow(baseURL()+"/progress.html?id="+id, 440, 285)
+	openSized(baseURL()+"/progress.html?id="+id, 440, 285)
 }
 
 func (s *Server) addPending(p *Pending, filename, dir string, start bool) *Task {

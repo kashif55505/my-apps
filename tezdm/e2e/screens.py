@@ -74,5 +74,12 @@ else:
     h = find("Download File Info")
     time.sleep(1); shot(h, "4_download_file_info")
     key(0x0D)  # Start Download (the window has focus)
-    h = find("Download complete", 120)
+    for _ in range(300):
+        done = [t for t in call("/api/state")["tasks"] or [] if t["url"].endswith("/TezDM_Setup.exe") and t["status"] == "completed"]
+        if done: break
+        time.sleep(0.3)
+    time.sleep(2)
+    if not any("Download complete" in t for _, t in windows()):
+        call("/api/action", {"ids": [done[0]["id"]], "action": "progress"})  # opened from the list
+    h = find("Download complete", 60)
     shot(h, "5_download_complete")

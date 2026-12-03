@@ -173,8 +173,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd "$RUNNER_TEMP/screens" || exit 0
-          gh release view tezdm-screens >/dev/null 2>&1 || gh release create tezdm-screens --prerelease --title "TezDM screenshots (CI)" --notes "Screens of the setup and TezDM windows from the last Windows test run."
-          gh release upload tezdm-screens *.png --clobber
+          gh release view tezdm-screens -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create tezdm-screens -R "$GITHUB_REPOSITORY" --prerelease --title "TezDM screenshots (CI)" --notes "Screens of the setup and TezDM windows from the last Windows test run."
+          gh release upload tezdm-screens -R "$GITHUB_REPOSITORY" *.png --clobber
 
   release:
     needs: [build, e2e]

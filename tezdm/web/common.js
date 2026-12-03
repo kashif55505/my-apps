@@ -48,6 +48,18 @@ function dateStr(ms) {
   return `${mon} ${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+// Size and centre the window as TezDM asked (Chrome would reuse an older, bigger size)
+(() => {
+  const q = new URLSearchParams(location.search), w = +q.get("ww"), h = +q.get("wh");
+  if (!w || !h) return;
+  try {
+    window.resizeTo(w, h);
+    window.moveTo(Math.max(0, (screen.availWidth - w) / 2 + (screen.availLeft || 0)), Math.max(0, (screen.availHeight - h) / 2 + (screen.availTop || 0)));
+  } catch (e) {}
+  q.delete("ww"); q.delete("wh");
+  history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q : "") + location.hash);
+})();
+
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 const CATS = [
