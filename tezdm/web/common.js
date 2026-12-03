@@ -50,6 +50,7 @@ function dateStr(ms) {
 
 // Size and centre the window as TezDM asked (Chrome would reuse an older, bigger size)
 (() => {
+  if (typeof window === "undefined" || typeof location === "undefined" || !window.resizeTo) return; // tests outside a browser
   const q = new URLSearchParams(location.search), w = +q.get("ww"), h = +q.get("wh");
   if (!w || !h) return;
   try {
