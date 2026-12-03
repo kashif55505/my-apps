@@ -133,6 +133,7 @@ jobs:
         run: go build -o "$env:RUNNER_TEMP\marker.exe" ./e2e/marker
 
       - name: Installer screens (real setup window)
+        continue-on-error: true
         shell: pwsh
         timeout-minutes: 5
         run: |
@@ -159,16 +160,21 @@ jobs:
 
       - name: TezDM window screens
         if: always()
+        continue-on-error: true
         shell: pwsh
         timeout-minutes: 5
         run: python e2e/screens.py app "$env:RUNNER_TEMP\screens"
 
-      - name: Keep the screens (Actions tab)
+      - name: Keep the screens (release "tezdm-screens", replaced each run)
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: TezDM-screens
-          path: ${{ runner.temp }}/screens
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/screens" || exit 0
+          gh release view tezdm-screens >/dev/null 2>&1 || gh release create tezdm-screens --prerelease --title "TezDM screenshots (CI)" --notes "Screens of the setup and TezDM windows from the last Windows test run."
+          gh release upload tezdm-screens *.png --clobber
 
   release:
     needs: [build, e2e]

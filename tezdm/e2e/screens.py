@@ -61,14 +61,18 @@ else:
         return json.load(urllib.request.urlopen(req, timeout=10))
     call("/show", ext=True)
     shot(find("TezDM - Fast Download Manager"), "3_main_window")
-    # a download from GitHub (fast and always there), with its progress and complete windows
-    call("/api/add", {"url": "https://github.com/kashif55505/tezdm/raw/main/TezDM_Setup.exe"})
+    # a download from a local server, with its Download File Info and complete windows
+    import functools, http.server, threading
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory="dist"))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    call("/api/add", {"url": "http://127.0.0.1:%d/TezDM_Setup.exe" % srv.server_address[1]})
     pend = None
     for _ in range(50):
         pend = call("/api/state")["pending"]
         if pend: break
         time.sleep(0.2)
-    shot(find("Download File Info"), "4_download_file_info")
-    call("/api/pending", {"id": pend[0], "action": "start"})
+    h = find("Download File Info")
+    time.sleep(1); shot(h, "4_download_file_info")
+    key(0x0D)  # Start Download (the window has focus)
     h = find("Download complete", 120)
     shot(h, "5_download_complete")
