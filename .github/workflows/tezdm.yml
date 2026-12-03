@@ -76,6 +76,13 @@ jobs:
       - name: File types land in the right category
         run: node e2e/cats_test.js
 
+      - name: Every button in every window works (real Chrome)
+        timeout-minutes: 10
+        run: |
+          for i in 1 2 3; do python3 -m pip install --quiet --break-system-packages playwright==1.49.1 && break; sleep 10; done
+          go build -o /tmp/tezdm-linux .
+          CHROME="$(command -v google-chrome || command -v google-chrome-stable)" python3 e2e/ui_test.py /tmp/tezdm-linux
+
       - name: Build exe and installer
         run: ./build.sh
 
@@ -121,6 +128,13 @@ jobs:
       - name: Build the test program
         run: go build -o "$env:RUNNER_TEMP\marker.exe" ./e2e/marker
 
+      - name: Installer screens (real setup window)
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          python -m pip install --quiet pillow
+          python e2e/screens.py setup "$env:RUNNER_TEMP\screens"
+
       - name: Install TezDM (silent, like an update)
         shell: pwsh
         timeout-minutes: 5
@@ -138,6 +152,19 @@ jobs:
           PYTHONIOENCODING: utf-8
           PYTHONUTF8: "1"
         run: python e2e/e2e.py "$env:RUNNER_TEMP\marker.exe" "$env:RUNNER_TEMP\tezdm-e2e"
+
+      - name: TezDM window screens
+        if: always()
+        shell: pwsh
+        timeout-minutes: 5
+        run: python e2e/screens.py app "$env:RUNNER_TEMP\screens"
+
+      - name: Keep the screens (Actions tab)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TezDM-screens
+          path: ${{ runner.temp }}/screens
 
   release:
     needs: [build, e2e]

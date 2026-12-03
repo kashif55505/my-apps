@@ -1,6 +1,6 @@
 :root {
   --blue: #1a5fb4; --blue2: #2a72cc; --blue-l: #dbe8f8; --line: #c9d3df; --line2: #e4e9f0;
-  --text: #1b2430; --muted: #5d6b7b; --green: #23863a; --red: #c42b1c; --amber: #a46a00;
+  --text: #141c27; --muted: #47546a; --green: #23863a; --red: #c42b1c; --amber: #a46a00;
   --bar1: #3d8be0; --bar2: #1a5fb4;
 }
 * { box-sizing: border-box; }

@@ -16,10 +16,24 @@ InstallDir "$LOCALAPPDATA\Programs\TezDM"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 BrandingText "TezDM - Fast Download Manager"
+; Sharp text on scaled screens (125%, 150%...): without this Windows stretches the setup window and it looks blurry
+ManifestDPIAware true
+ManifestSupportedOS all
+SetFont "Segoe UI" 9
+ShowInstDetails nevershow
+ShowUninstDetails nevershow
 
 !define MUI_ICON "..\icon.ico"
 !define MUI_UNICON "..\icon.ico"
 !define MUI_ABORTWARNING
+; TezDM artwork (drawn at double size, so it stays sharp when scaled)
+!define MUI_WELCOMEFINISHPAGE_BITMAP "side.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "side.bmp"
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "header.bmp"
+!define MUI_HEADERIMAGE_UNBITMAP "header.bmp"
+!define MUI_INSTFILESPAGE_COLORS "1B2430 FFFFFF"
 
 !define MUI_WELCOMEPAGE_TITLE "Welcome to TezDM Setup"
 !define MUI_WELCOMEPAGE_TEXT "TezDM is a fast download manager.$\r$\n$\r$\n- Downloads every file over multiple connections$\r$\n- Captures Chrome downloads automatically$\r$\n- Download button on every video (YouTube too)$\r$\n- Pause / Resume$\r$\n$\r$\nClick Next to continue."

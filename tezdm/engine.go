@@ -286,7 +286,7 @@ func (t *Task) View() TaskView {
 		v.Name = t.Title
 	}
 	if v.Name == "" {
-		v.Name = t.URL
+		v.Name = nameFromURL(t.URL)
 	}
 	if t.Status == "completed" {
 		v.Progress = 100
@@ -1378,4 +1378,20 @@ func (t *Task) ResolvePath() string {
 	t.Filename = best
 	t.mu.Unlock()
 	return filepath.Join(dir, best)
+}
+
+// nameFromURL: a readable name before the server has told the real one ("setup.exe", not the whole link)
+func nameFromURL(raw string) string {
+	if u, err := url.Parse(raw); err == nil {
+		if b := path.Base(u.Path); b != "" && b != "/" && b != "." {
+			if n, err := url.PathUnescape(b); err == nil && strings.TrimSpace(n) != "" {
+				return n
+			}
+			return b
+		}
+		if u.Host != "" {
+			return u.Host
+		}
+	}
+	return raw
 }
