@@ -76,12 +76,16 @@ jobs:
       - name: File types land in the right category
         run: node e2e/cats_test.js
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Every button in every window works (real Chrome)
         timeout-minutes: 10
         run: |
-          for i in 1 2 3; do python3 -m pip install --quiet --break-system-packages playwright==1.49.1 && break; sleep 10; done
+          for i in 1 2 3; do python -m pip install --quiet playwright==1.49.1 && break; sleep 10; done
           go build -o /tmp/tezdm-linux .
-          CHROME="$(command -v google-chrome || command -v google-chrome-stable)" python3 e2e/ui_test.py /tmp/tezdm-linux
+          CHROME="$(command -v google-chrome || command -v google-chrome-stable)" python e2e/ui_test.py /tmp/tezdm-linux
 
       - name: Build exe and installer
         run: ./build.sh
