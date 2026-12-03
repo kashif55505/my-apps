@@ -487,11 +487,11 @@ func (s *Server) askUser(p *Pending) {
 	s.m.mu.Lock()
 	s.m.pending[p.ID] = p
 	s.m.mu.Unlock()
-	h := 430
+	w, h := 560, 300
 	if p.Kind == "video" {
-		h = 560
+		w, h = 640, 560
 	}
-	go openSized(baseURL()+"/confirm.html?id="+p.ID, 640, h)
+	go openSized(baseURL()+"/confirm.html?id="+p.ID, w, h)
 }
 
 func (s *Server) openProgress(id string) {

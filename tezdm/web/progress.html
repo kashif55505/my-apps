@@ -102,7 +102,7 @@
   function render() {
     if (t.status !== "completed") sawRunning = true;
     const pct = t.progress;
-    document.title = (t.status === "completed" ? "Complete" : pct.toFixed(0) + "%") + " " + t.name;
+    document.title = t.status === "completed" ? "Download complete" : pct.toFixed(0) + "% " + t.name;
     $("#fname").textContent = t.name;
     $("#url").textContent = t.url;
 
@@ -113,7 +113,6 @@
         // turned off by "Don't show this window again" (still shown when opened from the list)
         if (t.hide_complete && sawRunning) { window.close(); return; }
         doneShown = true;
-        document.title = "Download complete";
         $("#cname").textContent = t.name; $("#cname").title = t.name;
         const ext = (t.name.match(/\.([a-z0-9]{1,5})$/i) || [, ""])[1].toUpperCase();
         $("#fext").textContent = ext || "FILE";
