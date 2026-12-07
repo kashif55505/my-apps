@@ -1,5 +1,5 @@
 {
-  "version": "1.46",
+  "version": "1.47",
   "files": [
     "ed25519_min.py",
     "danish_license.py",
@@ -8,5 +8,5 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "New 'Size' option at the top (Auto, 60%-140%) \u2014 each PC keeps its own size. Shortcuts: Ctrl+ / Ctrl- / Ctrl 0."
+  "notes": "TikTok 403 Forbidden: tries the TikTok app way, then pauses TikTok downloads (1-5 min) and retries the same videos instead of failing them all."
 }

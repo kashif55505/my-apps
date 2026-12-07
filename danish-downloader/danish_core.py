@@ -42,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.46"
+VERSION = "1.47"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -1157,8 +1157,45 @@ class Engine:
         return True
 
     # ---- one video
+    def _tt_wait(self):
+        """TikTok ne roka ho (403) to sab TikTok downloads saath ruk jayein."""
+        while not self.stop_event.is_set():
+            left = getattr(self, "_tt_until", 0) - time.time()
+            if left <= 0:
+                return
+            time.sleep(min(left, 2))
+
+    def _tt_blocked(self):
+        with self.name_lock:
+            now = time.time()
+            if getattr(self, "_tt_until", 0) > now:
+                return
+            n = getattr(self, "_tt_hits", 0) + 1
+            self._tt_hits = n
+            secs = min(60 * n, 300)                      # 1, 2, 3 ... max 5 minute
+            self._tt_until = now + secs
+        self.log(f"   ⏸ TikTok is refusing requests (403) — pausing TikTok downloads for {secs // 60} min, "
+                 f"then retrying the same videos...")
+
     def download_one(self, src, entry, prog=None):
-        res = self._download_one(src, entry)
+        tiktok = "tiktok" in entry.get("url", "").lower()
+        res = False
+        for attempt in range(3):
+            if tiktok:
+                self._tt_wait()
+            if self.stop_event.is_set():
+                break
+            giving_up = getattr(self, "_tt_hits", 0) >= 4    # ~10 min ruk kar bhi mana -> is dafa chhor do
+            entry["_quiet403"] = tiktok and attempt < 2 and not giving_up
+            entry.pop("_err", None)
+            res = self._download_one(src, entry)
+            err = entry.get("_err") or ""
+            if res or not (tiktok and ("403" in err or "Forbidden" in err)) or attempt == 2 or giving_up:
+                if res and tiktok:
+                    self._tt_hits = 0
+                break
+            self._tt_blocked()
+        entry.pop("_quiet403", None)
         if res == "photo":
             if prog is not None:
                 with prog["lock"]:
@@ -1237,6 +1274,17 @@ class Engine:
                 except DownloadCancelled:
                     raise
                 except Exception as e:
+                    tt403 = "tiktok" in entry["url"].lower() and ("403" in str(e) or "Forbidden" in str(e))
+                    if tt403 and vi < len(variants) - 1:
+                        continue
+                    if tt403 and not vopts.get("_app"):
+                        import random as _r
+                        app = dict(fast)
+                        app["_app"] = True
+                        app["extractor_args"] = {"tiktok": {"device_id": [str(_r.randint(7250000000000000000,
+                                                                                     7325099899999994577))]}}
+                        variants.append(app)
+                        continue
                     if "IP address is blocked" in str(e) or "status code 10204" in str(e):
                         if not vopts.get("_app"):           # website ne roka: TikTok mobile-app wala rasta
                             import random as _r
@@ -1321,6 +1369,9 @@ class Engine:
             return False
         except Exception as e:
             msg = str(e).replace("ERROR: ", "").strip().splitlines()[0][:160]
+            entry["_err"] = msg
+            if entry.get("_quiet403") and "tiktok" in entry["url"].lower() and ("403" in msg or "Forbidden" in msg):
+                return False                               # wrapper thori der ruk kar dobara koshish karega
             if entry.get("_cb"):
                 entry["_cb"]("error", msg)
             key = entry["id"] or entry["url"]
@@ -1579,6 +1630,7 @@ class Engine:
         self.running = True
         self.current_job = {"ids": ids, "force": force, "links": links, "links_folder": links_folder, "rename": rename}
         self.stop_event.clear()
+        self._tt_hits, self._tt_until = 0, 0
         self.on_change()
         try:
             if links:
