@@ -42,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.47"
+VERSION = "1.48"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -869,6 +869,155 @@ class Engine:
                 err = e
         raise RuntimeError(f"Chrome/Edge could not start: {str(err)[:120]}")
 
+    # ---- TikTok video browser ke zariye (jab yt-dlp ko 403 / IP block mile)
+    def _browser_video(self, url, outdir, timeout=180):
+        """Ek hi browser-thread saari videos sambhalta hai (Playwright ek thread ka hota hai)."""
+        with self.name_lock:
+            if not getattr(self, "_bv_thread", None) or not self._bv_thread.is_alive():
+                self._bv_q = queue.Queue()
+                self._bv_thread = threading.Thread(target=self._bv_loop, daemon=True)
+                self._bv_thread.start()
+        box = {"ev": threading.Event()}
+        self._bv_q.put((url, outdir, box))
+        t0 = time.time()
+        while not box["ev"].wait(1):
+            if self.stop_event.is_set():
+                raise DownloadCancelled()
+            if time.time() - t0 > timeout + 150:            # puzzle ka waqt bhi shamil
+                raise RuntimeError("browser took too long")
+        if box.get("err"):
+            raise RuntimeError(box["err"])
+        return box["info"]
+
+    def _bv_loop(self):
+        from playwright.sync_api import sync_playwright
+        show = bool(self.store.settings.get("show_browser", True))
+        with sync_playwright() as pw:
+            ctx = None
+            try:
+                try:
+                    ctx = self._launch_own(pw, show=False)              # wahi profile jahan puzzle hal hua
+                except Exception:
+                    prof = os.path.join(BASE_DIR, "browser_dl_profile")  # pehli profile list ke liye khuli ho
+                    args = ["--disable-blink-features=AutomationControlled", "--mute-audio",
+                            "--window-size=1100,900", "--window-position=-2400,0"]
+                    ctx = None
+                    for ch in ("chrome", "msedge"):
+                        try:
+                            ctx = pw.chromium.launch_persistent_context(prof, channel=ch, headless=False, args=args,
+                                                                        locale="en-US",
+                                                                        ignore_default_args=["--enable-automation"])
+                            break
+                        except Exception:
+                            pass
+                    if ctx is None:
+                        raise RuntimeError("Chrome/Edge could not start")
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                self.log("   🌐 TikTok refused the normal way — downloading through Chrome instead (slower).")
+                idle = 0
+                while idle < 60 and not self.stop_event.is_set():
+                    try:
+                        url, outdir, box = self._bv_q.get(timeout=1)
+                    except queue.Empty:
+                        idle += 1
+                        continue
+                    idle = 0
+                    try:
+                        box["info"] = self._bv_one(ctx, page, url, outdir, show)
+                    except Exception as e:
+                        box["err"] = f"Chrome way failed too: {str(e)[:150]}"
+                    box["ev"].set()
+            except Exception as e:
+                while True:                                  # jo intezar mein hain unhein jawab do
+                    try:
+                        _, _, box = self._bv_q.get_nowait()
+                        box["err"] = f"Chrome way failed: {str(e)[:150]}"
+                        box["ev"].set()
+                    except queue.Empty:
+                        break
+            finally:
+                self._bv_thread = None
+                try:
+                    if ctx:
+                        ctx.close()
+                except Exception:
+                    pass
+
+    def _bv_one(self, ctx, page, url, outdir, show):
+        seen = []
+        def on_resp(r):
+            try:
+                if "video/mp4" in (r.headers.get("content-type") or "") and "tiktok" in r.url:
+                    seen.append(r.url)
+            except Exception:
+                pass
+        page.on("response", on_resp)
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            page.wait_for_timeout(2500)
+            if self._captcha_on(page):
+                self._wait_captcha(ctx, page)
+                page.wait_for_timeout(2000)
+            raw = page.evaluate("""() => { const e = document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');
+                                           return e ? e.textContent : null; }""")
+        finally:
+            try:
+                page.remove_listener("response", on_resp)
+            except Exception:
+                pass
+        item = {}
+        if raw:
+            try:
+                d = json.loads(raw)["__DEFAULT_SCOPE__"]["webapp.video-detail"]
+                item = (d.get("itemInfo") or {}).get("itemStruct") or {}
+                if not item and d.get("statusCode"):
+                    raise RuntimeError(f"TikTok says status {d.get('statusCode')} ({d.get('statusMsg') or 'not available'})")
+            except (KeyError, ValueError, TypeError):
+                item = {}
+        v = item.get("video") or {}
+        cap = {"1080p": 1080, "720p": 720, "480p": 480}.get(str(self.store.settings.get("quality") or "1080p").lower(),
+                                                               4320)
+        cands = []
+        for b in v.get("bitrateInfo") or []:
+            pa = b.get("PlayAddr") or {}
+            w, h = pa.get("Width") or 0, pa.get("Height") or 0
+            q = min(w, h) if w and h else h
+            for u in pa.get("UrlList") or []:
+                cands.append((q <= cap, (b.get("CodecType") or "").startswith("h264"), q, u, w, h))
+        cands.sort(key=lambda c: (c[0], c[1], c[2]), reverse=True)
+        urls = [(c[3], c[4], c[5]) for c in cands]
+        for k in ("playAddr", "downloadAddr"):
+            if v.get(k):
+                urls.append((v[k], v.get("width"), v.get("height")))
+        urls += [(u, None, None) for u in seen]
+        if not urls:
+            raise RuntimeError("no video found on the page (maybe a photo post, deleted, or login needed)")
+        m = re.search(r"/(?:video|photo)/(\d+)", url) or re.search(r"(\d{15,})", url)
+        vid = str(item.get("id") or (m.group(1) if m else "video"))
+        last = None
+        for u, w, h in urls:
+            try:
+                r = ctx.request.get(u, headers={"Referer": "https://www.tiktok.com/"}, timeout=120000)
+                if not r.ok:
+                    last = f"HTTP {r.status}"
+                    continue
+                body = r.body()
+                if len(body) < 50000:
+                    last = "tiny file"
+                    continue
+                path = os.path.join(outdir, f"{vid}.mp4")
+                with open(path, "wb") as f:
+                    f.write(body)
+                desc = item.get("desc") or ""
+                auth = item.get("author") or {}
+                return {"id": vid, "title": desc, "description": desc, "extractor_key": "TikTok",
+                        "width": w, "height": h, "uploader": auth.get("uniqueId"),
+                        "channel_id": auth.get("secUid"), "_browser": True,
+                        "requested_downloads": [{"filepath": path}]}
+            except Exception as e:
+                last = str(e)[:100]
+        raise RuntimeError(f"video file download failed ({last})")
+
     def tiktok_login(self):
         """Ek dafa ka TikTok login (software ki apni Chrome profile). Login yaad rehta hai."""
         try:
@@ -1275,9 +1424,10 @@ class Engine:
                     raise
                 except Exception as e:
                     tt403 = "tiktok" in entry["url"].lower() and ("403" in str(e) or "Forbidden" in str(e))
+                    blocked = "IP address is blocked" in str(e) or "status code 10204" in str(e)
                     if tt403 and vi < len(variants) - 1:
                         continue
-                    if tt403 and not vopts.get("_app"):
+                    if (tt403 or blocked) and not vopts.get("_app"):   # TikTok mobile-app wala rasta
                         import random as _r
                         app = dict(fast)
                         app["_app"] = True
@@ -1285,18 +1435,29 @@ class Engine:
                                                                                      7325099899999994577))]}}
                         variants.append(app)
                         continue
-                    if "IP address is blocked" in str(e) or "status code 10204" in str(e):
-                        if not vopts.get("_app"):           # website ne roka: TikTok mobile-app wala rasta
-                            import random as _r
-                            app = dict(fast)
-                            app["_app"] = True
-                            app["extractor_args"] = {"tiktok": {"device_id": [str(_r.randint(7250000000000000000,
-                                                                                         7325099899999994577))]}}
-                            variants.append(app)
-                            self.log(f"   ↻ TikTok website blocked this video — trying the TikTok app way...")
-                            continue
-                        raise RuntimeError("TikTok blocks this video for your country/IP (website and app) — "
-                                           "connect a VPN (e.g. USA) and paste again")
+                    if tt403 or blocked:                     # aakhri rasta: asli Chrome se video
+                        try:
+                            info = self._browser_video(entry["url"], temp)
+                        except DownloadCancelled:
+                            raise
+                        except Exception as be:
+                            self.log(f"   ✗ {entry['url']} — {be}")
+                            if blocked:
+                                raise RuntimeError("TikTok blocks this video for your country/IP (website, app "
+                                                   "and Chrome) — connect a VPN (e.g. USA) and paste again")
+                            raise e
+                        if cb:
+                            cb("info", info)
+                        fp = info["requested_downloads"][0]["filepath"]
+                        if max_mb > 0 and os.path.getsize(fp) > max_mb * 1048576:
+                            mb = os.path.getsize(fp) / 1048576
+                            os.remove(fp)
+                            self.store.mark_done(src, str(info.get("id") or entry["id"]), entry["id"])
+                            self.log(f"   ⏭ Skipped (too big: {mb:.0f} MB > {max_mb:.0f} MB): {entry['url']}")
+                            if cb:
+                                cb("skipped", f"Skipped — too big ({mb:.0f} MB > {max_mb:.0f} MB)")
+                            return False
+                        break
                     if vi < len(variants) - 1 and not isinstance(e, DownloadCancelled) and \
                             "Requested format" not in str(e):
                         continue

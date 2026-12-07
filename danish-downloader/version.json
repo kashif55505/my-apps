@@ -1,5 +1,5 @@
 {
-  "version": "1.47",
+  "version": "1.48",
   "files": [
     "ed25519_min.py",
     "danish_license.py",
@@ -8,5 +8,5 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "TikTok 403 Forbidden: tries the TikTok app way, then pauses TikTok downloads (1-5 min) and retries the same videos instead of failing them all."
+  "notes": "TikTok 403/IP blocked: new last resort - downloads the video through Chrome (like a normal visit), then pauses and retries if TikTok still refuses."
 }
