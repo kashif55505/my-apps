@@ -42,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.58"
+VERSION = "1.59"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -908,10 +908,10 @@ class Engine:
         with sync_playwright() as pw:
             ctx = None
             try:
-                try:
-                    ctx = self._launch_own(pw, show=False)              # wahi profile jahan puzzle hal hua
-                except Exception:
-                    prof = os.path.join(BASE_DIR, "browser_dl_profile")  # pehli profile list ke liye khuli ho
+                if True:
+                    # Alag profile: list wala Chrome khula ho to usi profile se dobara kholne par
+                    # Chrome us mein khaali (about:blank) tabs khol deta hai
+                    prof = os.path.join(BASE_DIR, "browser_dl_profile")
                     args = ["--disable-blink-features=AutomationControlled", "--mute-audio",
                             "--window-size=1100,900", "--window-position=-2400,0"]
                     ctx = None
