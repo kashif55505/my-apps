@@ -42,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.55"
+VERSION = "1.56"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -1155,6 +1155,8 @@ class Engine:
                         return                                                   # Stop / kaam poora: browser band
                     page.wait_for_timeout(int(random.uniform(1800, 3200)))      # insaan jaisa, aahista
                     if self._captcha_on(page):
+                        if getattr(self, "_quick_check", False):   # saved list maujood: puzzle ka intezar nahi
+                            raise RuntimeError("TikTok showed a puzzle")
                         self._wait_captcha(ctx, page)
                         t0 = time.time() - 5                                     # puzzle ka waqt na gino
                     try:
@@ -1614,6 +1616,7 @@ class Engine:
         except Exception as ex:
             self.log(f"   ⚠ New-video check stopped: {str(ex)[:120]} — using saved list.")
         finally:
+            self._quick_check = False
             try:
                 live.close()
             except Exception:
@@ -1651,9 +1654,23 @@ class Engine:
         self.log(f"▶ {name}: {have} videos in folder, target {target} → need {need}")
         self.set_status(src, "Fetching video list...")
         url = normalize_source_url(src["url"])
+        has_cache = bool(src.get("cache_full") and src.get("link_cache"))
+        self._quick_check = has_cache
         try:
             it = self._iter_with_fallback(src, url)
         except Exception as e:
+            if has_cache:                         # TikTok ne roka: chup chaap saved links se download
+                self.log(f"   ⚠ TikTok refused the new-video check ({str(e)[:80]}) — using saved links.")
+                it = iter(())
+            else:
+                it = None
+            err0 = e
+        else:
+            err0 = None
+        if not has_cache or err0 is not None:
+            self._quick_check = False
+        if it is None:
+            e = err0
             msg = str(e).replace("ERROR: ", "").strip().splitlines()[0][:200]
             self.log(f"   ✗ Could not get creator's video list: {msg}")
             low = msg.lower()

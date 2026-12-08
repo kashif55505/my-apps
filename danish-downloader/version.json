@@ -1,5 +1,5 @@
 {
-  "version": "1.55",
+  "version": "1.56",
   "files": [
     "danish_cloud.py",
     "ed25519_min.py",
@@ -9,14 +9,14 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Update progress now shows real % (10%, 20% ... 100%).",
+  "notes": "If TikTok refuses or shows a puzzle during the new-video check, the app quietly continues from the saved links (no waiting).",
   "sizes": {
     "danish_cloud.py": 9746,
     "ed25519_min.py": 2429,
     "danish_license.py": 9727,
     "danish.ico": 30094,
     "danish_ai.py": 9281,
-    "danish_core.py": 87901,
+    "danish_core.py": 88710,
     "danish_downloader.py": 113724
   }
 }
