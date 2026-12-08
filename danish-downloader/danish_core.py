@@ -42,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.56"
+VERSION = "1.57"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -84,6 +84,8 @@ DEFAULT_SETTINGS = {
     "show_browser": True,
     "chrome_profile": "",
 }
+
+PRIORITY_DAYS = 3          # kai folders ek saath: pehle har ek mein itne din
 
 DEFAULT_SOURCE = {
     "url": "",
@@ -1628,13 +1630,16 @@ class Engine:
         for k, u in list(src["link_cache"]):
             yield {"id": k, "url": u}
 
-    def check_source(self, src, force=False, _round=0):
+    def check_source(self, src, force=False, _round=0, cap_days=None):
         folder = src["folder"]
         name = os.path.basename(os.path.normpath(folder))
         os.makedirs(folder, exist_ok=True)
         self._clean_temp(folder)
         per_day = max(int(src.get("per_day") or 1), 1)
-        target = per_day * max(int(src.get("stock_days") or 1), 1)
+        days = max(int(src.get("stock_days") or 1), 1)
+        if cap_days:
+            days = min(days, cap_days)                  # pehla daur: sab folders mein pehle X din
+        target = per_day * days
         threshold = per_day * max(int(src.get("refill_days") or 0), 0)
         have = count_videos(folder)
         src["last_check"] = now_str()
@@ -1708,6 +1713,8 @@ class Engine:
         rec = None
         if cached:
             it = self._cached_iter(src, it, name)       # sirf upar nayi videos dekho, baqi saved list se
+        elif cap_days:
+            pass                                        # jaldi wala daur: poori list baad mein
         else:
             rec = []
             it = self._recording(it, rec)               # pehli dafa: poori list yaad kar lo
@@ -1819,7 +1826,7 @@ class Engine:
         self.log(f"■ {name}: {ok} videos downloaded" + (f", {ph} photo posts saved in {PHOTOS_DIR}." if ph else "."))
         if ph and _round < 3 and not self.stop_event.is_set() and count_videos(folder) < target:
             self.log("   Photo posts used some slots — getting more videos to fill the folder...")
-            return ok + self.check_source(src, force=True, _round=_round + 1)
+            return ok + self.check_source(src, force=True, _round=_round + 1, cap_days=cap_days)
         return ok
 
     # ---- paste links mode
@@ -1924,6 +1931,22 @@ class Engine:
             srcs = [s for s in self.store.sources if (ids is None and s.get("enabled", True)) or (ids and s["id"] in ids)]
             if not srcs:
                 self.log("No creators in the list.")
+            first = PRIORITY_DAYS
+            low = []
+            for s in srcs:
+                pd = max(int(s.get("per_day") or 1), 1)
+                if count_videos(s["folder"]) < pd * min(first, max(int(s.get("stock_days") or 1), 1)):
+                    low.append(s)
+            if len(srcs) > 1 and low:
+                # Pehle har kam wale folder mein 3 din ki videos, sab se khaali pehle; phir baqi poora
+                low.sort(key=lambda s: count_videos(s["folder"]) / max(int(s.get("per_day") or 1), 1))
+                self.log(f"⚡ First filling {len(low)} low folder(s) up to {first} days each, emptiest first...")
+                for s in low:
+                    if self.stop_event.is_set():
+                        break
+                    self.check_source(s, force=True, cap_days=first)
+                if not self.stop_event.is_set():
+                    self.log("⚡ All low folders have their first days — now filling to full stock...")
             for s in srcs:
                 if self.stop_event.is_set():
                     break
