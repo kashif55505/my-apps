@@ -1895,7 +1895,8 @@ class App(ctk.CTk):
             self._rowvals[s["id"]] = (vals, tags)
         live = [v for v in self.engine.status.values() if v.startswith("⬇")]
         if self.updating:
-            self.l_state.configure(text="● Updating...", text_color=ACCENT)
+            self.l_state.configure(text="● " + (getattr(self, "_upd_text", "") or "Updating..."),
+                                   text_color=ACCENT)
         elif self.engine.running:
             self.l_state.configure(text="● " + (live[0] if live else "Working..."), text_color=PINK)
         else:
@@ -2048,6 +2049,7 @@ class App(ctk.CTk):
         s = self.store.settings
         if not manual and time.time() - float(s.get("last_ytdlp_update", 0)) < YTDLP_UPDATE_EVERY:
             return
+        self._upd_text = "Updating video engine (yt-dlp)..."
         try:
             r = subprocess.run([self._python(), "-m", "pip", "install", "--upgrade", "yt-dlp[default,curl-cffi]"],
                                capture_output=True, text=True, creationflags=NO_WINDOW)
@@ -2086,6 +2088,7 @@ class App(ctk.CTk):
             self.updating = True
         try:
             self._update_ytdlp(manual)
+            self._upd_text = "Checking for updates..."
             try:
                 info = json.loads(self._fetch("version.json").decode("utf-8"))
             except Exception as e:
@@ -2102,9 +2105,12 @@ class App(ctk.CTk):
                 self.log(f"   ℹ New version v{remote} available. Rebuild the EXE to get it.")
                 return
             self.log(f"   New version v{remote} found, downloading...")
+            self._upd_logged = set()
             new = {}
             try:
-                for fn in info.get("files", ["danish_core.py", "danish_downloader.py"]):
+                files = info.get("files", ["danish_core.py", "danish_downloader.py"])
+                for n_i, fn in enumerate(files):
+                    self._upd_prog(remote, n_i, len(files))
                     data = self._fetch(fn)
                     if fn.endswith(".py"):
                         compile(data, fn, "exec")   # refuse a broken file
@@ -2112,6 +2118,7 @@ class App(ctk.CTk):
             except Exception as e:
                 self.log(f"   ✗ Update download failed: {e}")
                 return
+            self._upd_prog(remote, len(new), len(new))
             for fn, data in new.items():
                 path = os.path.join(core.BASE_DIR, os.path.basename(fn))
                 try:
@@ -2131,6 +2138,21 @@ class App(ctk.CTk):
                 self.log("⟳ Restarting in a few seconds to use the new version...")
         finally:
             self.updating = False
+            self._upd_text = ""
+            self._upd_logged = set()
+
+    def _upd_prog(self, remote, done, total):
+        """Update kitna hua: upar status mein % aur log mein 25/50/75/100%."""
+        pct = int(done * 100 / max(total, 1))
+        self._upd_text = f"Updating v{remote}... {pct}%"
+        logged = getattr(self, "_upd_logged", set())
+        for mark in (25, 50, 75, 100):
+            if pct >= mark and mark not in logged:
+                logged.add(mark)
+                self.log(f"   ↓ Downloading update v{remote}: {pct}%  ({done}/{total} files)")
+                break
+        self._upd_logged = logged
+        self.after(0, lambda: self.l_state.configure(text="● " + self._upd_text, text_color=ACCENT))
 
     @staticmethod
     def _ver(v):
