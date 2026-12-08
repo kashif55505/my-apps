@@ -2063,20 +2063,29 @@ class App(ctk.CTk):
         except Exception as e:
             self.log(f"   ✗ yt-dlp update: {e}")
 
-    def _fetch(self, name):
-        """Pehle GitHub API (foran taaza, cache nahi), phir raw."""
+    def _fetch(self, name, on_bytes=None):
+        """Pehle GitHub API (foran taaza, cache nahi), phir raw. on_bytes(n) = itne bytes aur aa gaye."""
+        def read(resp):
+            out = bytearray()
+            while True:
+                chunk = resp.read(16384)
+                if not chunk:
+                    return bytes(out)
+                out += chunk
+                if on_bytes:
+                    on_bytes(len(chunk))
         last = None
         try:
             api = (f"https://api.github.com/repos/{core.GITHUB_USER}/{core.GITHUB_REPO}/contents/"
                    f"{core.GITHUB_FOLDER}/{name}?ref=main")
             req = urllib.request.Request(api, headers={"User-Agent": "DanishDownloader",
                                                        "Accept": "application/vnd.github.raw"})
-            return urllib.request.urlopen(req, timeout=40).read()
+            return read(urllib.request.urlopen(req, timeout=40))
         except Exception as e:
             last = e
         for base in core.UPDATE_BASES:
             try:
-                return urllib.request.urlopen(f"{base}{name}?t={int(time.time())}", timeout=40).read()
+                return read(urllib.request.urlopen(f"{base}{name}?t={int(time.time())}", timeout=40))
             except Exception as e:
                 last = e
         raise last
@@ -2105,20 +2114,26 @@ class App(ctk.CTk):
                 self.log(f"   ℹ New version v{remote} available. Rebuild the EXE to get it.")
                 return
             self.log(f"   New version v{remote} found, downloading...")
-            self._upd_logged = set()
+            self._upd_logged, self._upd_pct = set(), -1
             new = {}
             try:
                 files = info.get("files", ["danish_core.py", "danish_downloader.py"])
-                for n_i, fn in enumerate(files):
-                    self._upd_prog(remote, n_i, len(files))
-                    data = self._fetch(fn)
+                sizes = info.get("sizes") or {}
+                total = sum(int(sizes.get(f, 30000)) for f in files) or 1
+                got = [0]
+
+                def on_bytes(n):
+                    got[0] += n
+                    self._upd_prog(remote, min(got[0], total), total)
+                for fn in files:
+                    data = self._fetch(fn, on_bytes)
                     if fn.endswith(".py"):
                         compile(data, fn, "exec")   # refuse a broken file
                     new[fn] = data
             except Exception as e:
                 self.log(f"   ✗ Update download failed: {e}")
                 return
-            self._upd_prog(remote, len(new), len(new))
+            self._upd_prog(remote, 1, 1)
             for fn, data in new.items():
                 path = os.path.join(core.BASE_DIR, os.path.basename(fn))
                 try:
@@ -2142,17 +2157,19 @@ class App(ctk.CTk):
             self._upd_logged = set()
 
     def _upd_prog(self, remote, done, total):
-        """Update kitna hua: upar status mein % aur log mein 25/50/75/100%."""
+        """Update kitna hua: upar status mein % (har lamha), log mein har 10% par ek line."""
         pct = int(done * 100 / max(total, 1))
+        if pct == getattr(self, "_upd_pct", -1):
+            return
+        self._upd_pct = pct
         self._upd_text = f"Updating v{remote}... {pct}%"
         logged = getattr(self, "_upd_logged", set())
-        for mark in (25, 50, 75, 100):
-            if pct >= mark and mark not in logged:
-                logged.add(mark)
-                self.log(f"   ↓ Downloading update v{remote}: {pct}%  ({done}/{total} files)")
-                break
+        step = pct // 10 * 10
+        if step and step not in logged:
+            logged.add(step)
+            self.log(f"   ↓ Downloading update v{remote}: {step}%")
         self._upd_logged = logged
-        self.after(0, lambda: self.l_state.configure(text="● " + self._upd_text, text_color=ACCENT))
+        self.after(0, lambda t=self._upd_text: self.l_state.configure(text="● " + t, text_color=ACCENT))
 
     @staticmethod
     def _ver(v):
