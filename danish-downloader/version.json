@@ -1,5 +1,5 @@
 {
-  "version": "1.48",
+  "version": "1.49",
   "files": [
     "ed25519_min.py",
     "danish_license.py",
@@ -8,5 +8,5 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "TikTok 403/IP blocked: new last resort - downloads the video through Chrome (like a normal visit), then pauses and retries if TikTok still refuses."
+  "notes": "Desktop shortcut keeps the KD logo (fixes blank white icon); updates only replace changed files."
 }

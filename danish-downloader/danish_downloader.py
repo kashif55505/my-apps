@@ -1557,31 +1557,48 @@ class App(ctk.CTk):
             pass
 
     def make_shortcut(self, force=False):
-        """Desktop par 'Danish Downloader' shortcut, apne logo ke saath (ek dafa)."""
+        """Desktop par 'Danish Downloader' shortcut, apne logo ke saath. Icon ek pakki jagah copy hota hai
+        (update usay nahi chhedta), aur Python / folder badle to shortcut khud dobara banta hai."""
         st = self.store.settings
-        if (st.get("shortcut_v3") and not force) or getattr(sys, "frozen", False) or os.name != "nt":
-            return
-        if not os.path.exists(ICON):
+        if getattr(sys, "frozen", False) or os.name != "nt" or not os.path.exists(ICON):
             return
         py = sys.executable
         if py.lower().endswith("python.exe"):
             alt = py[:-10] + "pythonw.exe"
             py = alt if os.path.exists(alt) else py
         script = os.path.join(core.BASE_DIR, "danish_downloader.py")
+        icon_dir = os.path.join(os.environ.get("LOCALAPPDATA") or core.BASE_DIR, "DanishDownloader")
+        icon = os.path.join(icon_dir, "danish_kd.ico")
+        try:
+            os.makedirs(icon_dir, exist_ok=True)
+            if not os.path.exists(icon) or os.path.getsize(icon) != os.path.getsize(ICON):
+                shutil.copy(ICON, icon)
+        except OSError:
+            icon = ICON
+        sig = f"{py}|{script}|{icon}"
+        desk = os.path.join(os.path.expanduser("~"), "Desktop", "Danish Downloader.lnk")
+        if st.get("shortcut_sig") == sig and not force and (not os.path.isdir(os.path.dirname(desk))
+                                                            or os.path.exists(desk)):
+            return
         q = lambda x: x.replace("'", "''")
         ps = ("$d=[Environment]::GetFolderPath('Desktop');"
               "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Danish Downloader.lnk'));"
               f"$s.TargetPath='{q(py)}';$s.Arguments='\"{q(script)}\"';"
-              f"$s.WorkingDirectory='{q(core.BASE_DIR)}';$s.IconLocation='{q(ICON)},0';"
+              f"$s.WorkingDirectory='{q(core.BASE_DIR)}';$s.IconLocation='{q(icon)},0';"
               "$s.Description='Danish Downloader';$s.Save()")
         try:
             r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
                                capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
             if r.returncode == 0:
+                st["shortcut_sig"] = sig
                 st["shortcut_v3"] = True
                 self.store.save()
-                self.log("✓ Desktop shortcut 'Danish Downloader' created with the app logo. "
-                         "You can delete the old shortcut.")
+                try:                                         # Windows ka icon cache taaza karo
+                    subprocess.run(["ie4uinit.exe", "-show"], capture_output=True, timeout=15,
+                                   creationflags=NO_WINDOW)
+                except Exception:
+                    pass
+                self.log("✓ Desktop shortcut 'Danish Downloader' (KD logo) is ready.")
             else:
                 self.log("⚠ Could not create desktop shortcut: " + (r.stderr or "").strip()[:150])
         except Exception as e:
@@ -1913,6 +1930,12 @@ class App(ctk.CTk):
                 return
             for fn, data in new.items():
                 path = os.path.join(core.BASE_DIR, os.path.basename(fn))
+                try:
+                    with open(path, "rb") as f:
+                        if f.read() == data:
+                            continue                 # same file: mat chhedo (icon blank nahi hoga)
+                except OSError:
+                    pass
                 if os.path.exists(path):
                     shutil.copy(path, path + ".old")
                 with open(path + ".new", "wb") as f:
