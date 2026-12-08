@@ -16171,14 +16171,20 @@ downloads and replaces itself, then restarts. No manual download needed.
         self.after(15 * 60 * 1000, self._cloud_loop)
 
     def _cloud_dialog(self):
-        win = tk.Toplevel(self); win.title("Account"); win.configure(bg="#1e2229"); win.geometry("560x460")
-        win.transient(self); win.resizable(False, False)
+        win = tk.Toplevel(self); win.title("Account"); win.configure(bg="#1e2229")
+        win.transient(self)
+        try:                                   # screen ke hisaab se size (choti na khule)
+            sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+            ww, wh = max(620, int(sw * 0.32)), max(520, int(sh * 0.48))
+            win.geometry(f"{ww}x{wh}+{(sw - ww) // 2}+{(sh - wh) // 3}"); win.minsize(560, 480)
+        except Exception:
+            pass
         body = tk.Frame(win, bg="#1e2229"); body.pack(fill="both", expand=True, padx=24, pady=18)
         F = ("Segoe UI", 12)
 
         def lab(t, size=12, bold=False, fg="#e6e9ef"):
             w = tk.Label(body, text=t, bg="#1e2229", fg=fg, font=("Segoe UI", size, "bold" if bold else "normal"),
-                         wraplength=500, justify="left", anchor="w")
+                         wraplength=max(480, win.winfo_width() - 60), justify="left", anchor="w")
             w.pack(anchor="w", fill="x"); return w
 
         def bt(parent, t, cmd, bg):
