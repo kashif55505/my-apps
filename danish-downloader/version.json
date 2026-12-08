@@ -1,6 +1,7 @@
 {
-  "version": "1.49",
+  "version": "1.50",
   "files": [
+    "danish_cloud.py",
     "ed25519_min.py",
     "danish_license.py",
     "danish.ico",
@@ -8,5 +9,5 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Desktop shortcut keeps the KD logo (fixes blank white icon); updates only replace changed files."
+  "notes": "Account (Sign Up / Sign In with email): creators, links and download record saved online, restored on any PC."
 }

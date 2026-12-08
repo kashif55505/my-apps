@@ -42,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.49"
+VERSION = "1.50"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -336,12 +336,23 @@ class Store:
         s.update(kw)
         s["id"] = uuid.uuid4().hex[:10]
         with self.lock:
+            if s.get("url") and self.settings.get("_deleted"):
+                import danish_cloud
+                k = danish_cloud._key(s["url"])
+                self.settings["_deleted"] = [x for x in self.settings["_deleted"] if x != k]
             self.sources.append(s)
             self.save()
         return s
 
     def remove_source(self, sid):
         with self.lock:
+            s0 = self.get(sid)
+            if s0 and s0.get("url"):                    # account mein bhi delete yaad rahe
+                import danish_cloud
+                d = self.settings.setdefault("_deleted", [])
+                k = danish_cloud._key(s0["url"])
+                if k not in d:
+                    d.append(k)
             self.data["sources"] = [s for s in self.sources if s["id"] != sid]
             self.save()
 

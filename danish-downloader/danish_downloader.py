@@ -18,6 +18,7 @@ import customtkinter as ctk
 
 import danish_core as core
 import danish_license as lic
+import danish_cloud as cloud
 
 # ---- colors (theme: Light green)
 BG = "#F3FAF6"
@@ -897,6 +898,175 @@ class LicensesDialog(ctk.CTkToplevel):
         self.L("Removed from list.")
 
 
+class AccountDialog(ctk.CTkToplevel):
+    """Email + password account: data online save, kisi bhi PC par wapas."""
+    def __init__(self, app, first=False):
+        super().__init__(app)
+        self.app = app
+        self.title("Your Account")
+        self.geometry("560x470")
+        self.resizable(False, False)
+        self.configure(fg_color=PANEL)
+        self.transient(app)
+        self.after(100, self.grab_set)
+        self.f = ctk.CTkFrame(self, fg_color=PANEL)
+        self.f.pack(fill="both", expand=True, padx=26, pady=20)
+        self.first = first
+        self.build()
+
+    def build(self):
+        for w in self.f.winfo_children():
+            w.destroy()
+        f = self.f
+        acc = self.app.store.settings.get("cloud")
+        if not cloud.ready():
+            ctk.CTkLabel(f, text="☁  Account", font=(FONT, 22, "bold"), text_color=TEXT).pack(anchor="w")
+            ctk.CTkLabel(f, text="Online account is not switched on yet. It will work after the next update.",
+                         font=(FONT, 13), text_color=MUTED, wraplength=500, justify="left").pack(anchor="w", pady=10)
+            btn(f, "Close", self.destroy, color=SEC, hover=SEC_H, width=100).pack(anchor="e", pady=20)
+            return
+        if acc:
+            ctk.CTkLabel(f, text="☁  Signed in", font=(FONT, 22, "bold"), text_color=TEXT).pack(anchor="w")
+            ctk.CTkLabel(f, text=acc.get("email", ""), font=(FONT, 16, "bold"), text_color=GREEN).pack(anchor="w",
+                                                                                                    pady=(6, 2))
+            ctk.CTkLabel(f, text=f"Last saved online: {acc.get('last_sync') or '—'}", font=(FONT, 13),
+                         text_color=MUTED).pack(anchor="w")
+            ctk.CTkLabel(f, text="Your creators, links, download record and settings are saved online every "
+                                 "2 minutes. On a new PC: install the app, Sign In with this email, and everything "
+                                 "comes back.\n\nLogout = data is saved online, then removed from THIS PC "
+                                 "(your video files stay).", font=(FONT, 13), text_color=TEXT, wraplength=500,
+                         justify="left").pack(anchor="w", pady=14)
+            self.l_msg = ctk.CTkLabel(f, text="", font=(FONT, 13), text_color=GREEN, wraplength=500, justify="left")
+            self.l_msg.pack(anchor="w")
+            bar = ctk.CTkFrame(f, fg_color="transparent")
+            bar.pack(fill="x", side="bottom")
+            btn(bar, "☁  Save now", self.save_now, color=GREEN, hover=GREEN_H, width=130).pack(side="left")
+            btn(bar, "Logout", self.logout, color=RED, hover=RED_H, width=100).pack(side="left", padx=10)
+            btn(bar, "Close", self.destroy, color=SEC, hover=SEC_H, width=90).pack(side="right")
+            return
+        ctk.CTkLabel(f, text="☁  Sign Up / Sign In", font=(FONT, 22, "bold"), text_color=TEXT).pack(anchor="w")
+        ctk.CTkLabel(f, text="Make an account once with your email. Your creators and download record are saved "
+                             "online — on any new PC just Sign In and everything comes back.",
+                     font=(FONT, 13), text_color=MUTED, wraplength=500, justify="left").pack(anchor="w", pady=(4, 12))
+        ctk.CTkLabel(f, text="Email", font=(FONT, 13, "bold"), text_color=TEXT).pack(anchor="w")
+        self.e_mail = ctk.CTkEntry(f, height=38, fg_color=PANEL2, border_color=BORDER, placeholder_text="you@gmail.com")
+        self.e_mail.pack(fill="x", pady=(2, 10))
+        ctk.CTkLabel(f, text="Password (6+ characters)", font=(FONT, 13, "bold"), text_color=TEXT).pack(anchor="w")
+        prow = ctk.CTkFrame(f, fg_color="transparent")
+        prow.pack(fill="x", pady=(2, 6))
+        self.e_pw = ctk.CTkEntry(prow, height=38, fg_color=PANEL2, border_color=BORDER, show="•")
+        self.e_pw.pack(side="left", fill="x", expand=True)
+        self.v_show = tk.BooleanVar(value=False)
+        ctk.CTkCheckBox(prow, text="Show", variable=self.v_show, width=60, fg_color=GREEN,
+                        command=lambda: self.e_pw.configure(show="" if self.v_show.get() else "•")).pack(side="left",
+                                                                                                         padx=8)
+        self.l_msg = ctk.CTkLabel(f, text="", font=(FONT, 13), text_color=RED, wraplength=500, justify="left")
+        self.l_msg.pack(anchor="w", pady=4)
+        bar = ctk.CTkFrame(f, fg_color="transparent")
+        bar.pack(fill="x", side="bottom")
+        btn(bar, "Sign In", lambda: self.go("in"), color=GREEN, hover=GREEN_H, width=110).pack(side="left")
+        btn(bar, "Sign Up (new)", lambda: self.go("up"), color=PINK, hover=PINK_H, width=130).pack(side="left", padx=8)
+        btn(bar, "Forgot password", self.forgot, color=SEC, hover=SEC_H, width=140).pack(side="left")
+        btn(bar, "Later", self.destroy, color=SEC, hover=SEC_H, width=70).pack(side="right")
+        self.e_pw.bind("<Return>", lambda e: self.go("in"))
+
+    def msg(self, text, ok=False):
+        if self.winfo_exists():
+            self.l_msg.configure(text=text, text_color=GREEN if ok else RED)
+
+    def go(self, mode):
+        email, pw = self.e_mail.get().strip(), self.e_pw.get()
+        if "@" not in email:
+            return self.msg("Enter your email.")
+        self.msg("Please wait...", ok=True)
+
+        def work():
+            try:
+                acc = cloud.sign_up(email, pw) if mode == "up" else cloud.sign_in(email, pw)
+                remote = cloud.download(acc)
+            except Exception as e:
+                return self.after(0, lambda: self.msg(str(e)))
+            self.after(0, lambda: self.done(acc, remote, mode))
+        threading.Thread(target=work, daemon=True).start()
+
+    def done(self, acc, remote, mode):
+        app = self.app
+        root = None
+        if remote and any(not os.path.isdir(s.get("folder") or "") for s in remote.get("sources") or []
+                          if cloud._key(s.get("url")) not in {cloud._key(x.get("url")) for x in app.store.sources}):
+            messagebox.showinfo("Choose videos folder",
+                                "Your creators are coming back.\nChoose the main folder on THIS PC where the creator "
+                                "folders should be (e.g. D:\\Videos). Folders that already exist there are used.",
+                                parent=self)
+            root = filedialog.askdirectory(parent=self, title="Main folder for creator folders") or \
+                os.path.join(os.path.expanduser("~"), "Videos", "Danish Downloader")
+            root = os.path.normpath(root)
+        n = cloud.merge(app.store, remote, take_settings=True, root=root)
+        app.store.settings["cloud"] = acc
+        app.store.save()
+        app.refresh()
+        app._refresh_account()
+        app.log(f"☁ Signed in as {acc['email']}" + (f" — {n} creator(s) restored." if n else "."))
+        threading.Thread(target=lambda: app.syncer.sync(quiet=False), daemon=True).start()
+        self.build()
+        self.msg((f"{n} creator(s) restored. " if n else "") + "Everything will be saved online.", ok=True)
+
+    def forgot(self):
+        email = self.e_mail.get().strip()
+        if "@" not in email:
+            return self.msg("Write your email first, then press Forgot password.")
+
+        def work():
+            try:
+                cloud.reset_password(email)
+                self.after(0, lambda: self.msg("Password reset email sent — check your inbox (and spam).", ok=True))
+            except Exception as e:
+                self.after(0, lambda: self.msg(str(e)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def save_now(self):
+        self.msg("Saving...", ok=True)
+
+        def work():
+            ok = self.app.syncer.sync(quiet=False)
+            self.after(0, lambda: (self.build(), self.msg("Saved online ✓" if ok else "Could not save — check "
+                                                                                     "internet.", ok=ok)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def logout(self):
+        app = self.app
+        if app.engine.running:
+            return self.msg("Stop the downloads first, then Logout.")
+        if not messagebox.askyesno("Logout", "Your data will be saved online, then removed from this PC.\n"
+                                             "Video files are NOT deleted.\n\nLogout now?", parent=self):
+            return
+        self.msg("Saving online before logout...", ok=True)
+
+        def work():
+            ok = app.syncer.sync(quiet=False)
+            self.after(0, lambda: self._finish_logout(ok))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _finish_logout(self, ok):
+        app = self.app
+        if not ok:
+            return self.msg("Could not save online (internet?) — logout cancelled so nothing is lost.")
+        st = app.store.settings
+        with app.store.lock:
+            for k in list(st.keys()):
+                if k not in cloud.LOCAL_ONLY or k in ("cloud", "_deleted", "links_folder", "resume_job"):
+                    st.pop(k, None)
+            for k, v in core.DEFAULT_SETTINGS.items():
+                st.setdefault(k, v)
+            app.store.data["sources"] = []
+            app.store.save()
+        app.checked = set()
+        app.refresh()
+        app._refresh_account()
+        app.log("☁ Logged out — data removed from this PC (saved in your account).")
+        self.build()
+
+
 class App(ctk.CTk):
     def __init__(self):
         super().__init__()
@@ -936,6 +1106,9 @@ class App(ctk.CTk):
         self._counts, self._rowvals, self._logfq = {}, {}, queue.Queue()
         self.refresh()
         threading.Thread(target=self._count_loop, daemon=True).start()
+        self.syncer = cloud.Syncer(self.store, self.log, lic.machine_id())
+        self.syncer.on_change = lambda: self.after(0, self.refresh)
+        self._refresh_account()
         threading.Thread(target=self._logfile_loop, daemon=True).start()
         self.after(200, self._drain_log)
         self.after(1500, self._tick)
@@ -968,6 +1141,8 @@ class App(ctk.CTk):
         ctk.CTkLabel(tbox, text="TikTok • YouTube • Instagram • Facebook • Snapchat — best quality, fully automatic",
                      font=(FONT, 12), text_color=MUTED).pack(anchor="w")
         btn(head, "⬆  Check for Updates", self.do_update, color=SEC, hover=SEC_H, width=170).pack(side="right", padx=(0, 22))
+        self.b_acc = btn(head, "👤  Sign In", lambda: AccountDialog(self), color=GREEN, hover=GREEN_H, width=150)
+        self.b_acc.pack(side="right", padx=(0, 10))
         self.b_lic = btn(head, "🔑  Licenses", lambda: LicensesDialog(self), color=PINK, hover=PINK_H, width=130)
         # (sirf owner PC par nazar aata hai)
         self.v_autoupd = tk.BooleanVar(value=self.store.settings.get("auto_update", True))
@@ -1181,6 +1356,9 @@ class App(ctk.CTk):
         self.lock_win = None
         if msg == "Owner":
             self.b_lic.pack(side="right", padx=(0, 10))
+        if cloud.ready() and not self.store.settings.get("cloud") and not getattr(self, "_acc_asked", False):
+            self._acc_asked = True
+            self.after(1500, lambda: AccountDialog(self, first=True))
         job = self.store.settings.pop("resume_job", None)
         if job:
             self.store.save()
@@ -1223,6 +1401,12 @@ class App(ctk.CTk):
         h = self.winfo_screenheight() / k
         w = self.winfo_screenwidth() / k
         return h < 900 or w < 1500
+
+    def _refresh_account(self):
+        acc = self.store.settings.get("cloud")
+        if hasattr(self, "b_acc"):
+            t = acc.get("email", "") if acc else ""
+            self.b_acc.configure(text=("👤  " + (t if len(t) <= 18 else t[:16] + "…")) if acc else "👤  Sign In")
 
     def _scale_value(self, v):
         if v == "Auto" or not v:
