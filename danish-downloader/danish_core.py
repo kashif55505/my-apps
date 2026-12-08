@@ -42,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.59"
+VERSION = "1.60"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -971,8 +971,13 @@ class Engine:
             if self._captcha_on(page):
                 self._wait_captcha(ctx, page)
                 page.wait_for_timeout(2000)
-            raw = page.evaluate("""() => { const e = document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');
-                                           return e ? e.textContent : null; }""")
+            raw = None
+            for _ in range(4):                      # page dheere bane to thora aur ruko
+                raw = page.evaluate("""() => { const e = document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');
+                                               return e ? e.textContent : null; }""")
+                if (raw and '"itemStruct"' in raw) or seen:
+                    break
+                page.wait_for_timeout(2500)
         finally:
             try:
                 page.remove_listener("response", on_resp)
@@ -1343,6 +1348,11 @@ class Engine:
 
     def download_one(self, src, entry, prog=None):
         tiktok = "tiktok" in entry.get("url", "").lower()
+        if tiktok and "/@MS4w" in entry.get("url", ""):
+            # secUid wala link TikTok page par nahi khulta - creator ka @naam lagao
+            m = re.search(r"tiktok\.com/@([^/?#]+)", src.get("url") or "")
+            handle = m.group(1) if m and not m.group(1).startswith("MS4w") else "i"
+            entry["url"] = re.sub(r"/@MS4w[^/]+/", f"/@{handle}/", entry["url"])
         res = False
         for attempt in range(3):
             if tiktok:
