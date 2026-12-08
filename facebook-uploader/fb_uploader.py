@@ -10305,11 +10305,14 @@ class ProUIMixin:
             finally:
                 m.grab_release()
         self.wg_tree.bind("<Button-3>", _wg_menu)
+        self.wg_tree.bind("<Control-a>", lambda e: (self.wg_tree.selection_set(self.wg_tree.get_children()), "break")[1])
+        self.wg_tree.bind("<Control-A>", lambda e: (self.wg_tree.selection_set(self.wg_tree.get_children()), "break")[1])
         self.px_tree = ttk.Treeview(f, columns=cols, show="headings", height=8)
         for c, t, w in (("proxy", "Proxy", 300), ("type", "Protocol", 90), ("status", "Status", 110),
                         ("lat", "Latency", 90), ("ip", "IP / Country", 200), ("used", "Used by", 260)):
             self.px_tree.heading(c, text=t); self.px_tree.column(c, width=w, anchor="w")
         self.px_tree.pack(fill="both", expand=True, padx=20, pady=8)
+        self.px_tree.bind("<Control-a>", lambda e: (self.px_tree.selection_set(self.px_tree.get_children()), "break")[1])
 
     def _proxy_pool(self):
         s = load_settings()
@@ -10330,13 +10333,14 @@ class ProUIMixin:
             pass
         used = {}
         for a in load_accounts():
-            if str(a.get("proxy", "")).lower().startswith("wg:"):
-                used.setdefault(a["proxy"][3:], []).append(a["name"])
+            if str(a.get("proxy", "")).lower().startswith("wg:"):     # chhoti screen: sirf PRO number
+                used.setdefault(a["proxy"][3:], []).append(prof_disp(a.get("profile", "")) or a.get("name", ""))
         st = getattr(self, "_wg_status", {})
         self.wg_tree.delete(*self.wg_tree.get_children())
         for t_ in wg_list():
             self.wg_tree.insert("", "end", iid=t_["name"], values=(t_["name"], t_.get("endpoint", ""), t_["port"],
-                                st.get(t_["name"], "-"), ", ".join(used.get(t_["name"], [])) or "-"))
+                                st.get(t_["name"], "-"),
+                                (f"{len(used[t_['name']])} ID: " + ", ".join(sorted(used[t_["name"]]))) if used.get(t_["name"]) else "-"))
 
     def _wg_import(self):
         paths = filedialog.askopenfilenames(title="WireGuard .conf", filetypes=[("WireGuard (.conf / WhatsApp .txt)", "*.conf *.txt"), ("All", "*.*")])
