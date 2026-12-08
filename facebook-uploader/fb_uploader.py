@@ -2194,17 +2194,11 @@ def backup_dir2():
     return os.path.join(os.path.expanduser("~"), "Documents", "DK Facebook Uploader Backup")
 
 
-def make_backup(log=print):
-    """IDs, logins, pages, settings, tunnels, posted record — .zip do jagah: Google Drive + PC folder (videos nahi)."""
+def _write_backup_zip(path):
+    """DATA_DIR ki zaroori files (videos/browser folders nahi) ek .zip mein. Files ki ginti wapas."""
     import zipfile
-    dirs = [x for x in (backup_dir(), backup_dir2()) if x]
-    dirs = list(dict.fromkeys(dirs))
-    d = dirs[0]
-    os.makedirs(d, exist_ok=True)
-    # khule browsers ka login bhi abhi save ho (jo band hain un ka pehle se file mein hai)
-    out = os.path.join(d, time.strftime("FB_Uploader_backup_%Y-%m-%d_%H%M.zip"))
     n = 0
-    with zipfile.ZipFile(out + ".part", "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for root, dirs, files in os.walk(DATA_DIR):
             rel = os.path.relpath(root, DATA_DIR)
             top = rel.split(os.sep)[0]
@@ -2214,13 +2208,157 @@ def make_backup(log=print):
             for fn in files:
                 if rel == "." and fn in _BACKUP_SKIP:
                     continue
-                if fn.endswith((".tmp", ".part", ".lock")):
+                if fn.endswith((".tmp", ".part", ".lock")) or fn in ("used_captions.json",):
                     continue
                 fp = os.path.join(root, fn)
                 try:
                     z.write(fp, os.path.relpath(fp, DATA_DIR)); n += 1
                 except Exception:
                     pass
+    return n
+
+
+# ---------- Online account (email + password) — Firebase (Danish ka project) ----------
+FB_CLOUD_KEY = "AIzaSyD50lwZOO1NVLPa8YuawFpuCKw2RzbjySI"
+FB_CLOUD_PROJECT = "danish-downloder"
+_CLOUD_COL = "fbu_users"              # Danish Downloader 'users' se alag
+_CLOUD_ERR = {
+    "EMAIL_EXISTS": "This email already has an account — use Sign In.",
+    "EMAIL_NOT_FOUND": "No account with this email — use Sign Up first.",
+    "INVALID_PASSWORD": "Wrong password.",
+    "INVALID_LOGIN_CREDENTIALS": "Wrong email or password.",
+    "INVALID_EMAIL": "This email address is not valid.",
+    "USER_DISABLED": "This account is disabled.",
+    "TOO_MANY_ATTEMPTS_TRY_LATER": "Too many tries — wait a few minutes.",
+    "MISSING_PASSWORD": "Enter a password.",
+    "WEAK_PASSWORD": "Password must be at least 6 characters.",
+    "OPERATION_NOT_ALLOWED": "Email/Password sign-in is not switched on in Firebase (Authentication → Sign-in method).",
+}
+
+
+def _cloud_req(url, body=None, method=None, token=None, timeout=60):
+    import urllib.request, urllib.error
+    h = {"Content-Type": "application/json"}
+    if token:
+        h["Authorization"] = f"Bearer {token}"
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, headers=h, method=method or ("POST" if data else "GET"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            t = r.read().decode()
+            return json.loads(t) if t.strip() else {}
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read().decode())["error"]["message"]
+        except Exception:
+            msg = f"HTTP {e.code}"
+        if e.code == 404:
+            raise FileNotFoundError(msg)
+        key = msg.split(" ")[0].split(":")[0]
+        if e.code == 403 and "PERMISSION" in msg.upper():
+            raise RuntimeError("Firebase blocked the save — Firestore Rules need the 'fbu_users' part (see Claude's message).")
+        raise RuntimeError(_CLOUD_ERR.get(key, msg))
+
+
+def cloud_auth(action, email, password):
+    """action: signUp / signInWithPassword -> {'email','uid','refresh'}"""
+    r = _cloud_req(f"https://identitytoolkit.googleapis.com/v1/accounts:{action}?key={FB_CLOUD_KEY}",
+                   {"email": email.strip(), "password": password, "returnSecureToken": True})
+    return {"email": r.get("email", email.strip()), "uid": r["localId"], "refresh": r["refreshToken"]}
+
+
+def cloud_reset_password(email):
+    _cloud_req(f"https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key={FB_CLOUD_KEY}",
+               {"requestType": "PASSWORD_RESET", "email": email.strip()})
+
+
+def _cloud_token(acc):
+    import urllib.request, urllib.parse
+    body = urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": acc["refresh"]}).encode()
+    req = urllib.request.Request(f"https://securetoken.googleapis.com/v1/token?key={FB_CLOUD_KEY}", data=body,
+                                 headers={"Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode())["id_token"]
+
+
+def _cloud_doc(acc, sub=""):
+    return (f"https://firestore.googleapis.com/v1/projects/{FB_CLOUD_PROJECT}/databases/(default)/documents/"
+            f"{_CLOUD_COL}/{acc['uid']}" + (f"/parts/{sub}" if sub else ""))
+
+
+def cloud_upload(acc, log=print):
+    """Backup .zip bana kar online (Firestore) — bade ho to 700KB ke hisson mein."""
+    import base64, socket
+    tmp = os.path.join(DATA_DIR, "tmp"); os.makedirs(tmp, exist_ok=True)
+    zp = os.path.join(tmp, "cloud_backup.zip")
+    n = _write_backup_zip(zp)
+    raw = open(zp, "rb").read()
+    try:
+        os.remove(zp)
+    except Exception:
+        pass
+    b64 = base64.b64encode(raw).decode()
+    CH = 700 * 1024
+    parts = [b64[i:i + CH] for i in range(0, len(b64), CH)] or [""]
+    tok = _cloud_token(acc)
+    for i, ptxt in enumerate(parts):
+        _cloud_req(_cloud_doc(acc, f"p{i}"), {"fields": {"data": {"stringValue": ptxt}}}, method="PATCH", token=tok)
+    _cloud_req(_cloud_doc(acc), {"fields": {
+        "parts": {"integerValue": str(len(parts))},
+        "files": {"integerValue": str(n)},
+        "bytes": {"integerValue": str(len(raw))},
+        "updated": {"stringValue": time.strftime("%Y-%m-%d %H:%M")},
+        "machine": {"stringValue": socket.gethostname()},
+        "email": {"stringValue": acc.get("email", "")}}}, method="PATCH", token=tok)
+    log(T(f"[Account] Saved online: {n} files ({len(raw) // 1024} KB).", f"[Account] Online save: {n} files ({len(raw) // 1024} KB)."))
+    return n
+
+
+def cloud_info(acc):
+    """Online backup ki maloomat (dict) ya None."""
+    try:
+        d = _cloud_req(_cloud_doc(acc), token=_cloud_token(acc))
+    except FileNotFoundError:
+        return None
+    f = d.get("fields", {})
+    g = lambda k: list((f.get(k) or {}).values())[0] if f.get(k) else ""
+    return {"parts": int(g("parts") or 0), "files": g("files"), "updated": g("updated"), "machine": g("machine")}
+
+
+def cloud_restore(acc, log=print):
+    """Online backup is PC par lagao (restore_backup jaisa). True agar kuch laga."""
+    import base64
+    info = cloud_info(acc)
+    if not info or not info["parts"]:
+        return False
+    tok = _cloud_token(acc)
+    b64 = "".join(_cloud_req(_cloud_doc(acc, f"p{i}"), token=tok)["fields"]["data"]["stringValue"]
+                  for i in range(info["parts"]))
+    tmp = os.path.join(DATA_DIR, "tmp"); os.makedirs(tmp, exist_ok=True)
+    zp = os.path.join(tmp, "cloud_restore.zip")
+    with open(zp, "wb") as f:
+        f.write(base64.b64decode(b64))
+    keep = (load_settings() or {}).get("cloud")
+    restore_backup(zp, log)
+    if keep:
+        save_settings({"cloud": keep})        # is PC ka sign-in wahi rahe
+    try:
+        os.remove(zp)
+    except Exception:
+        pass
+    return True
+
+
+def make_backup(log=print):
+    """IDs, logins, pages, settings, tunnels, posted record — .zip do jagah: Google Drive + PC folder (videos nahi)."""
+    import zipfile
+    dirs = [x for x in (backup_dir(), backup_dir2()) if x]
+    dirs = list(dict.fromkeys(dirs))
+    d = dirs[0]
+    os.makedirs(d, exist_ok=True)
+    # khule browsers ka login bhi abhi save ho (jo band hain un ka pehle se file mein hai)
+    out = os.path.join(d, time.strftime("FB_Uploader_backup_%Y-%m-%d_%H%M.zip"))
+    n = _write_backup_zip(out + ".part")
     os.replace(out + ".part", out)
     outs = [out]
     for d2 in dirs[1:]:
@@ -15207,6 +15345,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.after(1500, self._sch_refresh)
         threading.Thread(target=self._sch_loop, daemon=True).start()
         self.after(90 * 1000, self._backup_auto_loop)      # roz ka backup (Google Drive)
+        self.after(3 * 60 * 1000, self._cloud_loop)         # online account: har 15 minute save
         _kill_orphan_wireproxy()          # purane (pichli dafa / update se pehle ke) tunnels band — naye saaf chalenge
 
         def _code_ok():          # chhota update wala code theek khul gaya -> nishan hatao
@@ -15886,6 +16025,11 @@ downloads and replaces itself, then restarts. No manual download needed.
                   relief="flat", font=("Segoe UI", 12, "bold"), padx=12, pady=3, cursor="hand2").pack(side="left")
         tk.Button(bb, text=T("⬇ Restore from backup", "⬇ Backup se wapas"), command=self._restore_now, bg="#8a5a12",
                   fg="white", relief="flat", font=("Segoe UI", 12, "bold"), padx=12, pady=3, cursor="hand2").pack(side="left", padx=8)
+        _ca = (s.get("cloud") or {}).get("email")
+        self._cloud_btn = tk.Button(bb, text=("☁ " + _ca) if _ca else T("☁ Account (Sign In)", "☁ Account (Sign In)"),
+                                    command=self._cloud_dialog, bg="#16a34a", fg="white", relief="flat",
+                                    font=("Segoe UI", 12, "bold"), padx=12, pady=3, cursor="hand2")
+        self._cloud_btn.pack(side="left")
         _bl = s.get("backup_last")
         self._bk_lbl = ttk.Label(bk, text=(T("Last backup: ", "Aakhri backup: ") + time.strftime("%Y-%m-%d %H:%M", time.localtime(_bl)))
                                  if _bl else T("No backup yet.", "Abhi koi backup nahi."), style="SetM.TLabel")
@@ -15986,6 +16130,174 @@ downloads and replaces itself, then restarts. No manual download needed.
             self.after(300, lambda: os._exit(0))
         except Exception as e:
             messagebox.showerror("Restore", str(e))
+
+    # ---------- Online account ----------
+    def _cloud_set_btn(self):
+        try:
+            em = (load_settings().get("cloud") or {}).get("email")
+            self._cloud_btn.config(text=("☁ " + em) if em else "☁ Account (Sign In)")
+        except Exception:
+            pass
+
+    def _cloud_save(self, quiet=True, done=None):
+        acc = load_settings().get("cloud")
+        if not acc or getattr(self, "_cloud_busy", False):
+            return
+        self._cloud_busy = True
+        def work():
+            msg = ""
+            try:
+                cloud_upload(acc, lambda m: self.log_q.put(m))
+                a2 = dict(acc, last_sync=time.strftime("%Y-%m-%d %H:%M")); save_settings({"cloud": a2})
+                msg = T("Saved online.", "Online save ho gaya.")
+            except Exception as e:
+                msg = f"✗ {e}"
+                self.log_q.put(f"[Account] {e}")
+            finally:
+                self._cloud_busy = False
+            if done:
+                self.after(0, lambda: done(msg))
+            elif not quiet:
+                self.after(0, lambda: messagebox.showinfo("Account", msg))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _cloud_loop(self):
+        """Sign in ho to har 15 minute online save (chupke se)."""
+        try:
+            if load_settings().get("cloud"):
+                self._cloud_save(quiet=True)
+        except Exception:
+            pass
+        self.after(15 * 60 * 1000, self._cloud_loop)
+
+    def _cloud_dialog(self):
+        win = tk.Toplevel(self); win.title("Account"); win.configure(bg="#1e2229"); win.geometry("560x460")
+        win.transient(self); win.resizable(False, False)
+        body = tk.Frame(win, bg="#1e2229"); body.pack(fill="both", expand=True, padx=24, pady=18)
+        F = ("Segoe UI", 12)
+
+        def lab(t, size=12, bold=False, fg="#e6e9ef"):
+            w = tk.Label(body, text=t, bg="#1e2229", fg=fg, font=("Segoe UI", size, "bold" if bold else "normal"),
+                         wraplength=500, justify="left", anchor="w")
+            w.pack(anchor="w", fill="x"); return w
+
+        def bt(parent, t, cmd, bg):
+            return tk.Button(parent, text=t, command=cmd, bg=bg, fg="white", relief="flat", font=("Segoe UI", 12, "bold"),
+                             padx=12, pady=4, cursor="hand2")
+
+        def build():
+            for w in body.winfo_children():
+                w.destroy()
+            acc = load_settings().get("cloud")
+            if acc:
+                lab("☁  Signed in", 18, True)
+                lab(acc.get("email", ""), 14, True, "#22c55e")
+                lab(T(f"Last saved online: {acc.get('last_sync') or '—'}", f"Aakhri online save: {acc.get('last_sync') or '—'}"), 11, fg="#9aa4b5")
+                lab(T("IDs, passwords, 2FA, logins (cookies), pages, tunnels, history and settings are saved online "
+                      "every 15 minutes. On a new PC: install the app, Sign In with this email — everything comes back. "
+                      "Videos and browser folders are not uploaded.",
+                      "IDs, password, 2FA, login (cookies), pages, tunnels, history aur settings har 15 minute online save "
+                      "hote hain. Naye PC par: app install karo, isi email se Sign In — sab wapas. Videos aur browser "
+                      "folders upload nahi hote."), 11).pack_configure(pady=12)
+                msg = lab("", 11, fg="#22c55e")
+                bar = tk.Frame(body, bg="#1e2229"); bar.pack(fill="x", side="bottom")
+                def save_now():
+                    msg.config(text=T("Saving…", "Save ho raha hai…"))
+                    self._cloud_save(done=lambda m: (msg.winfo_exists() and msg.config(text=m), build() if "✗" not in m and msg.winfo_exists() else None))
+                def restore():
+                    if not messagebox.askyesno("Account", T("Bring the ONLINE data to this PC? This PC's IDs/settings will be replaced.",
+                                                            "ONLINE wala data is PC par lagayein? Is PC ki IDs/settings badal jayengi."), parent=win):
+                        return
+                    self._cloud_restore_now(acc, win)
+                def logout():
+                    if not messagebox.askyesno("Account", T("Sign out on this PC? (Online data stays safe.)",
+                                                            "Is PC se Sign out? (Online data mehfooz rahega.)"), parent=win):
+                        return
+                    save_settings({"cloud": None}); self._cloud_set_btn(); build()
+                bt(bar, T("☁ Save now", "☁ Abhi save"), save_now, "#16a34a").pack(side="left")
+                bt(bar, T("⬇ Restore online data", "⬇ Online data wapas"), restore, "#8a5a12").pack(side="left", padx=8)
+                bt(bar, "Logout", logout, "#b91c1c").pack(side="left")
+                return
+            lab("☁  Sign Up / Sign In", 18, True)
+            lab(T("Make an account once with your email. Your IDs, logins, pages and settings are saved online — "
+                  "on any new PC just Sign In and everything comes back.",
+                  "Ek dafa email se account banao. IDs, login, pages aur settings online save hongi — naye PC par "
+                  "bas Sign In, sab wapas."), 11, fg="#9aa4b5").pack_configure(pady=(4, 12))
+            lab("Email", 12, True)
+            em = tk.Entry(body, font=F, bg="#2a2f38", fg="white", insertbackground="white", relief="flat"); em.pack(fill="x", ipady=5, pady=(2, 10))
+            lab(T("Password (6+ characters)", "Password (kam az kam 6)"), 12, True)
+            pw = tk.Entry(body, font=F, bg="#2a2f38", fg="white", insertbackground="white", relief="flat", show="•"); pw.pack(fill="x", ipady=5, pady=(2, 6))
+            sv = tk.IntVar(value=0)
+            tk.Checkbutton(body, text="Show", variable=sv, command=lambda: pw.config(show="" if sv.get() else "•"),
+                           bg="#1e2229", fg="#e6e9ef", selectcolor="#2a2f38", activebackground="#1e2229").pack(anchor="w")
+            msg = lab("", 11, fg="#f87171")
+            bar = tk.Frame(body, bg="#1e2229"); bar.pack(fill="x", side="bottom")
+
+            def go(action):
+                e, p = em.get().strip(), pw.get()
+                if "@" not in e or len(p) < 6:
+                    msg.config(text=T("Enter email and a 6+ character password.", "Email aur 6+ password likhein.")); return
+                msg.config(text=T("Please wait…", "Ruko…"), fg="#9aa4b5")
+                def work():
+                    try:
+                        acc = cloud_auth(action, e, p)
+                        save_settings({"cloud": acc})
+                        info = None
+                        try:
+                            info = cloud_info(acc)
+                        except Exception:
+                            pass
+                        def after_ok():
+                            self._cloud_set_btn()
+                            if info and info.get("parts"):
+                                if messagebox.askyesno("Account", T(
+                                        f"Online data found (saved {info.get('updated')} from {info.get('machine')}).\n\n"
+                                        "Bring it to this PC? This PC's IDs/settings will be replaced.\n"
+                                        "Choose No to keep this PC's data (it will be saved online instead).",
+                                        f"Online data mila ({info.get('updated')}, {info.get('machine')} se).\n\n"
+                                        "Is PC par lagayein? Is PC ki IDs/settings badal jayengi.\n"
+                                        "No dabayein to is PC ka data rahega (aur online save hoga)."), parent=win):
+                                    self._cloud_restore_now(acc, win); return
+                            self._cloud_save(quiet=True)
+                            if win.winfo_exists():
+                                build()
+                        self.after(0, after_ok)
+                    except Exception as ex:
+                        self.after(0, lambda m=str(ex): msg.winfo_exists() and msg.config(text="✗ " + m, fg="#f87171"))
+                threading.Thread(target=work, daemon=True).start()
+
+            def forgot():
+                e = em.get().strip()
+                if "@" not in e:
+                    msg.config(text=T("Write your email first.", "Pehle email likhein.")); return
+                def work():
+                    try:
+                        cloud_reset_password(e)
+                        self.after(0, lambda: msg.config(text=T("Reset link sent to your email.", "Email par reset link bhej diya."), fg="#22c55e"))
+                    except Exception as ex:
+                        self.after(0, lambda m=str(ex): msg.config(text="✗ " + m, fg="#f87171"))
+                threading.Thread(target=work, daemon=True).start()
+            bt(bar, "Sign In", lambda: go("signInWithPassword"), "#1667d9").pack(side="left")
+            bt(bar, "Sign Up", lambda: go("signUp"), "#16a34a").pack(side="left", padx=8)
+            tk.Button(bar, text=T("Forgot password?", "Password bhool gaye?"), command=forgot, bg="#1e2229", fg="#9aa4b5",
+                      relief="flat", font=("Segoe UI", 10, "underline"), cursor="hand2").pack(side="right")
+        build()
+
+    def _cloud_restore_now(self, acc, win=None):
+        def work():
+            try:
+                ok = cloud_restore(acc, lambda m: self.log_q.put(m))
+                def fin():
+                    if ok:
+                        messagebox.showinfo("Account", T("Online data restored. The app will close now — open it again.",
+                                                         "Online data lag gaya. App ab band hoga — dobara kholein."))
+                        self.after(300, lambda: os._exit(0))
+                    else:
+                        messagebox.showinfo("Account", T("No online data yet.", "Abhi online koi data nahi."))
+                self.after(0, fin)
+            except Exception as e:
+                self.after(0, lambda m=str(e): messagebox.showerror("Account", m))
+        threading.Thread(target=work, daemon=True).start()
 
     def _backup_auto_loop(self):
         """Har 6 ghante dekho: 24 ghante se backup nahi hua aur auto on -> chupke se backup."""
