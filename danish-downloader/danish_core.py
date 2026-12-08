@@ -42,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.52"
+VERSION = "1.53"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -1401,11 +1401,24 @@ class Engine:
             fast = dict(opts)
             fast.pop("impersonate", None)                  # pehle tez tareeqa (browser-mode TikTok ko dheema karta hai)
             fast.pop("cookiefile", None)
+            fast["_v"] = "fast"
             variants = [fast]
             if opts.get("impersonate"):
                 slow = dict(opts)
                 slow.pop("cookiefile", None)
+                slow["_v"] = "browser-mode"
                 variants.append(slow)                      # TikTok mana kare to browser-mode
+            site = "tiktok" if "tiktok" in entry["url"].lower() else "other"
+            best = getattr(self, "_best_v", {}).get(site)   # jo tareeqa pichhli dafa chala, wahi pehle (waqt bachao)
+            if best == "app":
+                import random as _r
+                a = dict(fast)
+                a.update({"_v": "app", "_app": True,
+                          "extractor_args": {"tiktok": {"device_id": [str(_r.randint(7250000000000000000,
+                                                                                     7325099899999994577))]}}})
+                variants.insert(0, a)
+            elif best:
+                variants.sort(key=lambda v: v.get("_v") != best)
             info = None
             for vi, vopts in enumerate(variants):
                 try:
@@ -1442,6 +1455,7 @@ class Engine:
                         import random as _r
                         app = dict(fast)
                         app["_app"] = True
+                        app["_v"] = "app"
                         app["extractor_args"] = {"tiktok": {"device_id": [str(_r.randint(7250000000000000000,
                                                                                      7325099899999994577))]}}
                         variants.append(app)
@@ -1529,7 +1543,12 @@ class Engine:
             mb = os.path.getsize(final) / 1048576
             spd = mb / dl_secs if dl_secs > 0 else 0
             try:
-                info_part = f"info {info_secs:.0f}s + "
+                info_part = f"info {info_secs:.0f}s + " if not info.get("_browser") else "via Chrome, "
+                if vopts.get("_v") and not info.get("_browser"):
+                    self._best_v = getattr(self, "_best_v", {})
+                    self._best_v[site] = vopts["_v"]
+                    if vopts["_v"] != "fast":
+                        info_part = f"{vopts['_v']}, " + info_part
             except NameError:
                 info_part = ""
             meta = (f"{q}p, " if q else "") + f"{mb:.1f} MB, {info_part}total {dl_secs:.0f}s" + (", AI name" if title else "")

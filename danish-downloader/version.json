@@ -1,5 +1,5 @@
 {
-  "version": "1.52",
+  "version": "1.53",
   "files": [
     "danish_cloud.py",
     "ed25519_min.py",
@@ -9,5 +9,5 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Update shows progress in % (top status and log)."
+  "notes": "Faster: remembers which TikTok way worked last and starts with it (no wasted tries). Log shows which way was used."
 }
