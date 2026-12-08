@@ -42,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.60"
+VERSION = "1.61"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -885,6 +885,8 @@ class Engine:
     # ---- TikTok video browser ke zariye (jab yt-dlp ko 403 / IP block mile)
     def _browser_video(self, url, outdir, timeout=180):
         """Ek hi browser-thread saari videos sambhalta hai (Playwright ek thread ka hota hai)."""
+        if getattr(self, "_bv_block_until", 0) > time.time():
+            raise RuntimeError("Chrome way paused after a TikTok puzzle — will try again later")
         with self.name_lock:
             if not getattr(self, "_bv_thread", None) or not self._bv_thread.is_alive():
                 self._bv_q = queue.Queue()
@@ -969,8 +971,9 @@ class Engine:
             page.goto(url, wait_until="domcontentloaded", timeout=60000)
             page.wait_for_timeout(2500)
             if self._captcha_on(page):
-                self._wait_captcha(ctx, page)
-                page.wait_for_timeout(2000)
+                # Download ke waqt puzzle: aapko tang na karo, Chrome wala rasta 10 min band
+                self._bv_block_until = time.time() + 600
+                raise RuntimeError("TikTok showed a puzzle — Chrome way paused for 10 min (no need to solve it)")
             raw = None
             for _ in range(4):                      # page dheere bane to thora aur ruko
                 raw = page.evaluate("""() => { const e = document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');

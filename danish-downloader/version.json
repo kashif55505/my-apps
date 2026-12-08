@@ -1,5 +1,5 @@
 {
-  "version": "1.60",
+  "version": "1.61",
   "files": [
     "danish_cloud.py",
     "ed25519_min.py",
@@ -9,14 +9,14 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Fixed TikTok links saved with a long secret ID (@MS4w...) that failed to download; Chrome way waits a bit longer for slow pages.",
+  "notes": "No more repeated puzzles during downloads: if the Chrome download way meets a TikTok puzzle, it skips (no need to solve) and rests 10 minutes.",
   "sizes": {
     "danish_cloud.py": 9746,
     "ed25519_min.py": 2429,
     "danish_license.py": 9727,
     "danish.ico": 30094,
     "danish_ai.py": 9281,
-    "danish_core.py": 90678,
+    "danish_core.py": 91015,
     "danish_downloader.py": 113721
   }
 }
