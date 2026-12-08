@@ -1,5 +1,5 @@
 {
-  "version": "1.50",
+  "version": "1.51",
   "files": [
     "danish_cloud.py",
     "ed25519_min.py",
@@ -9,5 +9,5 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Account (Sign Up / Sign In with email): creators, links and download record saved online, restored on any PC."
+  "notes": "Account switched on: Sign Up / Sign In with email \u2014 your data is saved online and comes back on any PC."
 }

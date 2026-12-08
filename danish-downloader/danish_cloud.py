@@ -15,8 +15,8 @@ import urllib.request
 import zlib
 
 # Firebase project (Google ka free). Ye do cheezein public hoti hain, secret nahi.
-FIREBASE_API_KEY = ""
-FIREBASE_PROJECT = ""
+FIREBASE_API_KEY = "AIzaSyD50lwZOO1NVLPa8YuawFpuCKw2RzbjySI"
+FIREBASE_PROJECT = "danish-downloder"
 
 # Ye settings har PC ki apni hain - cloud mein nahi jaati
 LOCAL_ONLY = {"cloud", "license_key", "lic_ok_until", "owner_token", "owner_machine", "chrome_profile",
