@@ -139,7 +139,8 @@ def _key(url):
 def snapshot(store):
     with store.lock:
         st = {k: v for k, v in store.settings.items() if k not in LOCAL_ONLY}
-        return json.loads(json.dumps({"settings": st, "sources": store.sources,
+        srcs = [{k: v for k, v in x.items() if k not in ("link_cache", "cache_full")} for x in store.sources]
+        return json.loads(json.dumps({"settings": st, "sources": srcs,
                                       "deleted": store.settings.get("_deleted", [])}))
 
 

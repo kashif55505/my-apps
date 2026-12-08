@@ -42,7 +42,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.53"
+VERSION = "1.54"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -1585,6 +1585,46 @@ class Engine:
             shutil.rmtree(t, ignore_errors=True)
 
     # ---- one creator/folder
+    @staticmethod
+    def _recording(it, rec):
+        for e in it:
+            rec.append([str(e.get("id") or e["url"]), e["url"]])
+            yield e
+
+    def _cached_iter(self, src, live, name):
+        """Saved list hai: browser sirf upar dekhe (nayi videos), lamba scroll nahi."""
+        cache = src.get("link_cache") or []
+        known = {c[0] for c in cache}
+        new, streak, n = [], 0, 0
+        self.log(f"   📋 Using saved list of {len(cache)} videos — checking only for NEW uploads...")
+        try:
+            for e in live:
+                n += 1
+                k = str(e.get("id") or e["url"])
+                if k in known:
+                    streak += 1
+                    if streak >= 6:
+                        break
+                    continue
+                streak = 0
+                new.append([k, e["url"]])
+                known.add(k)
+                if n >= 400:
+                    break
+        except Exception as ex:
+            self.log(f"   ⚠ New-video check stopped: {str(ex)[:120]} — using saved list.")
+        finally:
+            try:
+                live.close()
+            except Exception:
+                pass
+        if new:
+            src["link_cache"] = new + cache
+            self.store.save()
+            self.log(f"   ✓ {len(new)} new upload(s) found.")
+        for k, u in list(src["link_cache"]):
+            yield {"id": k, "url": u}
+
     def check_source(self, src, force=False, _round=0):
         folder = src["folder"]
         name = os.path.basename(os.path.normpath(folder))
@@ -1647,6 +1687,13 @@ class Engine:
             self.store.save()
             init = False
 
+        cached = bool(src.get("cache_full") and src.get("link_cache"))
+        rec = None
+        if cached:
+            it = self._cached_iter(src, it, name)       # sirf upar nayi videos dekho, baqi saved list se
+        else:
+            rec = []
+            it = self._recording(it, rec)               # pehli dafa: poori list yaad kar lo
         done = set(src.get("done_ids", []))
         par = max(1, min(int(self.store.settings.get("parallel") or 4), 16))
         prog = {"lock": threading.Lock(), "submitted": 0, "finished": 0, "ok": 0, "need": need}
@@ -1700,6 +1747,30 @@ class Engine:
                     self.set_status(src, f"⬇ {prog['ok']}/{need} downloaded • scanned {scanned}")
         except Exception as e:
             list_err = str(e).replace("ERROR: ", "").strip().splitlines()[0][:200]
+        if rec is not None and not list_err and not self.stop_event.is_set():
+            # downloads chalte rahein, saath saath baqi list bhi ek dafa save kar lo
+            if prog["submitted"] >= need:
+                self.log(f"   📋 Saving {name}'s full video list once (next time no long scrolling)...")
+            try:
+                for e in it:
+                    if self.stop_event.is_set() or len(rec) > 6000:
+                        break
+                    if init:
+                        hit = [l for l in links if l not in found and self._match(e, l)]
+                        if hit or zone:
+                            found.update(hit)
+                            to_mark.append(e["id"] or e["url"])
+                            zone = (len(links) == 2 and len(found) == 1)
+                            if len(found) == len(links):
+                                init = False
+                                src["initialized"] = True
+            except Exception as e:
+                list_err = str(e).replace("ERROR: ", "").strip().splitlines()[0][:200]
+            if not list_err and not self.stop_event.is_set() and rec:
+                src["link_cache"] = rec
+                src["cache_full"] = True
+                self.store.save()
+                self.log(f"   📋 {name}: {len(rec)} video links saved.")
         if to_mark:
             self.store.mark_done(src, *to_mark)
         if init and links and len(found) < len(links):

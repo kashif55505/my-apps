@@ -1,5 +1,5 @@
 {
-  "version": "1.53",
+  "version": "1.54",
   "files": [
     "danish_cloud.py",
     "ed25519_min.py",
@@ -9,5 +9,5 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Faster: remembers which TikTok way worked last and starts with it (no wasted tries). Log shows which way was used."
+  "notes": "Saves each creator's full video list once; later checks only look for NEW uploads at the top (no long scrolling = far fewer TikTok puzzles)."
 }
