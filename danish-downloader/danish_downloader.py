@@ -41,7 +41,7 @@ HEAD = "#065F46"
 BORDER = "#D1F0DF"
 FONT = "Segoe UI"
 
-APP_UPDATE_EVERY = 6 * 3600      # check GitHub for a new app version every 6 hours
+APP_UPDATE_EVERY = 3600          # check GitHub for a new app version every hour
 YTDLP_UPDATE_EVERY = 24 * 3600   # update yt-dlp once a day
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
