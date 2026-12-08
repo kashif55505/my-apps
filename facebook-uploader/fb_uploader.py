@@ -1309,7 +1309,7 @@ def fb_browser_launch(pw, account, cfg, headless=False, log=print):
     acc = get_account(account["id"]) or account
     fp = acc.get("fingerprint")
     if not fp:
-        fp = make_fingerprint(acc.get("profile") or acc["id"])
+        fp = make_fingerprint(acc.get("fp_seed") or acc["id"])   # har ID ka apna device (fingerprint ID ke saath save)
         update_account(acc["id"], fingerprint=fp)
     proxy = parse_proxy(acc.get("proxy", ""))
     if acc.get("proxy", "").strip() and not proxy:
@@ -1330,7 +1330,13 @@ def fb_browser_launch(pw, account, cfg, headless=False, log=print):
         x, y, ww, wh = _tile_rect(slot, _TILE_N)     # khud poori screen mein fit
     else:
         x, y = (slot % per_row) * (ww // 2), (slot // per_row % 3) * 60
-    _fbb_prepare_profile(session_dir_for(acc["id"]))
+    _ud = session_dir_for(acc["id"])
+    _own = profile_owner(_ud)
+    if _own.get("id") and _own.get("id") != acc["id"] and not cfg.get("_manual_open"):
+        # Danish: purane browser mein NAYI ID — pehle purana data saaf
+        wipe_profile_browser(_ud, log, T(f"it had {_own.get('email') or _own.get('id')}, now {acc.get('email')}",
+                                         f"pehle {_own.get('email') or _own.get('id')} thi, ab {acc.get('email')}"))
+    _fbb_prepare_profile(_ud)
     args = ["--no-first-run",
             "--no-default-browser-check", f"--lang={lang}",
             "--disable-save-password-bubble",
@@ -1888,6 +1894,8 @@ def ensure_photos(folder, log=print, min_new=5, get=12):
 
 def login_issue(bot):
     """Login fail ki saaf wajah: (status, issue). 'Die' sirf jab ID sach mein mojood na ho."""
+    if getattr(bot, "uid_mismatch", ""):
+        return "Wrong ID in browser", f"Another ID (UID {bot.uid_mismatch}) is logged in this browser — clean browser"
     try:
         if bot._human_check():
             return "Suspended (checkpoint)", "Suspended (checkpoint) — 'confirm you're human'"
@@ -2116,6 +2124,81 @@ def _prof_session_path(prof):
     return os.path.join(SESSIONS_DIR, "".join(c if c.isalnum() else "_" for c in "profile_" + prof))
 
 
+_OWNER_F = ".dk_owner.json"
+
+
+def profile_owner(user_dir):
+    """Is browser folder mein kis ID ka login hai (app ka nishaan). {} agar pata nahi."""
+    try:
+        return _load(os.path.join(user_dir, _OWNER_F), {}) or {}
+    except Exception:
+        return {}
+
+
+def set_profile_owner(user_dir, acc, uid=""):
+    try:
+        if os.path.isdir(user_dir):
+            _save(os.path.join(user_dir, _OWNER_F), {"id": acc.get("id", ""), "email": acc.get("email", ""),
+                                                      "uid": uid or acc.get("uid", ""), "time": _now_str()})
+    except Exception:
+        pass
+
+
+def wipe_profile_browser(user_dir, log=print, why=""):
+    """Browser folder ka saara purana data (login, cookies, cache) hatao — folder _old mein chala jata hai
+    (mitaya nahi jata, zaroorat ho to wapas). Naya khaali browser banega."""
+    if not os.path.isdir(user_dir):
+        return ""
+    dst = os.path.join(SESSIONS_DIR, "_old", f"{os.path.basename(user_dir)}__{time.strftime('%Y%m%d_%H%M%S')}")
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.move(user_dir, dst)
+        log(T(f"🧹 Browser {os.path.basename(user_dir)} cleaned (old login/cache removed){' — ' + why if why else ''}.",
+              f"🧹 Browser {os.path.basename(user_dir)} saaf (purana login/cache hata){' — ' + why if why else ''}."))
+        return dst
+    except Exception as e:
+        log(f"🧹 {e}")
+        return ""
+
+
+def move_profile_browser(oldp, newp, log=print):
+    """PRO number badla: browser folder (login, cookies, fingerprint) bhi naye number par.
+    Naye number par koi bacha hua folder ho (kisi ID ka nahi) to woh _old mein."""
+    try:
+        if newp not in profiles_list():
+            save_settings({"profiles": profiles_list() + [newp]})
+        if not oldp:
+            return True
+        src, dst = _prof_session_path(oldp), _prof_session_path(newp)
+        if os.path.isdir(dst):
+            wipe_profile_browser(dst, log, T("unused folder", "bekaar folder"))
+        if os.path.isdir(src):
+            shutil.move(src, dst)
+        log(T(f"Browser {prof_disp(oldp)} moved to {prof_disp(newp)} (login, cookies and fingerprint go with it).",
+              f"Browser {prof_disp(oldp)} → {prof_disp(newp)} (login, cookies, fingerprint sab saath)."))
+        return True
+    except Exception as e:
+        log(f"move browser: {e}")
+        return False
+
+
+def clear_browser_login(acc_id, log=print):
+    """Right-click 'Browser saaf karo': is ID ke browser se login/cache hatao, galat UID/naam/cookies bhi saaf
+    (agli login par sahi ID ka naam/UID aayega)."""
+    a = get_account(acc_id) or {}
+    prof = (a.get("profile") or "").strip()
+    d = _prof_session_path(prof) if prof else ""
+    out = wipe_profile_browser(d, log, T("by you", "aap ne kaha")) if d else ""
+    try:
+        f = _cookie_file(acc_id)
+        if os.path.exists(f):
+            os.remove(f)
+    except Exception:
+        pass
+    update_account(acc_id, uid="", name="", status="Not login", _noname=False, dob="", gender="", primary_loc="")
+    return out
+
+
 def _empty_row(prof):
     return {"id": f"empty:{prof}", "empty": True, "name": "", "email": "", "password": "", "page_name": "",
             "proxy": "", "ix_profile": "", "folder": "", "twofa": "", "ld_index": "", "profile": prof,
@@ -2149,6 +2232,12 @@ def restore_login_cookies(ctx, acc, log=print):
         if not os.path.exists(f):
             return
         ck = _load(f, [])
+        cu = next((c.get("value") for c in ck if c.get("name") == "c_user"), "")
+        saved = str((get_account(acc.get("id")) or acc).get("uid") or "")
+        if saved and cu and cu != saved:          # file mein kisi aur ID ka login — mat daalo
+            log(T(f"[{acc['name']}] Saved login belongs to another ID (UID {cu}) — not used.",
+                  f"[{acc['name']}] Saved login kisi aur ID ka hai (UID {cu}) — istemal nahi kiya."))
+            return
         if ck:
             ctx.add_cookies(ck)
             log(T(f"[{acc['name']}] Saved login restored (from backup).", f"[{acc['name']}] Saved login wapas lag gaya (backup se)."))
@@ -4377,14 +4466,40 @@ class Automation:
                 pass
             uid = self._fb_uid()
             if uid:
-                try:
-                    a = get_account(self.current_acc["id"]) or {}
-                    if a.get("uid") != uid:
-                        update_account(self.current_acc["id"], uid=uid)
-                except Exception:
-                    pass
-                return True
-        return bool(self._fb_uid())
+                return self._uid_ok(uid)
+        uid = self._fb_uid()
+        return self._uid_ok(uid) if uid else False
+
+    def _uid_ok(self, uid):
+        """Browser mein jo ID login hai, kya wahi hai jo table mein? Nahi to ruk jao (naam/UID nahi badlega)."""
+        self.uid_mismatch = ""
+        try:
+            a = get_account(self.current_acc["id"]) or {}
+        except Exception:
+            a = {}
+        saved = str(a.get("uid") or "").strip()
+        ud = ""
+        try:
+            ud = session_dir_for(self.current_acc["id"])
+        except Exception:
+            pass
+        own = profile_owner(ud) if ud else {}
+        if saved:
+            if uid != saved:
+                self.uid_mismatch = uid
+                return False
+        elif own.get("id") and own.get("id") != self.current_acc["id"]:
+            self.uid_mismatch = uid
+            return False
+        elif not own.get("id") and getattr(self, "login_kind", "session") == "session":
+            # nayi ID (UID nahi) aur browser mein pehle se koi login — kis ka hai pata nahi
+            self.uid_mismatch = uid
+            return False
+        if not saved:
+            update_account(self.current_acc["id"], uid=uid)
+        if ud:
+            set_profile_owner(ud, self.current_acc, uid)
+        return True
 
     def _find_login_inputs(self):
         e = self.page.query_selector("input[name='email']") or \
@@ -4673,10 +4788,18 @@ class Automation:
     def login(self, wait_for_2fa_callback=None):
         acc = self.current_acc
         self.login_kind = "session"
+        self.uid_mismatch = ""
         if self.is_logged_in():
             self.log(T(f"[{acc['name']}] Already logged in (saved session) — no password typed.",
                        f"[{acc['name']}] Pehle se logged in (saved session) — password nahi dala."))
             return True
+        if getattr(self, "uid_mismatch", ""):
+            self.last_error = T(f"Wrong ID in browser: another Facebook ID (UID {self.uid_mismatch}) is logged in here. "
+                                f"Right-click → 'Clean browser (remove login)' and log in again.",
+                                f"Browser mein galat ID: yahan doosri Facebook ID (UID {self.uid_mismatch}) login hai. "
+                                f"Right-click → 'Browser saaf karo (login hatao)' phir dobara login.")
+            self.log(f"[{acc['name']}] ⛔ {self.last_error}")
+            return False
         self.login_kind = "password"
         if self._human_check():
             # Danish: is page par foran browser band + 'Suspended (checkpoint)' — aage kuch na karo
@@ -6640,6 +6763,21 @@ class Automation:
                         m = _re.search(r"(\w+ \d{1,2}, \d{4}|\w+ \d{4}|\d{4})", l + " " + (nxt if low in ("date created", "account created", "created") else ""))
                         if m:
                             upd["created"] = m.group(1)
+            if "created" not in upd:
+                # profile ke Intro mein aksar "Joined June 2020" likha hota hai
+                for url in ([f"https://www.facebook.com/profile.php?id={uid}"] if uid else []) + \
+                           ([f"https://www.facebook.com/profile.php?id={uid}&sk=about_profile_transparency"] if uid else []):
+                    try:
+                        self._goto(url, wait_until="domcontentloaded"); time.sleep(random.uniform(3, 4.5))
+                        m = _re.search(r"(?:Joined|Date joined|Joined Facebook)\s*(?:on|in)?\s*:?\s*"
+                                       r"((?:January|February|March|April|May|June|July|August|September|October|November|December)"
+                                       r"(?:\s+\d{1,2},)?\s+\d{4})", self._page_text())
+                        if m:
+                            upd["created"] = m.group(1); break
+                    except Exception:
+                        continue
+            if upd.get("created"):
+                upd["fb_created"] = upd["created"]       # Facebook wali asli creation date
             if upd.get("city") and not upd.get("country"):
                 parts = [x.strip() for x in upd["city"].split(",")]
                 if len(parts) >= 2:
@@ -8484,6 +8622,8 @@ class AccountPanel:
             return ch if (ch and row in self.checked) else ([a] if not ch else ch)
         m.add_command(label="🌐  " + T("Open Facebook ID in browser", "Facebook ID browser mein kholo"), command=lambda: app._open_browser_for(a))
         m.add_command(label="🧭  " + T("Open browser (no Facebook)", "Sirf browser kholo"), command=lambda: app._open_browser_blank(a))
+        m.add_command(label="🧹  " + T("Clean browser (remove login)", "Browser saaf karo (login hatao)"),
+                      command=lambda: app._clean_browser([a]))
         def _edit_targets():
             ids = set(self.checked) | set(self.tree.selection()) | {row}
             return [x for x in load_accounts() if x["id"] in ids]
@@ -10180,6 +10320,14 @@ class ProUIMixin:
         return pool
 
     def _wg_refresh(self):
+        if not hasattr(self, "_wg_status"):           # pichla IP/City (app band/update ke baad bhi)
+            self._wg_status = dict(load_settings().get("wg_status") or {})
+        try:
+            keep = {k: v for k, v in self._wg_status.items() if v and "…" not in str(v)}
+            if keep != (load_settings().get("wg_status") or {}):
+                save_settings({"wg_status": keep})
+        except Exception:
+            pass
         used = {}
         for a in load_accounts():
             if str(a.get("proxy", "")).lower().startswith("wg:"):
@@ -10198,7 +10346,8 @@ class ProUIMixin:
             self._wg_refresh()
 
     def _wg_check(self):
-        self._wg_status = getattr(self, "_wg_status", {})
+        if not hasattr(self, "_wg_status"):
+            self._wg_status = dict(load_settings().get("wg_status") or {})
         names = list(self.wg_tree.selection()) or [t_["name"] for t_ in wg_list()]
 
         def work():
@@ -10208,7 +10357,7 @@ class ProUIMixin:
                     try:
                         port = (wg_ensure if attempt == 0 else wg_restart)(n, lambda m: self.log_q.put(m))
                         j = socks_ipinfo(port, timeout=25 if attempt == 0 else 35)
-                        self._wg_status[n] = f"{j.get('query')} · {j.get('city')}, {j.get('countryCode')}"
+                        self._wg_status[n] = f"{j.get('query')} · {j.get('city')}, {j.get('countryCode')}  ({time.strftime('%m-%d %H:%M')})"
                         break
                     except Exception as e:
                         self._wg_status[n] = f"✖ {str(e)[:60]}"        # pehli dafa fail -> dobara jod kar ek aur koshish
@@ -10253,14 +10402,15 @@ class ProUIMixin:
         self._refresh_all_panels(); self._wg_refresh()
 
     def _wg_reconnect(self, name):
-        self._wg_status = getattr(self, "_wg_status", {})
+        if not hasattr(self, "_wg_status"):
+            self._wg_status = dict(load_settings().get("wg_status") or {})
         self._wg_status[name] = T("reconnecting…", "dobara jud raha…"); self._wg_refresh()
 
         def work():
             try:
                 port = wg_restart(name, lambda m: self.log_q.put(m))
                 j = socks_ipinfo(port, timeout=25)
-                self._wg_status[name] = f"{j.get('query')} · {j.get('city')}, {j.get('countryCode')}"
+                self._wg_status[name] = f"{j.get('query')} · {j.get('city')}, {j.get('countryCode')}  ({time.strftime('%m-%d %H:%M')})"
                 self.log_q.put(f"[VPN] {name}: {self._wg_status[name]}")
             except Exception as e:
                 self._wg_status[name] = f"✖ {str(e)[:60]}"
@@ -13117,8 +13267,16 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                                 f"{rec.get('email')} keeps PRO {prof_disp(rec.get('profile'))}.",
                                 f"PRO {prof_disp(newp)} pehle se {other.get('name') or other.get('email')} ka hai. "
                                 f"{rec.get('email')} apne PRO {prof_disp(rec.get('profile'))} par hi rahegi."), parent=w)
-                        else:
-                            rec["profile"] = newp
+                        elif newp != (rec.get("profile") or ""):
+                            oldp = rec.get("profile") or ""
+                            if move_profile_browser(oldp, newp, lambda m: self.log_q.put(m)):
+                                rec["profile"] = newp
+                                if oldp and not any((x.get("profile") or "") == oldp for x in accs if x is not rec):
+                                    accs.append(_empty_row(oldp))        # purana number khaali line ban kar rahe
+                            else:
+                                messagebox.showwarning("Edit Account", T(
+                                    f"Could not move browser {prof_disp(oldp)} → {prof_disp(newp)} (close its browser first).",
+                                    f"Browser {prof_disp(oldp)} → {prof_disp(newp)} nahi gaya (pehle us ka browser band karein)."), parent=w)
                     n += 1
                 else:
                     save_accounts(accs)
@@ -13447,6 +13605,33 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     def _open_browser_for(self, acc, url=None):
         """'Open Facebook ID in browser': Facebook kholo — bot KHUD login nahi karta (pehle se login ho to logged in khulti hai)."""
         return self._open_browser_manual2(acc, go_fb=True, url=url)
+
+    def _clean_browser(self, accs):
+        """Chuni IDs ke browser se purana login/cache hatao (folder _old mein — mitaya nahi)."""
+        accs = [a for a in accs if a and not a.get("empty")]
+        if not accs:
+            return
+        names = ", ".join(f"{prof_disp(a.get('profile', ''))} {a.get('email', '')}" for a in accs[:6])
+        if not messagebox.askyesno("Clean browser", T(
+                f"Remove the Facebook login and cache from these browsers?\n\n{names}\n\n"
+                "Whoever is logged in there will be logged out (folder is kept in sessions\\_old). "
+                "The ID's name/UID will be read again at the next login.",
+                f"In browsers se Facebook login aur cache hata dein?\n\n{names}\n\n"
+                "Jo bhi ID wahan login hai woh nikal jayegi (folder sessions\\_old mein rakha jayega). "
+                "Agli login par ID ka naam/UID dobara parha jayega.")):
+            return
+        bots = getattr(self, "_acc_bots", {})
+        for a in accs:
+            b = bots.get(a["id"])
+            if b:
+                try:
+                    b._close_req = True; b.stop()
+                except Exception:
+                    pass
+        time.sleep(1.5)
+        for a in accs:
+            clear_browser_login(a["id"], lambda m: self.log_q.put(m))
+        self._refresh_all_panels()
 
     def _open_browser_blank(self, acc):
         """'Open browser': sirf is ID ka browser (profile + VPN), Facebook nahi khulta — aap jo chahein kholein."""
@@ -14058,14 +14243,19 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                             if uid and "checkpoint" not in url and "two_step" not in url:
                                 marked = True
                                 # page ko haath nahi lagana (aap jo khol rahe hain wahi rahe) — sirf cookie se UID
-                                try:
-                                    if (get_account(acc["id"]) or {}).get("uid") != uid:
+                                saved = str((get_account(acc["id"]) or {}).get("uid") or "")
+                                if saved and saved != uid:
+                                    log(T(f"[{acc['name']}] ⚠ This browser has ANOTHER Facebook ID (UID {uid}), not this one "
+                                          f"(UID {saved}). Nothing saved. Log out there, or right-click → 'Clean browser'.",
+                                          f"[{acc['name']}] ⚠ Is browser mein DOOSRI Facebook ID (UID {uid}) hai, yeh wali "
+                                          f"(UID {saved}) nahi. Kuch save nahi kiya. Wahan log out karein, ya right-click → 'Browser saaf karo'."))
+                                else:
+                                    if not saved:
                                         update_account(acc["id"], uid=uid)
-                                except Exception:
-                                    pass
-                                self.after(0, lambda: self._set_status_all(acc["id"], "Live"))
-                                log(T(f"[{acc['name']}] Logged in (manual) — session saved.",
-                                      f"[{acc['name']}] Login ho gaya (manual) — session save."))
+                                    set_profile_owner(session_dir_for(acc["id"]), acc, uid)
+                                    self.after(0, lambda: self._set_status_all(acc["id"], "Live"))
+                                    log(T(f"[{acc['name']}] Logged in (manual) — session saved.",
+                                          f"[{acc['name']}] Login ho gaya (manual) — session save."))
                         except Exception:
                             pass
             except Exception as e:
@@ -14238,6 +14428,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                           command=lambda: [self._open_browser_for(a) for a in sel_accounts()[:5] if not a.get("empty")])
             m.add_command(label="🧭  " + T("Open browser (no Facebook)", "Sirf browser kholo"),
                           command=lambda: [self._open_browser_blank(a) for a in sel_accounts()[:5] if not a.get("empty")])
+            m.add_command(label="🧹  " + T("Clean browser (remove login)", "Browser saaf karo (login hatao)"),
+                          command=lambda: self._clean_browser([a for a in sel_accounts() if not a.get("empty")]))
             m.add_command(label="▶  " + T("Login", "Login"), command=login)
             m.add_command(label="✎  Edit", command=lambda: self._edit_popup(None, sel_accounts()))
             cm = tk.Menu(m, tearoff=0, font=F)
@@ -16984,17 +17176,57 @@ downloads and replaces itself, then restarts. No manual download needed.
             return
         bot = Automation(log=log, headless=False, browser_cfg=load_settings())
         panel = getattr(self, "interact_panel", None)
+        def set_st(st):
+            # Danish: Active mein jo pata chale woh Accounts table mein bhi foran
+            _safe_call(lambda: update_account(account["id"], status=st, last_update=_now_str()[:16]))
+            if panel:
+                panel.set_status(account["id"], st)
+            self.after(0, lambda: self._set_status_all(account["id"], st))
         try:
             bot.start(account)
             if not bot.login(wait_for_2fa_callback=self._wait_2fa):
-                if panel: panel.set_status(account["id"], bot.account_state())
-                add_id_history(account["id"], "Login failed", login_issue(bot)[1])
+                st, issue = login_issue(bot)
+                set_st(st)
+                add_id_history(account["id"], "Error", issue)
                 return
-            if panel: panel.set_status(account["id"], "Live")
+            set_st("Live")
+            add_id_history(account["id"], "OK")
+            a0 = get_account(account["id"]) or {}
+            if not self.stop_flag.is_set() and a0.get("info_try") != time.strftime("%Y-%m-%d") and (
+                    a0.get("_noname") or not a0.get("name") or not a0.get("dob") or not a0.get("gender") or not a0.get("fb_created")):
+                _safe_call(lambda: update_account(account["id"], info_try=time.strftime("%Y-%m-%d")))   # din mein ek dafa
+                _safe_call(bot.detect_profile_info)        # jo khaali hai (naam, DOB, gender, creation date) woh bharo
             bot.run_active(settings, stop_check=self.stop_flag.is_set)
+            # aakhir mein: ID abhi bhi theek hai? (Active ke dauran suspend / checkpoint / logout)
+            bad = ""
+            try:
+                if bot._human_check():
+                    bad = "Suspended (checkpoint)"
+                else:
+                    bot.login_kind = "session"
+                    if not bot.is_logged_in():
+                        bad = login_issue(bot)[0]
+            except Exception:
+                pass
+            if bad:
+                set_st(bad)
+                add_id_history(account["id"], "Error", f"{bad} — during Active")
+                log(T(f"[{account['name']}] ⛔ {bad} (during Active)", f"[{account['name']}] ⛔ {bad} (Active ke dauran)"))
+            else:
+                set_st("Live")
+                add_id_history(account["id"], "All done")
+            self.after(0, self._refresh_all_panels)
         except Exception as e:
             log(T(f"[{account['name']}] Active error: {e}", f"[{account['name']}] Active error: {e}"))
-            add_id_history(account["id"], "active error", str(e))
+            st = ""
+            try:
+                if bot._human_check():
+                    st = "Suspended (checkpoint)"
+            except Exception:
+                pass
+            if st:
+                set_st(st)
+            add_id_history(account["id"], "Error", (st + " — " if st else "") + str(e)[:120])
         finally:
             time.sleep(3); bot.stop()
 
