@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.67"
+VERSION = "1.68"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -186,6 +186,29 @@ def caption_of(info):
     if not text or GENERIC_TITLE_RE.match(text) or text == vid:
         return ""
     return text
+
+
+def _find_item(o, depth=0):
+    """JSON ke andar wo hissa dhoondo jo TikTok post ho (itemStruct / imagePost / video)."""
+    if depth > 8:
+        return None
+    if isinstance(o, dict):
+        if isinstance(o.get("itemStruct"), dict):
+            return o["itemStruct"]
+        if "imagePost" in o and "id" in o:
+            return o
+        if isinstance(o.get("video"), dict) and "id" in o and "author" in o:
+            return o
+        for v in o.values():
+            r = _find_item(v, depth + 1)
+            if r:
+                return r
+    elif isinstance(o, list):
+        for v in o[:50]:
+            r = _find_item(v, depth + 1)
+            if r:
+                return r
+    return None
 
 
 MENTION_RE = re.compile(r"(?<![\w@])@[\w.]+")
@@ -1004,11 +1027,13 @@ class Engine:
                     pass
 
     def _bv_one(self, ctx, page, url, outdir, show, mode="video"):
-        seen = []
+        seen, api = [], []
         def on_resp(r):
             try:
                 if "video/mp4" in (r.headers.get("content-type") or "") and "tiktok" in r.url:
                     seen.append(r.url)
+                elif "/api/item/detail" in r.url or "/api/reflow/item/detail" in r.url:
+                    api.append(r)
             except Exception:
                 pass
         page.on("response", on_resp)
@@ -1040,7 +1065,31 @@ class Engine:
                     raise RuntimeError(f"TikTok says status {d.get('statusCode')} ({d.get('statusMsg') or 'not available'})")
             except (KeyError, ValueError, TypeError):
                 item = {}
+            if not item:                              # TikTok ne data kisi aur jagah rakha ho: poora JSON dhoondo
+                try:
+                    item = _find_item(json.loads(raw)) or {}
+                except ValueError:
+                    pass
+        if not item:
+            for r in api:                             # page ne khud jo API maangi, us ka jawab
+                try:
+                    j = r.json()
+                    item = (j.get("itemInfo") or {}).get("itemStruct") or _find_item(j) or {}
+                    if item:
+                        break
+                except Exception:
+                    pass
         if mode == "item":
+            if not (item or {}).get("imagePost"):     # aakhri koshish: page par dikhi tasveerein
+                try:
+                    srcs = page.evaluate("""() => [...document.querySelectorAll('img')].map(i => i.src)
+                                             .filter(s => s && s.includes('photomode'))""")
+                    srcs = list(dict.fromkeys(srcs or []))
+                    if srcs:
+                        item = dict(item or {})
+                        item["imagePost"] = {"images": [{"imageURL": {"urlList": [u]}} for u in srcs]}
+                except Exception:
+                    pass
             if not item:
                 raise RuntimeError("TikTok page gave no data")
             return item
