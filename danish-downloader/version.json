@@ -1,5 +1,5 @@
 {
-  "version": "1.66",
+  "version": "1.67",
   "files": [
     "danish_cloud.py",
     "ed25519_min.py",
@@ -9,14 +9,14 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Creator ID: also tries the TikTok app way and saved links when the website refuses (more creators get their list).",
+  "notes": "Faster: measures how long each TikTok way takes and uses the quickest one. @mentions removed from file names.",
   "sizes": {
     "danish_cloud.py": 9779,
     "ed25519_min.py": 2429,
     "danish_license.py": 9727,
     "danish.ico": 30094,
     "danish_ai.py": 9281,
-    "danish_core.py": 94963,
+    "danish_core.py": 96361,
     "danish_downloader.py": 113721
   }
 }

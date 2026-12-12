@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.66"
+VERSION = "1.67"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -188,9 +188,13 @@ def caption_of(info):
     return text
 
 
+MENTION_RE = re.compile(r"(?<![\w@])@[\w.]+")
+
+
 def clean_caption(text, max_tags=MAX_TAGS, max_len=MAX_NAME_LEN):
     """Caption ko Windows file name bana do: zyada se zyada 4 hashtags, ghalat nishaan hata do."""
     text = re.sub(r"[\r\n\t]+", " ", text or "")
+    text = MENTION_RE.sub("", text)                  # @mentions naam mein nahi
     kept = []
 
     def _tag(m):
@@ -220,7 +224,7 @@ def clean_caption(text, max_tags=MAX_TAGS, max_len=MAX_NAME_LEN):
 
 def is_hashtag_only(text):
     """Caption mein sirf hashtags (ya kuch bhi nahi) — tab AI naam banayega."""
-    t = HASHTAG_RE.sub("", text or "")
+    t = HASHTAG_RE.sub("", MENTION_RE.sub("", text or ""))
     t = re.sub(r"\(\d+\)\s*$", "", t)
     return not re.search(r"[^\W_]", t)
 
@@ -1487,6 +1491,13 @@ class Engine:
                 variants.append(slow)                      # TikTok mana kare to browser-mode
             site = "tiktok" if "tiktok" in entry["url"].lower() else "other"
             best = getattr(self, "_best_v", {}).get(site)   # jo tareeqa pichhli dafa chala, wahi pehle (waqt bachao)
+            st = getattr(self, "_vstat", {}).get(site, {})
+            if site == "tiktok" and st:
+                # sab se tez tareeqa pehle (har 8vi video par doosra bhi aazma lo, shayad woh ab tez ho)
+                self._vn = getattr(self, "_vn", 0) + 1
+                ranked = sorted(("fast", "browser-mode", "app"), key=lambda v: st.get(v, 4.0))
+                untried = [v for v in ranked if v not in st]
+                best = (untried[0] if untried else ranked[1]) if self._vn % 8 == 0 else ranked[0]
             if best == "app":
                 import random as _r
                 a = dict(fast)
@@ -1530,6 +1541,11 @@ class Engine:
                         lg.update({"_login": True, "_v": "login", "cookiefile": self.TT_COOKIES})
                         variants.append(lg)
                         continue
+                    if vopts.get("_v") in ("fast", "browser-mode", "app"):
+                        _vs = getattr(self, "_vstat", {})
+                        self._vstat = _vs
+                        _d = _vs.setdefault("tiktok" if "tiktok" in entry["url"].lower() else "other", {})
+                        _d[vopts["_v"]] = (_d.get(vopts["_v"]) or 4.0) + 20     # fail: is tareeqe ko peeche karo
                     tt403 = "tiktok" in entry["url"].lower() and ("403" in str(e) or "Forbidden" in str(e))
                     blocked = "IP address is blocked" in str(e) or "status code 10204" in str(e)
                     if tt403 and vi < len(variants) - 1:
@@ -1630,6 +1646,11 @@ class Engine:
                 if vopts.get("_v") and vopts["_v"] != "login" and not info.get("_browser"):
                     self._best_v = getattr(self, "_best_v", {})
                     self._best_v[site] = vopts["_v"]
+                    vs = getattr(self, "_vstat", {}).setdefault(site, {})
+                    self._vstat = getattr(self, "_vstat", {}) or {site: vs}
+                    self._vstat[site] = vs
+                    old_t = vs.get(vopts["_v"])
+                    vs[vopts["_v"]] = info_secs if old_t is None else old_t * 0.6 + info_secs * 0.4
                     if vopts["_v"] != "fast":
                         info_part = f"{vopts['_v']}, " + info_part
             except NameError:
