@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.62"
+VERSION = "1.63"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -1289,8 +1289,8 @@ class Engine:
         ways = {"profile": via_profile, "browser": via_browser, "tikwm": via_tikwm, "secuid": via_secuid}
         names = {"profile": "TikTok profile", "browser": "your Chrome/Edge", "tikwm": "TikWM (backup)",
                  "secuid": "creator ID"}
-        order = ["profile", "browser", "tikwm", "secuid"]
-        pref = src.get("list_via")
+        order = ["profile", "browser", "secuid", "tikwm"]     # TikWM aksar band: sab se aakhir mein
+        pref = src.get("list_via") or self.store.settings.get("last_list_via")   # naya creator: jo abhi chala
         if pref in order:
             order.remove(pref)
             order.insert(0, pref)
@@ -1301,8 +1301,9 @@ class Engine:
                 it = ways[w]()
                 if w != "profile":
                     self.log(f"   ✓ Got the video list via {names[w]}.")
-                if src.get("list_via") != w:
+                if src.get("list_via") != w or self.store.settings.get("last_list_via") != w:
                     src["list_via"] = w
+                    self.store.settings["last_list_via"] = w
                     self.store.save()
                 return it
             except Exception as e:

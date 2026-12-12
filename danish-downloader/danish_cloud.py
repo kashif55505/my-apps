@@ -21,7 +21,7 @@ FIREBASE_PROJECT = "danish-downloder"
 # Ye settings har PC ki apni hain - cloud mein nahi jaati
 LOCAL_ONLY = {"cloud", "license_key", "lic_ok_until", "owner_token", "owner_machine", "chrome_profile",
               "cookies_file", "cookies_browser", "tiktok_logged_in", "app_size", "text_size", "resume_job",
-              "shortcut_v3", "shortcut_sig", "links_folder", "auto_off_v142", "_deleted"}
+              "shortcut_v3", "shortcut_sig", "links_folder", "auto_off_v142", "_deleted", "last_list_via"}
 
 ERRORS = {
     "EMAIL_EXISTS": "This email already has an account — use Sign In.",
