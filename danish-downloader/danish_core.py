@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.65"
+VERSION = "1.66"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -701,11 +701,26 @@ class Engine:
                (id_from_url(entry["url"]) in done if id_from_url(entry["url"]) else False)
 
     def _secuid_from_video(self, link):
-        o = self.base_opts()
-        with yt_dlp.YoutubeDL(o) as ydl:
-            info = ydl.extract_info(link, download=False)
-        sid = info.get("channel_id") or ""
-        return sid if sid.startswith("MS4w") else ""
+        """Video se creator ID (secUid). Website mana kare to TikTok app wala rasta."""
+        import random as _r
+        base = self.base_opts()
+        fast = dict(base)
+        fast.pop("impersonate", None)
+        app = dict(fast)
+        app["extractor_args"] = {"tiktok": {"device_id": [str(_r.randint(7250000000000000000, 7325099899999994577))]}}
+        last = None
+        for o in (fast, base, app):
+            try:
+                with yt_dlp.YoutubeDL(o) as ydl:
+                    info = ydl.extract_info(link, download=False)
+                sid = info.get("channel_id") or ""
+                if sid.startswith("MS4w"):
+                    return sid
+            except Exception as e:
+                last = e
+        if last:
+            raise last
+        return ""
 
     _tikwm_lock = threading.Lock()
     _tikwm_last = [0.0]
@@ -1275,6 +1290,12 @@ class Engine:
 
         def via_secuid():
             sid = src.get("tiktok_secuid")
+            if not sid:                                   # saved links mein @MS4w... ho to wahi creator ID hai
+                for _k, u in (src.get("link_cache") or [])[:50]:
+                    m = re.search(r"tiktok\.com/@(MS4w[^/]+)/", u or "")
+                    if m:
+                        sid = m.group(1)
+                        break
             if not sid:
                 links = [src.get("sample_link"), src.get("start_link"), src.get("end_link")]
                 for l in [l.strip() for l in links if l and "/video/" in l]:
