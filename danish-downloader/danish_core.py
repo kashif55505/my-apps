@@ -5,6 +5,7 @@ Saara download, naam rakhne, stock check aur "kahan tak download hua" yaad rakhn
 """
 import os
 import queue
+import subprocess
 import re
 import sys
 import json
@@ -42,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.61"
+VERSION = "1.62"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -867,6 +868,21 @@ class Engine:
         with open(path, "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
 
+    def _close_stale_chrome(self, prof):
+        """Sirf wo Chrome/Edge band karo jo isi app ke profile folder par chal rahe hon (pichhli dafa ke atke hue)."""
+        if os.name != "nt" or not os.path.abspath(prof).lower().startswith(os.path.abspath(BASE_DIR).lower()):
+            return
+        self.log("   ↻ An old Danish Chrome window was still open — closing it and trying again...")
+        p = os.path.abspath(prof).replace("'", "''")
+        ps = ("Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe')"
+              f" -and $_.CommandLine -like '*{p}*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}")
+        try:
+            subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=30,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except Exception:
+            pass
+        time.sleep(3)
+
     def _launch_own(self, pw, show=True):
         prof = os.path.join(BASE_DIR, "browser_profile")
         args = ["--disable-blink-features=AutomationControlled", "--mute-audio", "--window-size=1100,900"]
@@ -1142,14 +1158,19 @@ class Engine:
                 args.append("--window-position=-2400,0")
             if self.store.settings.get("tiktok_logged_in") and not pdir:
                 show = bool(self.store.settings.get("show_browser", False)) and show
-            for ch in (("chrome",) if pdir else ("chrome", "msedge")):
-                try:
-                    ctx = pw.chromium.launch_persistent_context(prof, channel=ch, headless=False, args=args,
-                                                                locale="en-US", viewport={"width": 1100, "height": 850},
-                                                                ignore_default_args=["--enable-automation"])
+            for attempt in range(2):
+                for ch in (("chrome",) if pdir else ("chrome", "msedge")):
+                    try:
+                        ctx = pw.chromium.launch_persistent_context(prof, channel=ch, headless=False, args=args,
+                                                                    locale="en-US",
+                                                                    viewport={"width": 1100, "height": 850},
+                                                                    ignore_default_args=["--enable-automation"])
+                        break
+                    except Exception as e:
+                        err = e
+                if ctx is not None or attempt or "existing browser session" not in str(err):
                     break
-                except Exception as e:
-                    err = e
+                self._close_stale_chrome(prof)              # pichhli dafa ka atka hua app wala Chrome
             if ctx is None:
                 raise RuntimeError(f"Chrome/Edge could not start: {str(err)[:120]}")
             try:
@@ -1810,7 +1831,7 @@ class Engine:
                 self.log(f"   📋 {name}: {len(rec)} video links saved.")
         if to_mark:
             self.store.mark_done(src, *to_mark)
-        if init and links and len(found) < len(links):
+        if init and links and len(found) < len(links) and prog["submitted"] < need:   # poori list dekhi, phir bhi nahi mila
             missing = [l for l in links if l not in found]
             self.log(f"   ✗ Link not found in this creator's list: {missing[0]}")
             self.log("     Check the link belongs to this creator (and wasn't deleted). Newer videos were still downloaded.")
