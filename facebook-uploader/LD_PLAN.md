@@ -1,0 +1,87 @@
+# LDPlayer mode for Facebook Uploader — Bob Prime feature map (explored 2026-12-13)
+
+Bob Prime v1.6.40 Pro at `C:\Bob Prime Pro` (PyQt, runs as admin). LDPlayer9 at `C:/leidian/LDPlayer9`.
+Data: `C:\Bob Prime Pro\Bob System\` → `bob.config` (ACTIVE per LD, REELS_SCHEDULE, device_groups),
+`.data/accounts/acc_N.config` (per LD: uid, mail, pass, 2fa, name, ip_location, primary_location,
+creation_date, birthday, sex, followers, ld_name, cookies, device json), `.data/pages/page_N.config`
+(per LD: reels{page name: settings}), `.data/bob.db` (sqlite: ACC_ACTIVE 276 rows, PAGE_POST 94 rows with
+post_reel_folder e.g. D:/Content/<page>, post_time [[h,m]], post_flags), `backup/` (account_login_session/<uid>.tar,
+account_login_devices/<uid>.tar, device, email_inbox, page_login_session, profile_pic), `app.config` (OP settings).
+Groups: USA 0-69, Philippines 70-149, USA new 150-200, UAE 200-230, Nepal 231-252, USA 253-269. 271 LDs.
+
+## Main window
+- Left: Play / Stop, timer, Running Devices list (No, Emulator, ID, Activity). Bottom: grid, Emails, API, Emu Group, Logs, ?.
+- Top right: Account Manager (green), Page Manager (red flag), Find LDPlayer, Save.
+
+### Devices tab
+LDPlayer Location, System Location, Load Devices, App (pick Facebook / Instagram APK).
+Number of running (8), Wait after Boot (20), Between Start (20), CPU Accel, NVIDIA GPU.
+Table: ID, Emulator, Mac, Bridging, Model, Manufacturer, Android ID, IMEI, GPS…
+Row menu: Open; Device Info ▸ View/Backup/Restore/Delete; Settings ▸ Network bridging; Manage LDPlayer ▸
+Add new / Add batch / Delete / Install-Update APK/XAPK; Restart; Close.
+Emulator Setting: Check IP, GPS/Timezone, Block IP; Auto advanced config (Display 540x960 DPI240, CPU 3, RAM 3072M);
+Arrange LDplayer (6 per row, auto fit, screen); Run at Startup after N s; Auto Stop at time (+Shutdown);
+Clear cache every N runs (200); Clear FB user data if > 900 MB; Clear Disk if > N GB; Close all emulators when stop.
+
+### Active tab
+Check Notification (n), Scroll New Feed (a–b min), Check Stories, Scroll Videos, Scroll Reels, Confirm Friends (n),
+Add Friends (n), Reaction on Post (n), Check message (+Reply spintax), Create Post Check-In (+Photo folder),
+Create Story (folder), Comments on Post (text), Share post to groups (+Profile links), Number of Active Loop,
+View Posts Settings, Active Between (time–time), Shutdown PC when finish, Install APK, Check Primary Location,
+Facebook App number, Auto Switch Profile. Right list: Enable Active, Select All, LD checkboxes, range from–to.
+LD menu: Open, Select/Unselect, Group select ▸, Action run ▸ Pull account/page name, Device Info, Manage LDPlayer ▸, Restart, Close.
+
+### Auto Post tab
+Enable Schedule Post, Enable Post When Run (+Shutdown PC). LD list (checkbox). Add/Delete/Edit page, Page List per LD.
+Page Setup: Enable Post, Page Name, App. Sub-tabs Reel / Photo / Story / Video / Status:
+caption (from file / spintax), Audio, AI label, Hashtags (from file only), Folder + count, posts per run, Wait s,
+Random, Delete after post, Collaborators (+n), Groups share n. Story: links, audio. Status: AI prompt.
+Comment on post (Reel/Photo/Video). Schedule rows: type icons (reel/photo/story/video/text) + Time; Add Time;
+weekdays Everyday/Mon..Sun; Dashboard check; Post Table.
+Post Table Viewer: No, Time, LD, Page, App, Status, Reels x|y + folder, Photo, Story, Video, Status, Mon..Sun, Group;
+filters (sort, show all, groups), Export. Row menu: Select/Unselect, Multiple select, Add to group, Bulk Edit ▸
+(Auto Post, Add Audio/Music, Post Random File), Open Folder ▸ (Reel/Photo/Story/Video), Select folder ▸,
+Paste folder paths ▸, Paste files to ▸, Schedule options, Run post ▸ (Run now / Run schedule today), Open LDPlayer.
+Totals: Total 94, Issues 21, Enabled 24.
+
+### Manage tab
+Emulator Manager: active batch, Add new emulator (n, copy from), Backup to, Restore from, Remove, Shutdown when finish.
+Facebook Manager: Auto pull account/page name (+clear), FB Login (file), Account/Page name, Create Pages, Shutdown.
+
+## Account Manager (271 IDs, Checkpoint 18)
+Basic: No, LD, App, Name, UID, Email, Email2, Pass, 2FA, Primary Location, Creation Date, IP Location, Status,
+Last Update, Group. Detail adds VPN, PF, Ctry, Fri, DoB, Sex, Posts, Cookies, Token. Filters: groups, sort by LD, search.
+Buttons: + / delete, Profiles (opens backup/account_login_session), Devices (backup/account_login_devices).
+Row menu: Open LDPlayer, Select/Unselect, Select to ▸ Set info table, Multiple select ▸ (Checkpoints, Suspended,
+Locked, Live, Die, By group), Multiple unselect, Open in Browser, Account info ▸ (Edit, Delete, Add to group,
+Export UID, Export Full, Remove login session files), Copy info ▸ (UID, Password, 2FA, Email, Profile pictures,
+Full info), VPN Connection ▸ (Set OpenVPN, Set Proxy, Nothing, No VPN, VPN Manager), More settings ▸
+(Add to Auto Post, View Posts), Manage LDPlayer ▸ (Create, Delete), Action run ▸ (Check live, Login, Backup login
+session, Remove contacts, Account recovery, Enable 2FA, Share post, View Posts, Active, Create Instagram,
+Professional mode on/off, Friends ▸ Add by UID/Link, Groups ▸ Join by ID/Link / by keywords, Pages ▸ Create /
+Follow-Unfollow, Log out devices), Close LDPlayer.
+Set Info tab: Sex, Profile Picture, Cover Photo, New Name, New Email, Workplace, College, City; menu: Clear Info,
+Paste clipboard ▸ (Name, Email, Workplace, College, City), Select File ▸ (Profile pic, Cover), Auto Generate ▸, Run set info.
+
+## Page Manager (94 pages, Issues 21, Monetize 19)
+Basic: No, LD, Page Name, ID, App, Followers, Monetization, Reach, Status, Last Update, Group. Detail adds Posts, $$$, PF,
+Ctry, Cookies, profile pic. Set Info: Profile Picture, Cover, Bio, Email, Address (City).
+Row menu: Open LDPlayer, Select/Unselect, Select to, Multiple select ▸ By group, Add to group, Export ▸ (Selected, Full),
+Copy info, View Page, Remove ▸ (Page from list, Page UID, Monetize status, Status), Run Page ▸ (Check Dashboard,
+Delete All Posts, Share post, Join Group by ID/Link, Join by Keywords, Reviews, Page settings ▸ Audience age
+restrictions, Blocklist filter (hide comment)), Close LDPlayer.
+
+## Other windows
+Emails (Email Manager: email/password list, get code), API (captcha, SMS, AI keys; auto: suspended selfie, login),
+Emu Group (devices list / groups / members, Active list, Schedule list), Logs (same layout as our Logs page).
+
+## Will NOT build
+captcha/SMS solving APIs, suspended selfie appeals, View Posts (mass react/comment on links), auto DMs to strangers,
+Account recovery automation.
+
+## Build order (Danish wants it inside Facebook Uploader)
+1. LD control + settings (Devices tab equivalent), groups.
+2. Import from Bob (accounts, pages, schedule, groups) — read files on the PC.
+3. Auto Post (Reel first, then photo/video/story) with schedule, Post Table, report log.
+4. Active on LD.
+5. Account/Page manager tables for LD IDs, LD backup/restore.
