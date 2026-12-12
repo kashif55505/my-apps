@@ -4193,7 +4193,16 @@ def bob_import(bob_dir, log=print):
                             r[k] = v
         except Exception as e:
             log(f"[Bob] ACC_ACTIVE: {e}")
-        # 4) pages + schedule
+        # 4) pages + schedule  (Bob ka 'Enable Post' page_N.config mein)
+        en_map = {}
+        for f in glob.glob(os.path.join(sysd, ".data", "pages", "page_*.config")):
+            try:
+                pc_ = json.load(open(f, encoding="utf-8"))
+                for nm_, v_ in (pc_.get("reels") or {}).items():
+                    if isinstance(v_, dict):
+                        en_map[(int(pc_.get("id", -1) if str(pc_.get("id", "")).isdigit() else -1), nm_)] = bool(v_.get("post_enable"))
+            except Exception:
+                pass
         try:
             old = {(p.get("ld"), p.get("uid") or p.get("name")): p for p in ld_pages()}
             for (i, uid, name, st, flags, ptime, reel_dir, photo_dir, video_dir, story_dir, rcfg, wcfg) in con.execute(
@@ -4229,7 +4238,10 @@ def bob_import(bob_dir, log=print):
                           "caption_file": bool(rc.get("caption_file_only")), "hashtag": rc.get("hashtag", ""),
                           "days": [bool(wk.get(d, True)) for d in ("monday", "tuesday", "wednesday", "thursday",
                                                                     "friday", "saturday", "sunday")]})
-                p.setdefault("enabled", bool(times) and bool(p.get("reel_dir")))
+                if (int(i), name) in en_map:
+                    p["enabled"] = en_map[(int(i), name)] and bool(p.get("reel_dir"))
+                else:
+                    p.setdefault("enabled", False)
                 p.setdefault("id", f"{i}-{uid or name}")
                 pages.append(p)
         except Exception as e:
