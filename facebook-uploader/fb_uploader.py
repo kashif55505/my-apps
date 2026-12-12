@@ -3697,6 +3697,10 @@ class LD:
         s = load_settings()
         if s.get("ld_console_path"):
             cands.insert(0, s["ld_console_path"])
+        _ldd = ((s.get("ld") or {}).get("ld_dir") or "").strip()
+        if _ldd:
+            cands.insert(0, os.path.join(_ldd, "ldconsole.exe"))
+        cands += [r"C:\leidian\LDPlayer9\ldconsole.exe", r"D:\leidian\LDPlayer9\ldconsole.exe"]
         for c in cands:
             if c and os.path.exists(c):
                 return c
@@ -3950,6 +3954,14 @@ class LD:
             if page:
                 log(f"LD[{index}] open page: {page}")
                 LD.open_url(index, LD._page_url(page)); _t.sleep(7)
+                # Bob ka 'Auto Switch Profile': page ki profile par switch (warna reel ID par chali jati hai)
+                for t_ in ("Switch now", "Switch to", "Switch Profile", "Switch profile"):
+                    if LD.tap_text(index, text=t_, log=log):
+                        _t.sleep(8)
+                        LD.tap_text(index, text="Switch", log=log)      # confirm dialog
+                        _t.sleep(6)
+                        LD.open_url(index, LD._page_url(page)); _t.sleep(7)
+                        break
             else:
                 LD.open_facebook(index); _t.sleep(6)
             # 2) Create reel shuru — "Create reel" / "+ Create" -> "Reel" / Reels tab -> "Create reel"
@@ -4008,6 +4020,528 @@ class LD:
         except Exception as e:
             log(f"LD[{index}] fb_active error: {e}")
             return False
+
+
+# ======================================================================
+#  LDPLAYER MODE (Bob Prime jaisa) — sirf us PC par jahan LDPlayer installed ho
+# ======================================================================
+LD_ACC_FILE = os.path.join(DATA_DIR, "ld_accounts.json")
+LD_PAGE_FILE = os.path.join(DATA_DIR, "ld_pages.json")
+LD_REPORT_FILE = os.path.join(DATA_DIR, "ld_report.json")
+LD_DEFAULTS = {
+    "ld_dir": "C:/leidian/LDPlayer9", "bob_dir": "C:/Bob Prime Pro",
+    "running": 8, "wait_boot": 20, "between": 20, "between_on": True,
+    "check_ip": True, "block_ip": True, "close_after": True, "close_all_stop": False,
+    "adv": True, "cpu": 3, "ram": 3072, "arrange": True, "perrow": 6,
+    "clear_cache_n": 200, "runs": 0, "groups": [],
+    "active": {"notif": [True, 3], "feed": [True, 2, 3], "stories": [True, 1, 1], "videos": [True, 2, 4],
+               "reels": [True, 1, 3], "confirm": [True, 20], "add": [True, 2], "react": [True, 2],
+               "delay": [20, 35], "loop": 1},
+    "schedule_on": False, "post_when_run": False,
+}
+
+
+def ld_cfg():
+    s = dict(LD_DEFAULTS)
+    s.update(load_settings().get("ld") or {})
+    a = dict(LD_DEFAULTS["active"]); a.update(s.get("active") or {}); s["active"] = a
+    return s
+
+
+def ld_save_cfg(**kw):
+    s = ld_cfg(); s.update(kw)
+    save_settings({"ld": s})
+    return s
+
+
+def ld_available():
+    """LDPlayer is PC par hai? (nahi to LDPlayer wala hissa chhupa rahega — halke PC par kuch nahi chalta)"""
+    try:
+        return bool(LD.find_console())
+    except Exception:
+        return False
+
+
+def ld_accounts():
+    return _load(LD_ACC_FILE, {}) or {}
+
+
+def ld_save_accounts(d):
+    _save(LD_ACC_FILE, d)
+
+
+def ld_update_acc(idx, **kw):
+    with _ACC_LOCK:
+        d = ld_accounts()
+        a = d.setdefault(str(idx), {"index": int(idx)})
+        a.update(kw)
+        ld_save_accounts(d)
+
+
+def ld_pages():
+    return _load(LD_PAGE_FILE, []) or []
+
+
+def ld_save_pages(lst):
+    _save(LD_PAGE_FILE, lst)
+
+
+def ld_report_add(row):
+    with _ACC_LOCK:
+        r = _load(LD_REPORT_FILE, []) or []
+        row = dict(row); row.setdefault("time", _now_str())
+        r.append(row)
+        _save(LD_REPORT_FILE, r[-3000:])
+
+
+def _bob_range(name):
+    import re as _re
+    m = _re.search(r"(\d+)\s*-\s*(\d+)", name or "")
+    return list(range(int(m.group(1)), int(m.group(2)) + 1)) if m else []
+
+
+def bob_import(bob_dir, log=print):
+    """Bob Prime ka data (IDs, pages, schedule, groups, settings) hamare LDPlayer mode mein. Bob ko chhedta nahi."""
+    import sqlite3, glob
+    sysd = os.path.join(bob_dir, "Bob System")
+    if not os.path.isdir(sysd):
+        raise RuntimeError(f"Bob System folder not found in {bob_dir}")
+    cfg = ld_cfg()
+    # 1) settings
+    try:
+        app = json.load(open(os.path.join(bob_dir, "app.config"), encoding="utf-8"))
+        if os.path.isdir(app.get("LD_DIR", "")):
+            cfg["ld_dir"] = app["LD_DIR"]
+        L = (app.get("OP") or {}).get("LD") or {}
+        cfg["running"] = int(L.get("ACTIVE_LD", cfg["running"]))
+        cfg["wait_boot"] = int(L.get("WAIT_AFTER_BOOT", cfg["wait_boot"]))
+        adv = L.get("Advanced") or {}
+        cfg["adv"] = bool(adv.get("enable", True))
+        try:
+            cfg["cpu"] = int(str(adv.get("CPU", "3")).split()[0]); cfg["ram"] = int(str(adv.get("RAM", "3072")).rstrip("M"))
+        except Exception:
+            pass
+        ar = L.get("Arrange") or {}
+        cfg["arrange"] = bool(ar.get("enable", True)); cfg["perrow"] = int(ar.get("perrow", 6))
+        cfg["clear_cache_n"] = int((L.get("ClearCache") or {}).get("number", 200))
+        ci = L.get("CheckInternet") or {}
+        cfg["check_ip"] = bool(ci.get("enable", True))
+        A = (app.get("OP") or {}).get("ACTIVE") or {}
+        def rng(k, a, b):
+            x = A.get(k) or {}
+            return [bool(x.get("enable")), int(x.get("from", a)), int(x.get("to", b))]
+        def num(k, n):
+            x = A.get(k) or {}
+            return [bool(x.get("enable")), int(x.get("number", n))]
+        cfg["active"] = {"notif": num("NOTIFICATION", 3), "feed": rng("SCROLL_FEED", 2, 3), "stories": rng("SCROLL_STORY", 1, 1),
+                         "videos": rng("SCROLL_VIDEOS", 2, 4), "reels": rng("SCROLL_REELS", 1, 3),
+                         "confirm": num("CONFIRM_FRI", 20), "add": num("ADD_FRI", 2), "react": num("REACTION", 2),
+                         "delay": [int((A.get("DELAY") or {}).get("from", 20)), int((A.get("DELAY") or {}).get("to", 35))],
+                         "loop": int(A.get("LOOP", 1) or 1)}
+    except Exception as e:
+        log(f"[Bob] settings: {e}")
+    # 2) groups
+    try:
+        bc = json.load(open(os.path.join(sysd, "bob.config"), encoding="utf-8"))
+        gl = []
+        for g in (bc.get("device_groups") or {}).values():
+            ids = [int(k) for k, v in (g.get("id") or {}).items() if v]
+            gl.append({"name": g.get("name", ""), "ids": ids or _bob_range(g.get("name", ""))})
+        cfg["groups"] = gl
+    except Exception as e:
+        log(f"[Bob] groups: {e}")
+    cfg["bob_dir"] = bob_dir
+    save_settings({"ld": cfg})
+    # 3) IDs (har LD ki Facebook ID)
+    accs = ld_accounts()
+    n_acc = 0
+    for f in glob.glob(os.path.join(sysd, ".data", "accounts", "acc_*.config")):
+        try:
+            d = json.load(open(f, encoding="utf-8"))
+        except Exception:
+            continue
+        for pkg, a in d.items():
+            if not isinstance(a, dict):
+                continue
+            try:
+                idx = int(a.get("id") if str(a.get("id", "")).isdigit() else os.path.basename(f)[4:-7])
+            except Exception:
+                continue
+            row = accs.get(str(idx), {"index": idx})
+            for k_src, k_dst in (("name", "name"), ("uid", "uid"), ("mail", "email"), ("mail2", "email2"), ("pass", "password"),
+                                 ("2fa", "twofa"), ("ip_location", "ip_loc"), ("primary_location", "primary_loc"),
+                                 ("creation_date", "created"), ("birthday", "dob"), ("sex", "gender"), ("followers", "followers"),
+                                 ("group", "group"), ("ld_name", "ld_name"), ("status", "status"), ("update", "last_update")):
+                v = a.get(k_src)
+                if v not in (None, "") and not row.get(k_dst + "_edited"):
+                    row[k_dst] = str(v)
+            row["app"] = a.get("app") or pkg
+            row["index"] = idx
+            accs[str(idx)] = row; n_acc += 1
+    # status / location Bob ki database se (zyada taaza)
+    db = os.path.join(sysd, ".data", "bob.db")
+    pages = []
+    if os.path.exists(db):
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            for (i, st, pl, cr, ipl, grp) in con.execute(
+                    "select id,status,primary_location,creation_date,ip_location,acc_group from ACC_ACTIVE"):
+                if str(i).isdigit() and str(i) in accs:
+                    r = accs[str(i)]
+                    for k, v in (("status", st), ("primary_loc", pl), ("created", cr), ("ip_loc", ipl), ("group", grp)):
+                        if v:
+                            r[k] = v
+        except Exception as e:
+            log(f"[Bob] ACC_ACTIVE: {e}")
+        # 4) pages + schedule
+        try:
+            old = {(p.get("ld"), p.get("uid") or p.get("name")): p for p in ld_pages()}
+            for (i, uid, name, st, flags, ptime, reel_dir, photo_dir, video_dir, story_dir, rcfg, wcfg) in con.execute(
+                    "select id,uid,name,status,post_flags,post_time,post_reel_folder,post_photo_folder,post_video_folder,"
+                    "post_story_folder,post_reel_config,post_weekly_config from PAGE_POST"):
+                try:
+                    times = [f"{int(h):02d}:{int(m):02d}" for h, m in json.loads(ptime or "[]")]
+                except Exception:
+                    times = []
+                try:
+                    fl = json.loads(flags or "[]")
+                except Exception:
+                    fl = []
+                kinds = []
+                for row_f in fl:
+                    kinds.append([k for k, on in zip(("reel", "photo", "story", "video", "text"), row_f) if on])
+                try:
+                    rc = json.loads(rcfg or "{}")
+                except Exception:
+                    rc = {}
+                try:
+                    wk = json.loads(wcfg or "{}")
+                except Exception:
+                    wk = {}
+                fix = lambda p_: "" if (p_ or "").strip() in ("", "E") else p_
+                p = old.get((int(i), uid or name), {})
+                p.update({"ld": int(i), "uid": uid or "", "name": name or "", "status": st or "",
+                          "reel_dir": fix(reel_dir), "photo_dir": fix(photo_dir), "video_dir": fix(video_dir),
+                          "story_dir": fix(story_dir),
+                          "slots": [{"time": t, "kinds": (kinds[n] if n < len(kinds) else ["reel"])} for n, t in enumerate(times)],
+                          "post_num": int(rc.get("post_num", 1) or 1), "upload_wait": int(rc.get("upload_wait", 30) or 30),
+                          "delete": bool(rc.get("delete_after_post")), "caption": rc.get("caption", ""),
+                          "caption_file": bool(rc.get("caption_file_only")), "hashtag": rc.get("hashtag", ""),
+                          "days": [bool(wk.get(d, True)) for d in ("monday", "tuesday", "wednesday", "thursday",
+                                                                    "friday", "saturday", "sunday")]})
+                p.setdefault("enabled", bool(times) and bool(p.get("reel_dir")))
+                p.setdefault("id", f"{i}-{uid or name}")
+                pages.append(p)
+        except Exception as e:
+            log(f"[Bob] pages: {e}")
+        con.close()
+    ld_save_accounts(accs)
+    if pages:
+        ld_save_pages(pages)
+    log(T(f"[Bob] Imported: {n_acc} IDs, {len(pages)} pages, {len(cfg.get('groups', []))} groups.",
+          f"[Bob] Import ho gaya: {n_acc} IDs, {len(pages)} pages, {len(cfg.get('groups', []))} groups."))
+    return n_acc, len(pages), len(cfg.get("groups", []))
+
+
+# ---------- LD runtime helpers ----------
+def ld_wait_boot(idx, timeout=180, stop=None):
+    end = time.time() + timeout
+    while time.time() < end:
+        if stop and stop():
+            return False
+        out = LD.adb(idx, "shell getprop sys.boot_completed", timeout=15) or ""
+        if out.strip().endswith("1"):
+            return True
+        time.sleep(3)
+    return False
+
+
+def ld_ip_country(idx):
+    """LD ke andar se IP ka mulk (curl/wget, jo mile)."""
+    for cmd in ('shell curl -s -m 12 "http://ip-api.com/line/?fields=countryCode,city,query"',
+                'shell wget -q -T 12 -O - "http://ip-api.com/line/?fields=countryCode,city,query"'):
+        out = (LD.adb(idx, cmd, timeout=25) or "").strip().splitlines()
+        out = [x.strip() for x in out if x.strip()]
+        if len(out) >= 2 and len(out[0]) == 2:
+            return {"cc": out[0], "city": out[1] if len(out) > 2 else "", "ip": out[-1]}
+    return None
+
+
+def ld_apply_hw(idx, cfg):
+    try:
+        LD._run(["modify", "--index", str(idx), "--cpu", str(cfg.get("cpu", 3)), "--memory", str(cfg.get("ram", 3072)),
+                 "--resolution", "540,960,240"], timeout=30)
+    except Exception:
+        pass
+
+
+def ld_arrange():
+    LD._run(["sortWnd"], timeout=20)
+
+
+def _ld_video_files(folder):
+    if not folder or not os.path.isdir(folder):
+        return []
+    ex = (".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm")
+    return sorted([os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(ex)])
+
+
+def ld_caption_for(page, path):
+    """Bob jaisa: 'caption from file' = video ke naam wali .txt; warna caption box (spintax) + hashtags."""
+    cap = ""
+    if page.get("caption_file"):
+        txt = os.path.splitext(path)[0] + ".txt"
+        if os.path.exists(txt):
+            try:
+                cap = open(txt, encoding="utf-8", errors="ignore").read().strip()
+            except Exception:
+                cap = ""
+        if not cap:
+            cap = os.path.splitext(os.path.basename(path))[0].replace("_", " ").strip()
+    if not cap and page.get("caption"):
+        cap = spin(page["caption"])
+    if page.get("hashtag"):
+        cap = (cap + " " + spin(page["hashtag"])).strip()
+    return cap[:2000]
+
+
+class LDRunner:
+    """Bob ka Play button: N LD ek saath, har LD par kaam (post / active), report."""
+
+    def __init__(self, app, log):
+        self.app, self.log = app, log
+        self.stop = threading.Event()
+        self.running = {}            # idx -> activity text
+        self.started = None
+
+    def is_stopped(self):
+        return self.stop.is_set() or getattr(self.app, "stop_flag", threading.Event()).is_set()
+
+    def set_act(self, idx, text):
+        self.running[idx] = text
+        try:
+            self.app.after(0, self.app._ldp_running_refresh)
+        except Exception:
+            pass
+
+    def run(self, jobs):
+        """jobs: list of (idx, [tasks]) — task = ("post", page) / ("active", None)"""
+        cfg = ld_cfg()
+        self.started = time.time()
+        limit = max(1, int(cfg.get("running", 8)))
+        pending = list(jobs)
+        threads = []
+        self.log(T(f"=== LDPlayer START: {len(jobs)} LD, {limit} at once ===", f"=== LDPlayer START: {len(jobs)} LD, {limit} ek saath ==="))
+        while (pending or threads) and not self.is_stopped():
+            threads = [t for t in threads if t.is_alive()]
+            while pending and len(threads) < limit and not self.is_stopped():
+                idx, tasks = pending.pop(0)
+                t = threading.Thread(target=self._one, args=(idx, tasks, cfg), daemon=True)
+                t.start(); threads.append(t)
+                if cfg.get("between_on", True):
+                    self.stop.wait(max(0, int(cfg.get("between", 20))))
+            time.sleep(1)
+        for t in threads:
+            t.join(timeout=5)
+        if cfg.get("close_all_stop") and self.is_stopped():
+            LD._run(["quitall"], timeout=60)
+        self.log(T("=== LDPlayer finished ===", "=== LDPlayer khatam ==="))
+        try:
+            self.app.after(0, self.app._ldp_done)
+        except Exception:
+            pass
+
+    def _one(self, idx, tasks, cfg):
+        acc = ld_accounts().get(str(idx), {})
+        nm = acc.get("name") or f"LD-{idx}"
+        tag = f"[LD {idx} {nm}]"
+        try:
+            self.set_act(idx, T("Starting…", "Shuru…"))
+            if cfg.get("adv"):
+                ld_apply_hw(idx, cfg)
+            LD.launch(idx)
+            if not ld_wait_boot(idx, 240, self.is_stopped):
+                self.log(f"{tag} " + T("did not boot", "boot nahi hua"))
+                ld_report_add({"ld": idx, "account": nm, "activity": "Start", "status": "-", "error": "Boot timeout"})
+                return
+            if cfg.get("arrange"):
+                ld_arrange()
+            self.set_act(idx, T("Waiting after boot", "Boot ke baad intezaar"))
+            self.stop.wait(int(cfg.get("wait_boot", 20)))
+            ipinfo = None
+            if cfg.get("check_ip"):
+                ipinfo = ld_ip_country(idx)
+                if ipinfo:
+                    ld_update_acc(idx, ip_loc=f"{ipinfo['city']}, {ipinfo['cc']}".strip(", "))
+                    self.log(f"{tag} IP: {ipinfo.get('ip')} {ipinfo.get('city')}, {ipinfo.get('cc')}")
+                if cfg.get("block_ip") and ipinfo and ipinfo.get("cc") == "PK":
+                    self.log(f"{tag} ⛔ " + T("Pakistan IP — skipped (VPN off?)", "Pakistan IP — chhor diya (VPN band?)"))
+                    ld_report_add({"ld": idx, "account": nm, "ip": "PK", "activity": "Check IP", "status": "-",
+                                   "error": "Blocked IP (PK)"})
+                    return
+            iploc = (f"{ipinfo['city']}, {ipinfo['cc']}" if ipinfo else acc.get("ip_loc", ""))
+            for kind, obj in tasks:
+                if self.is_stopped():
+                    break
+                if kind == "post":
+                    self._post_page(idx, obj, tag, iploc)
+                elif kind == "active":
+                    self.set_act(idx, "Active")
+                    ok = ld_active(idx, cfg.get("active") or {}, self.log, self.is_stopped)
+                    ld_report_add({"ld": idx, "account": nm, "ip": iploc, "activity": "Active",
+                                   "status": "OK" if ok else "-", "error": "" if ok else "see log"})
+            n = int(cfg.get("runs", 0)) + 1
+            ld_save_cfg(runs=n)
+            if cfg.get("clear_cache_n") and n % int(cfg["clear_cache_n"]) == 0:
+                LD.adb(idx, "shell pm trim-caches 999G", timeout=60)
+        except Exception as e:
+            self.log(f"{tag} error: {e}")
+            ld_report_add({"ld": idx, "account": nm, "activity": "Error", "status": "-", "error": str(e)[:150]})
+        finally:
+            self.running.pop(idx, None)
+            try:
+                self.app.after(0, self.app._ldp_running_refresh)
+            except Exception:
+                pass
+            if cfg.get("close_after", True):
+                LD.quit(idx)
+
+    def _post_page(self, idx, page, tag, iploc):
+        pname = page.get("name", "")
+        folder = page.get("reel_dir", "")
+        files = _ld_video_files(folder)
+        want = max(1, int(page.get("post_num", 1)))
+        done = 0
+        if not files:
+            self.log(f"{tag} {pname}: " + T(f"no files in {folder}", f"{folder} mein files nahi"))
+            ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "-",
+                           "error": f"No files: {folder}", "posted": f"0|{want}"})
+            return
+        todo = []
+        for f in files:
+            h = file_hash(f)
+            if is_uploaded(pname, h):
+                continue
+            todo.append((f, h))
+            if len(todo) >= want:
+                break
+        if not todo:
+            ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "-",
+                           "error": "Duplicate reel video (all files already posted)", "posted": f"0|{want}",
+                           "files": len(files)})
+            return
+        err = ""
+        for f, h in todo:
+            if self.is_stopped():
+                break
+            self.set_act(idx, f"Reel → {pname} ({done + 1}/{len(todo)})")
+            cap = ld_caption_for(page, f)
+            ok = LD.fb_post(idx, f, "reel", cap, log=lambda m: self.log(f"{tag} {m}"),
+                            page=(f"fb://page/{page['uid']}" if page.get("uid") else pname))
+            if ok:
+                done += 1
+                mark_uploaded(pname, h)
+                add_page_history(pname, f, "success", "")
+                if page.get("delete"):
+                    try:
+                        os.remove(f)
+                        t_ = os.path.splitext(f)[0] + ".txt"
+                        if os.path.exists(t_):
+                            os.remove(t_)
+                    except Exception:
+                        pass
+                self.stop.wait(max(5, int(page.get("upload_wait", 30))))
+            else:
+                err = "Upload error"
+                add_page_history(pname, f, "fail", "LD reel not confirmed")
+        ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "OK" if done else "-",
+                       "error": err, "posted": f"{done}|{len(todo)}", "files": len(files) - done})
+        self.log(f"{tag} {pname}: reel {done}/{len(todo)}")
+
+
+def ld_active(idx, a, log=print, stop=None):
+    """Bob 'Active' (LD par): notifications, feed, stories, videos, reels, friends, reactions — insaan ki tarah waqfe."""
+    import random as _r
+    stop = stop or (lambda: False)
+    tag = f"[LD {idx}]"
+    W, H = LD.screen_size(idx)
+    def pause():
+        d = a.get("delay") or [20, 35]
+        end = time.time() + _r.uniform(min(d), max(d)) / 4
+        while time.time() < end and not stop():
+            time.sleep(1)
+    def scroll_for(minutes):
+        end = time.time() + minutes * 60
+        while time.time() < end and not stop():
+            LD.swipe(idx, W // 2, int(H * 0.78), W // 2, int(H * 0.28), _r.randint(250, 600))
+            time.sleep(_r.uniform(2.5, 7))
+    def mins(v):
+        return _r.uniform(float(v[1]), float(v[2] if len(v) > 2 else v[1]))
+    try:
+        loops = max(1, int(a.get("loop", 1)))
+        for lp in range(loops):
+            LD.open_facebook(idx); time.sleep(8)
+            if a.get("notif", [0])[0] and not stop():
+                log(f"{tag} notifications")
+                LD.tap_text(idx, desc="Notifications") or LD.tap_text(idx, text="Notifications")
+                time.sleep(4); scroll_for(0.3); LD.back(idx); pause()
+            if a.get("feed", [0])[0] and not stop():
+                m = mins(a["feed"]); log(f"{tag} feed {m:.1f} min")
+                LD.tap_text(idx, desc="Home") ; time.sleep(3)
+                n_react = int(a.get("react", [0, 0])[1]) if a.get("react", [0])[0] else 0
+                end = time.time() + m * 60
+                while time.time() < end and not stop():
+                    LD.swipe(idx, W // 2, int(H * 0.78), W // 2, int(H * 0.30), _r.randint(250, 600))
+                    time.sleep(_r.uniform(3, 7))
+                    if n_react and _r.random() < 0.25 and LD.tap_text(idx, desc="Like"):
+                        n_react -= 1; log(f"{tag} like")
+                pause()
+            if a.get("stories", [0])[0] and not stop():
+                log(f"{tag} stories")
+                if LD.tap_text(idx, desc="story"):
+                    end = time.time() + mins(a["stories"]) * 60
+                    while time.time() < end and not stop():
+                        time.sleep(_r.uniform(4, 8)); LD.tap(idx, int(W * 0.9), H // 2)
+                    LD.back(idx)
+                pause()
+            if a.get("videos", [0])[0] and not stop():
+                log(f"{tag} videos")
+                if LD.tap_text(idx, desc="Video") or LD.tap_text(idx, desc="Watch"):
+                    time.sleep(4); scroll_for(mins(a["videos"])); LD.back(idx)
+                pause()
+            if a.get("reels", [0])[0] and not stop():
+                log(f"{tag} reels")
+                if LD.tap_text(idx, desc="Reels") or LD.tap_text(idx, text="Reels"):
+                    end = time.time() + mins(a["reels"]) * 60
+                    while time.time() < end and not stop():
+                        time.sleep(_r.uniform(6, 15)); LD.swipe(idx, W // 2, int(H * 0.8), W // 2, int(H * 0.2), 300)
+                    LD.back(idx)
+                pause()
+            if (a.get("confirm", [0])[0] or a.get("add", [0])[0]) and not stop():
+                LD.open_url(idx, "fb://friends"); time.sleep(6)
+                n = int(a.get("confirm", [0, 0])[1]) if a.get("confirm", [0])[0] else 0
+                c = 0
+                while c < n and not stop() and LD.tap_text(idx, text="Confirm"):
+                    c += 1; time.sleep(_r.uniform(2, 5))
+                if c:
+                    log(f"{tag} confirmed {c} friend request(s)")
+                n = int(a.get("add", [0, 0])[1]) if a.get("add", [0])[0] else 0
+                c = 0
+                tries = 0
+                while c < n and tries < 6 and not stop():
+                    if LD.tap_text(idx, text="Add friend"):
+                        c += 1; time.sleep(_r.uniform(4, 9))
+                    else:
+                        LD.swipe(idx, W // 2, int(H * 0.75), W // 2, int(H * 0.35), 400); time.sleep(2); tries += 1
+                if c:
+                    log(f"{tag} sent {c} friend request(s)")
+                pause()
+        LD.home(idx)
+        return True
+    except Exception as e:
+        log(f"{tag} active error: {e}")
+        return False
+
 
 
 def totp_now(secret, digits=6, period=30):
@@ -10033,7 +10567,7 @@ NAV = [("WORKSPACE", [("Dashboard", "Dashboard", "▦"), ("Accounts", "Accounts"
                       ("Proxy", "Proxy Management", "⇄")]),
        ("AUTOMATION", [("Sources", "Content Sources", "⬇"), ("Post", "Posting (browser)", "⚡"), ("API", "API Pages", "☁"),
                        ("Interact", "Active & Groups", "♥"), ("Schedule", "Schedule", "⏱")]),
-       # LDPlayer (mobile) abhi chhupa hai — code mojood, zaroorat par wapas: ("LDPlayer", "LDPlayer (mobile)", "📱")
+       ("LDPLAYER", [("LDPlayer", "LDPlayer (Bob mode)", "📱")]),     # sirf jahan LDPlayer installed ho
        ("SYSTEM", [("Logs", "Logs", "≡"), ("Settings", "System Settings", "⚙"), ("License", "License", "🔑"),
                    ("Guide", "Guide", "?")])]
 
@@ -10068,6 +10602,8 @@ class ProUIMixin:
                  font=("Segoe UI", 9, "bold")).pack(anchor="w")
         self._nav_items = {}
         for sec, items in NAV:
+            if sec == "LDPLAYER" and not ld_available():
+                continue                     # halke PC par (LDPlayer nahi) yeh hissa nazar hi nahi aata
             tk.Label(side, text=sec, bg=P["side"], fg=P["muted"], font=("Segoe UI", 10, "bold")).pack(
                 anchor="w", padx=18, pady=(16, 5))
             for key, label, icon in items:
@@ -15277,208 +15813,628 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         mgr = threading.Thread(target=self._run_active_pool, args=(ready, s, limit), daemon=True)
         mgr.start(); self.workers.append(mgr)
 
-    # ---------- LD Working page (multiple LD instances, independent of web) ----------
+    # ---------- LDPLAYER (Bob Prime jaisa) ----------
     def _build_ldwork_page(self):
         f = self.pages["LDPlayer"]
-        top = ttk.Frame(f); top.pack(fill="x", padx=10, pady=8)
-        ttk.Label(top, text=T("LDPLAYER — run multiple instances together",
-                              "LDPLAYER — kai instances aik saath chalayein"),
-                  font=("Segoe UI", 13, "bold")).pack(side="left")
-        ttk.Button(top, text=T("Detect instances", "Instances detect karein"),
-                   command=self._ldw_detect).pack(side="right")
+        B = {"bg": "#1c1f2b", "panel": "#252938", "panel2": "#2d3244", "line": "#3a4058", "blue": "#1a73e8",
+             "blue2": "#1565c0", "text": "#e8ebf2", "muted": "#9aa4b8", "green": "#16a34a", "red": "#c62828"}
+        self._B = B
+        root = tk.Frame(f, bg=B["bg"]); root.pack(fill="both", expand=True)
+        FS = ("Segoe UI", 10); FB = ("Segoe UI", 10, "bold")
 
-        s = load_settings()
-        mid = ttk.Frame(f); mid.pack(fill="both", expand=True, padx=10)
-        left = ttk.LabelFrame(mid, text=T("LD players (tick to select)", "LD players (tick karein)"))
-        left.pack(side="left", fill="both", expand=True, pady=4)
-        selrow = ttk.Frame(left); selrow.pack(fill="x", padx=6, pady=(4, 0))
-        ttk.Button(selrow, text=T("Select all", "Sab select"), command=self._ldw_all).pack(side="left")
-        ttk.Button(selrow, text=T("Unselect all", "Sab unselect"), command=self._ldw_none).pack(side="left", padx=4)
-        self.ldw_check_frame = ttk.Frame(left)
-        self.ldw_check_frame.pack(fill="both", expand=True, padx=6, pady=6)
-        self._ldw_vars = {}
+        def btn(parent, text, cmd, bg=None, w=None):
+            b = tk.Button(parent, text=text, command=cmd, bg=bg or B["blue"], fg="white", activebackground=B["blue2"],
+                          activeforeground="white", relief="flat", bd=0, font=FB, padx=12, pady=4, cursor="hand2")
+            if w:
+                b.config(width=w)
+            return b
 
-        right = ttk.LabelFrame(mid, text=T("Settings (saved)", "Settings (save rehti hain)"))
-        right.pack(side="left", fill="y", padx=6, pady=4)
-        ttk.Label(right, text=T("Action:", "Kaam:")).pack(anchor="w", padx=8, pady=(6, 2))
-        self.ldw_action = tk.StringVar(value=s.get("ldw_action", "reel"))
-        for v, t in [("reel", "Post Reels"), ("video", "Post Video"), ("photo", "Post Photo"),
-                     ("active", T("Active / warm-up", "Active / warm-up"))]:
-            ttk.Radiobutton(right, text=t, value=v, variable=self.ldw_action).pack(anchor="w", padx=12)
-        fr = ttk.Frame(right); fr.pack(fill="x", padx=8, pady=6)
-        ttk.Label(fr, text=T("Videos folder:", "Videos folder:")).pack(side="left")
-        self.ldw_folder = tk.StringVar(value=s.get("ldw_folder", ""))
-        ttk.Entry(fr, textvariable=self.ldw_folder, width=16).pack(side="left", padx=4)
-        ttk.Button(fr, text="...", width=3, command=self._ldw_pick_folder).pack(side="left")
-        ttk.Label(right, text=T("Pick once — it stays saved. Videos auto-push to each LD and auto-select.",
-                                "Aik dafa chunein — save rehta hai. Videos khud LD me push + auto-select hoti hain."),
-                  foreground="#8ea0bd").pack(anchor="w", padx=8)
-        gp = ttk.Frame(right); gp.pack(fill="x", padx=8, pady=2)
-        ttk.Label(gp, text=T("Page (for reels/page post):", "Page (reel/page post ke liye):")).pack(side="left")
-        self.ldw_page = tk.StringVar(value=s.get("ldw_page", ""))
-        ttk.Entry(gp, textvariable=self.ldw_page, width=16).pack(side="left", padx=4)
-        ttk.Label(right, text=T("Caption / hashtags:", "Caption / hashtags:")).pack(anchor="w", padx=8)
-        self.ldw_caption = tk.Text(right, height=3, width=26)
-        self.ldw_caption.pack(fill="x", padx=8, pady=2)
-        pr = ttk.Frame(right); pr.pack(fill="x", padx=8, pady=4)
-        ttk.Label(pr, text=T("Max at once:", "Aik waqt max:")).pack(side="left")
-        self.ldw_threads = tk.StringVar(value="3")
-        tk.Spinbox(pr, from_=1, to=30, textvariable=self.ldw_threads, width=5).pack(side="left", padx=4)
+        def chk(parent, text, var):
+            return tk.Checkbutton(parent, text=text, variable=var, bg=B["panel"], fg=B["text"], selectcolor=B["panel2"],
+                                  activebackground=B["panel"], activeforeground=B["text"], font=FS, anchor="w",
+                                  highlightthickness=0, bd=0, relief="flat")
 
-        # Instance control buttons (checked players par)
-        ctl = ttk.Frame(f); ctl.pack(fill="x", padx=10, pady=(4, 0))
-        ttk.Label(ctl, text=T("Checked players:", "Chuni players:")).pack(side="left")
-        ttk.Button(ctl, text=T("Start", "Start"), command=lambda: self._ld_bulk("launch")).pack(side="left", padx=2)
-        ttk.Button(ctl, text=T("Stop", "Stop"), command=lambda: self._ld_bulk("quit")).pack(side="left", padx=2)
-        ttk.Button(ctl, text=T("Open Facebook", "Facebook kholein"), command=lambda: self._ld_bulk("fb")).pack(side="left", padx=2)
-        ttk.Button(ctl, text="Screenshot", command=lambda: self._ld_bulk("shot")).pack(side="left", padx=2)
+        def spin(parent, var, lo=0, hi=9999, w=5):
+            return tk.Spinbox(parent, from_=lo, to=hi, textvariable=var, width=w, bg=B["panel2"], fg=B["text"],
+                              buttonbackground=B["panel2"], relief="flat", insertbackground="white", font=FS, justify="center")
 
-        act = ttk.Frame(f); act.pack(fill="x", padx=10, pady=8)
-        ttk.Button(act, text="START (work)", command=self._ldw_start).pack(side="left")
-        ttk.Button(act, text="STOP (work)", command=lambda: self.ld_stop.set()).pack(side="left", padx=6)
-        ttk.Label(act, text=T("Working runs independently from the web Post tab — both can run together.",
-                              "Working web Post tab se alag chalta hai — dono aik saath chal sakte hain."),
-                  foreground="#8ea0bd").pack(side="left", padx=10)
-        self._ldw_instances = []
+        def lab(parent, text, fg=None, font=None, bg=None):
+            return tk.Label(parent, text=text, bg=bg or B["panel"], fg=fg or B["text"], font=font or FS)
 
-    def _ld_bulk(self, what):
-        idxs = self._ldw_indexes()
-        if not idxs:
-            messagebox.showwarning("LDPlayer", T("Tick at least one player.", "Kam az kam aik player tick karein."))
-            return
-        def run():
-            log = lambda m: self.log_q.put(m)
-            import tempfile
-            for idx in idxs:
-                try:
-                    if what == "launch":
-                        LD.launch(idx); log(f"LD[{idx}] start.")
-                    elif what == "quit":
-                        LD.quit(idx); log(f"LD[{idx}] stop.")
-                    elif what == "fb":
-                        LD.open_facebook(idx); log(f"LD[{idx}] Facebook opened.")
-                    elif what == "shot":
-                        p = os.path.join(tempfile.gettempdir(), f"ld_{idx}.png")
-                        ok = LD.screenshot(idx, p)
-                        log(f"LD[{idx}] screenshot: {p}" if ok else f"LD[{idx}] screenshot failed.")
-                except Exception as e:
-                    log(f"LD[{idx}] error: {e}")
-        threading.Thread(target=run, daemon=True).start()
-        # auto-detect jab tab bane
-        self.after(600, lambda: threading.Thread(target=self._ldw_detect, daemon=True).start())
+        self._ldp_btn, self._ldp_chk, self._ldp_spin, self._ldp_lab = btn, chk, spin, lab
+        cfg = ld_cfg()
+        # ---- top bar: Play / Stop / timer (Bob jaisa) ----
+        top = tk.Frame(root, bg=B["bg"]); top.pack(fill="x", padx=10, pady=(8, 4))
+        self._ldp_play = tk.Button(top, text="▶", command=self._ldp_play_click, bg=B["blue"], fg="white", relief="flat",
+                                   font=("Segoe UI", 18, "bold"), width=3, cursor="hand2", activebackground=B["blue2"])
+        self._ldp_play.pack(side="left")
+        tk.Button(top, text="■", command=self._ldp_stop, bg=B["blue"], fg="white", relief="flat",
+                  font=("Segoe UI", 18, "bold"), width=3, cursor="hand2", activebackground=B["blue2"]).pack(side="left", padx=6)
+        self._ldp_timer = tk.Label(top, text="00:00:00", bg=B["bg"], fg=B["text"], font=("Segoe UI", 26, "bold"))
+        self._ldp_timer.pack(side="left", padx=14)
+        btn(top, "💾 Save", self._ldp_save_all).pack(side="right")
+        btn(top, "🚩 Pages", self._ldp_show_pages, bg=B["red"]).pack(side="right", padx=4)
+        btn(top, "👤 Accounts", self._ldp_show_devices, bg=B["green"]).pack(side="right", padx=4)
+        self._ldp_find = tk.StringVar()
+        e = tk.Entry(top, textvariable=self._ldp_find, bg=B["panel2"], fg=B["text"], insertbackground="white",
+                     relief="flat", font=FS, width=22)
+        e.pack(side="right", padx=8, ipady=4)
+        e.bind("<KeyRelease>", lambda ev: self._ldp_refresh())
+        tk.Label(top, text="🔎", bg=B["bg"], fg=B["muted"], font=FS).pack(side="right")
+        # ---- body: left running list + right tabs ----
+        body = tk.Frame(root, bg=B["bg"]); body.pack(fill="both", expand=True, padx=10, pady=(0, 8))
+        import tkinter.font as _tkf
+        left = tk.Frame(body, bg=B["panel"], width=_tkf.Font(family="Segoe UI", size=9).measure("x" * 30) + 20); left.pack(side="left", fill="y"); left.pack_propagate(False)
+        lab(left, "  Running Devices", font=FB).pack(anchor="w", pady=(8, 4))
+        self._ldp_run_tbl = LVTable(left, [("no", "No."), ("ld", "LD"), ("nm", "Name"), ("act", "Activity")],
+                                    checkbox=False, font_size=9, row_scale=1.8,
+                                    widths={"no": 34, "ld": 40, "nm": 100, "act": 150}, fixed=("no", "ld", "nm", "act"))
+        self._ldp_run_tbl.pack(fill="both", expand=True, padx=4, pady=4)
+        right = tk.Frame(body, bg=B["bg"]); right.pack(side="left", fill="both", expand=True, padx=(8, 0))
+        tabs = tk.Frame(right, bg=B["bg"]); tabs.pack(fill="x")
+        self._ldp_tabs, self._ldp_tabbtn = {}, {}
+        holder = tk.Frame(right, bg=B["panel"]); holder.pack(fill="both", expand=True)
+        for key, title in (("dev", "Devices"), ("act", "Active"), ("post", "Auto Post"), ("rep", "Report")):
+            fr = tk.Frame(holder, bg=B["panel"]); fr.place(relx=0, rely=0, relwidth=1, relheight=1)
+            self._ldp_tabs[key] = fr
+            b = tk.Label(tabs, text=f"   {title}   ", bg=B["bg"], fg=B["text"], font=("Segoe UI", 11, "bold"),
+                         padx=10, pady=7, cursor="hand2")
+            b.pack(side="left", padx=(0, 2))
+            b.bind("<Button-1>", lambda ev, k=key: self._ldp_tab(k))
+            self._ldp_tabbtn[key] = b
+        self._ldp_build_devices(self._ldp_tabs["dev"], cfg)
+        self._ldp_build_active(self._ldp_tabs["act"], cfg)
+        self._ldp_build_post(self._ldp_tabs["post"], cfg)
+        self._ldp_build_report(self._ldp_tabs["rep"])
+        self._ldp_tab("dev")
+        self._ldp_runner = None
+        self._ldp_sched_done = set()
+        self.after(3000, self._ldp_refresh)
+        self.after(20000, self._ldp_sched_tick)
 
-    def _ldw_pick_folder(self):
-        d = filedialog.askdirectory(title="Videos folder")
+    def _ldp_tab(self, key):
+        B = self._B
+        self._ldp_tabs[key].tkraise()
+        for k, b in self._ldp_tabbtn.items():
+            b.config(bg=B["blue"] if k == key else B["bg"])
+        self._ldp_cur = key
+        if key == "rep":
+            self._ldp_report_refresh()
+
+    def _ldp_show_devices(self):
+        self._ldp_tab("dev")
+
+    def _ldp_show_pages(self):
+        self._ldp_tab("post")
+
+    # ----- Devices tab -----
+    def _ldp_build_devices(self, f, cfg):
+        B = self._B; btn, chk, spin, lab = self._ldp_btn, self._ldp_chk, self._ldp_spin, self._ldp_lab
+        r1 = tk.Frame(f, bg=B["panel"]); r1.pack(fill="x", padx=10, pady=(10, 2))
+        lab(r1, "LDPlayer Location").pack(side="left")
+        self._ldp_dir = tk.StringVar(value=cfg["ld_dir"])
+        tk.Entry(r1, textvariable=self._ldp_dir, bg=B["panel2"], fg=B["text"], relief="flat", font=("Segoe UI", 10),
+                 width=34, insertbackground="white").pack(side="left", padx=6, ipady=3)
+        btn(r1, "Browse", lambda: self._ldp_browse(self._ldp_dir)).pack(side="left")
+        r1 = tk.Frame(f, bg=B["panel"]); r1.pack(fill="x", padx=10, pady=2)
+        lab(r1, "Bob Prime folder").pack(side="left")
+        self._ldp_bob = tk.StringVar(value=cfg["bob_dir"])
+        tk.Entry(r1, textvariable=self._ldp_bob, bg=B["panel2"], fg=B["text"], relief="flat", font=("Segoe UI", 10),
+                 width=18, insertbackground="white").pack(side="left", padx=6, ipady=3)
+        btn(r1, "⬇ Import from Bob", self._ldp_import, bg=B["green"]).pack(side="left", padx=4)
+        btn(r1, "⟳ Load Devices", self._ldp_load_devices).pack(side="left", padx=4)
+        r2 = tk.Frame(f, bg=B["panel"]); r2.pack(fill="x", padx=10, pady=4)
+        self._ldp_v = {}
+        def iv(k, v):
+            self._ldp_v[k] = tk.IntVar(value=int(v)); return self._ldp_v[k]
+        def bv(k, v):
+            self._ldp_v[k] = tk.BooleanVar(value=bool(v)); return self._ldp_v[k]
+        lab(r2, "Number of running").pack(side="left"); spin(r2, iv("running", cfg["running"]), 1, 64).pack(side="left", padx=6)
+        lab(r2, "   Wait after Boot").pack(side="left"); spin(r2, iv("wait_boot", cfg["wait_boot"]), 0, 600).pack(side="left", padx=6)
+        chk(r2, "Between Start", bv("between_on", cfg["between_on"])).pack(side="left", padx=(12, 0))
+        spin(r2, iv("between", cfg["between"]), 0, 600).pack(side="left", padx=6)
+        lab(r2, "   Group").pack(side="left")
+        self._ldp_group = tk.StringVar(value="All Groups")
+        self._ldp_gcb = ttk.Combobox(r2, textvariable=self._ldp_group, state="readonly", width=22,
+                                     values=["All Groups"] + [g["name"] for g in cfg.get("groups", [])])
+        self._ldp_gcb.pack(side="left", padx=6)
+        self._ldp_gcb.bind("<<ComboboxSelected>>", lambda e: self._ldp_refresh())
+        mid = tk.Frame(f, bg=B["panel"]); mid.pack(fill="both", expand=True, padx=10, pady=(4, 10))
+        cols = [("ld", "LD"), ("nm", "Name"), ("uid", "UID"), ("em", "Email"), ("st", "Status"), ("pl", "Primary Location"),
+                ("cr", "Creation Date"), ("ip", "IP Location"), ("gr", "Group"), ("pg", "Pages"), ("run", "Running")]
+        self._ldp_tbl = LVTable(mid, cols, checkbox=True, select=True, font_size=10, row_scale=1.9,
+                                widths={"ld": 46, "nm": 150, "uid": 140, "em": 210, "st": 110, "pl": 150, "cr": 110,
+                                        "ip": 130, "gr": 140, "pg": 60, "run": 70},
+                                fixed=tuple(k for k, _ in cols), on_menu=self._ldp_dev_menu)
+        import tkinter.font as _tkf
+        side = tk.Frame(mid, bg=B["panel2"], width=_tkf.Font(family="Segoe UI", size=10).measure("Auto Advanced Config (540x960)") + 40)
+        side.pack(side="right", fill="y", padx=(8, 0)); side.pack_propagate(False)
+        self._ldp_tbl.pack(side="left", fill="both", expand=True)
+        tk.Label(side, text=" Emulator Setting", bg=B["panel2"], fg=B["text"], font=("Segoe UI", 11, "bold")).pack(anchor="w", pady=(8, 6))
+        def sc(text, k, default):
+            c = tk.Checkbutton(side, text=text, variable=bv(k, default), bg=B["panel2"], fg=B["text"], selectcolor=B["panel"],
+                               activebackground=B["panel2"], font=("Segoe UI", 10), anchor="w", highlightthickness=0, bd=0)
+            c.pack(fill="x", padx=8, pady=1); return c
+        sc("Check IP", "check_ip", cfg["check_ip"]); sc("Block IP (Pakistan)", "block_ip", cfg["block_ip"])
+        sc("Auto Advanced Config (540x960)", "adv", cfg["adv"])
+        rr = tk.Frame(side, bg=B["panel2"]); rr.pack(fill="x", padx=26)
+        tk.Label(rr, text="CPU", bg=B["panel2"], fg=B["muted"]).pack(side="left"); spin(rr, iv("cpu", cfg["cpu"]), 1, 8, 3).pack(side="left", padx=4)
+        tk.Label(rr, text="RAM", bg=B["panel2"], fg=B["muted"]).pack(side="left"); spin(rr, iv("ram", cfg["ram"]), 1024, 8192, 6).pack(side="left", padx=4)
+        sc("Arrange LDPlayer", "arrange", cfg["arrange"])
+        rr = tk.Frame(side, bg=B["panel2"]); rr.pack(fill="x", padx=26)
+        tk.Label(rr, text="per row", bg=B["panel2"], fg=B["muted"]).pack(side="left"); spin(rr, iv("perrow", cfg["perrow"]), 1, 20, 3).pack(side="left", padx=4)
+        rr = tk.Frame(side, bg=B["panel2"]); rr.pack(fill="x", padx=8, pady=3)
+        tk.Label(rr, text="Clear cache every", bg=B["panel2"], fg=B["text"]).pack(side="left")
+        spin(rr, iv("clear_cache_n", cfg["clear_cache_n"]), 0, 9999, 5).pack(side="left", padx=4)
+        tk.Label(rr, text="runs", bg=B["panel2"], fg=B["muted"]).pack(side="left")
+        sc("Close LDPlayer after its work", "close_after", cfg["close_after"])
+        sc("Close all emulators when stop", "close_all_stop", cfg["close_all_stop"])
+        tk.Frame(side, bg=B["panel2"], height=10).pack()
+        btn(side, "▦ Arrange now", lambda: threading.Thread(target=ld_arrange, daemon=True).start()).pack(fill="x", padx=8, pady=2)
+        btn(side, "✖ Close all LDPlayer", lambda: threading.Thread(target=lambda: LD._run(["quitall"]), daemon=True).start(),
+            bg=B["red"]).pack(fill="x", padx=8, pady=2)
+        self._ldp_foot = tk.Label(f, text="", bg=B["panel"], fg=B["muted"], font=("Segoe UI", 10), anchor="w")
+        self._ldp_foot.pack(fill="x", padx=12, pady=(0, 6))
+
+    def _ldp_browse(self, var):
+        d = filedialog.askdirectory(title="Folder")
         if d:
-            self.ldw_folder.set(d)
-            self._ldw_save()
+            var.set(d)
 
-    def _ldw_save(self):
-        s = load_settings()
-        s["ldw_folder"] = self.ldw_folder.get().strip()
-        s["ldw_page"] = self.ldw_page.get().strip()
-        s["ldw_action"] = self.ldw_action.get()
-        save_settings(s)
+    def _ldp_collect(self):
+        kw = {k: v.get() for k, v in self._ldp_v.items()}
+        kw["ld_dir"] = self._ldp_dir.get().strip(); kw["bob_dir"] = self._ldp_bob.get().strip()
+        a = {}
+        for k, vs in self._ldp_av.items():
+            a[k] = [v.get() for v in vs]
+        a["delay"] = [self._ldp_delay[0].get(), self._ldp_delay[1].get()]
+        a["loop"] = self._ldp_loop.get()
+        kw["active"] = a
+        kw["schedule_on"] = self._ldp_sched.get(); kw["post_when_run"] = self._ldp_pwr.get()
+        kw["active_on"] = self._ldp_act_on.get()
+        return kw
 
-    def _ldw_detect(self):
-        if not LD.find_console():
-            self.log_q.put(T("LDPlayer: ldconsole.exe not found. Set its path in Settings.",
-                             "LDPlayer: ldconsole.exe nahi mila. Settings me path dein."))
-            return
-        self._ldw_instances = LD.list_instances()
-        self.after(0, self._ldw_render)
-
-    def _ldw_render(self):
-        for w in self.ldw_check_frame.winfo_children():
-            w.destroy()
-        new = {}
-        for it in self._ldw_instances:
-            var = self._ldw_vars.get(it["index"], tk.IntVar(value=0))
-            new[it["index"]] = var
-            st = "running" if it["running"] else "stopped"
-            ttk.Checkbutton(self.ldw_check_frame, variable=var,
-                            text=f"[{it['index']}]  {it['title']}  ({st})").pack(anchor="w", pady=1)
-        self._ldw_vars = new
-        if not self._ldw_instances:
-            ttk.Label(self.ldw_check_frame, text=T("(no instances found)", "(koi instance nahi mila)")).pack(anchor="w")
-
-    def _ldw_all(self):
-        for v in self._ldw_vars.values():
-            v.set(1)
-
-    def _ldw_none(self):
-        for v in self._ldw_vars.values():
-            v.set(0)
-
-    def _ldw_indexes(self):
-        return sorted([i for i, v in self._ldw_vars.items() if v.get()])
-
-    def _ldw_start(self):
-        idxs = self._ldw_indexes()
-        if not idxs:
-            messagebox.showwarning("LDPlayer", T("Tick at least one LD player.",
-                                                 "Kam az kam aik LD player tick karein."))
-            return
-        self._ldw_save()
-        action = self.ldw_action.get()
-        folder = self.ldw_folder.get().strip()
-        caption = self.ldw_caption.get("1.0", tk.END).strip()
-        page = self.ldw_page.get().strip()
-        if action != "active" and not folder:
-            messagebox.showwarning("LDPlayer", T("Choose a videos folder.", "Videos folder chunein."))
-            return
-        limit = self._iv(self.ldw_threads.get()) or 1
-        self.ld_stop.clear()
-        self.log_q.put(f"=== LD WORKING START: {len(idxs)} players, {action} ===")
-        mgr = threading.Thread(target=self._ldw_pool, args=(idxs, action, folder, caption, page, limit), daemon=True)
-        mgr.start(); self.workers.append(mgr)
-
-    def _ldw_pool(self, idxs, action, folder, caption, page, limit):
-        log = lambda m: self.log_q.put(m)
-        active, pending = [], list(idxs)
-        while (pending or active) and not self.ld_stop.is_set():
-            active = [t for t in active if t.is_alive()]
-            while pending and len(active) < limit and not self.ld_stop.is_set():
-                idx = pending.pop(0)
-                t = threading.Thread(target=self._ldw_run_one, args=(idx, action, folder, caption, page), daemon=True)
-                t.start(); active.append(t); self.workers.append(t)
-                log(f"LD[{idx}] started (running {len(active)}, queued {len(pending)})")
-            time.sleep(2)
-        log("=== LD WORKING finished ===")
-
-    def _ldw_run_one(self, idx, action, folder, caption, page):
-        log = lambda m: self.log_q.put(m)
-        page = f"LD:{idx}"
+    def _ldp_save_all(self, quiet=False):
         try:
-            LD.launch(idx); time.sleep(3)
-            if action == "active":
-                LD.fb_active(idx, load_active_settings() or {}, log=log)
-                return
-            files = list_media_in_folder(folder, action if action == "photo" else "video")
-            seen, todo = set(), []
-            for p in files:
-                h = file_hash(p)
-                if is_uploaded(page, h) or h in seen:
-                    continue
-                seen.add(h); todo.append((p, h))
-            if not todo:
-                log(f"LD[{idx}] no new file.")
-                return
-            for i, (p, h) in enumerate(todo, 1):
-                if self.ld_stop.is_set():
-                    break
-                log(f"LD[{idx}] {i}/{len(todo)}: {os.path.basename(p)}")
-                ok = LD.fb_post(idx, p, action, caption, log=log, page=page)
-                if ok:
-                    mark_uploaded(page, h)
-                    add_page_history(page, p, "success", "")
-                else:
-                    add_page_history(page, p, "fail", "not confirmed")
-                if i < len(todo):
-                    time.sleep(random.randint(30, 60))
-            log(f"LD[{idx}] done.")
+            ld_save_cfg(**self._ldp_collect())
+            if not quiet:
+                self.log_q.put(T("[LDPlayer] Settings saved.", "[LDPlayer] Settings save."))
         except Exception as e:
-            log(f"LD[{idx}] error: {e}")
+            self.log_q.put(f"[LDPlayer] save: {e}")
+
+    def _ldp_import(self):
+        d = self._ldp_bob.get().strip()
+        def work():
+            try:
+                n = bob_import(d, lambda m: self.log_q.put(m))
+                def fin():
+                    c = ld_cfg()
+                    self._ldp_dir.set(c["ld_dir"])
+                    for k, v in self._ldp_v.items():
+                        if k in c:
+                            try:
+                                v.set(c[k])
+                            except Exception:
+                                pass
+                    self._ldp_gcb["values"] = ["All Groups"] + [g["name"] for g in c.get("groups", [])]
+                    self._ldp_refresh(); self._ldp_post_refresh()
+                    messagebox.showinfo("Bob Prime", T(f"Imported {n[0]} IDs, {n[1]} pages, {n[2]} groups.",
+                                                       f"{n[0]} IDs, {n[1]} pages, {n[2]} groups import ho gaye."))
+                self.after(0, fin)
+            except Exception as e:
+                self.after(0, lambda m=str(e): messagebox.showerror("Bob Prime", m))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _ldp_load_devices(self):
+        def work():
+            self._ldp_save_all(quiet=True)
+            inst = LD.list_instances()
+            d = ld_accounts()
+            for it in inst:
+                a = d.setdefault(str(it["index"]), {"index": it["index"]})
+                a["ld_name"] = it["title"]
+            ld_save_accounts(d)
+            self._ldp_live = {it["index"]: it["running"] for it in inst}
+            self.log_q.put(T(f"[LDPlayer] {len(inst)} LDPlayer found.", f"[LDPlayer] {len(inst)} LDPlayer mile."))
+            self.after(0, self._ldp_refresh)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _ldp_group_ids(self):
+        g = self._ldp_group.get()
+        if not g or g == "All Groups":
+            return None
+        for x in ld_cfg().get("groups", []):
+            if x["name"] == g:
+                return set(x.get("ids") or [])
+        return None
+
+    def _ldp_refresh(self):
+        try:
+            accs = ld_accounts()
+        except Exception:
+            return
+        pages = ld_pages()
+        pc = {}
+        for p in pages:
+            pc[p.get("ld")] = pc.get(p.get("ld"), 0) + 1
+        gid = self._ldp_group_ids()
+        q = (self._ldp_find.get() or "").strip().lower()
+        live = getattr(self, "_ldp_live", {})
+        gname = {}
+        for g in ld_cfg().get("groups", []):
+            for i in g.get("ids") or []:
+                gname.setdefault(i, g["name"])
+        rows = []
+        for k in sorted(accs, key=lambda x: int(x)):
+            a = accs[k]; i = int(k)
+            if gid is not None and i not in gid:
+                continue
+            vals = [i, a.get("name", ""), a.get("uid", ""), a.get("email", ""), a.get("status", "") or "-",
+                    a.get("primary_loc", ""), a.get("created", ""), a.get("ip_loc", ""), a.get("group") or gname.get(i, ""),
+                    pc.get(i, 0) or "", "▶" if live.get(i) or i in (self._ldp_runner.running if self._ldp_runner else {}) else ""]
+            if q and q not in " ".join(str(x).lower() for x in vals):
+                continue
+            st = str(a.get("status", "")).lower()
+            tag = "fail" if any(w in st for w in ("checkpoint", "suspend", "die", "lock", "disabled")) else "ok"
+            rows.append((k, vals, tag))
+        self._ldp_tbl.set_rows(rows)
+        n_bad = sum(1 for r in rows if r[2] == "fail")
+        self._ldp_foot.config(text=f"  Total: {len(rows)}     Selected: {len(self._ldp_tbl.checked)}     "
+                                   f"Checkpoint/Suspended: {n_bad}     Pages: {len(pages)}")
+
+    def _ldp_ticked(self):
+        return sorted(int(k) for k in (self._ldp_tbl.checked or self._ldp_tbl.selected))
+
+    def _ldp_dev_menu(self, row, e):
+        k = row[0]
+        if k not in self._ldp_tbl.selected and k not in self._ldp_tbl.checked:
+            self._ldp_tbl._sel_set([k])
+        here = set(self._ldp_tbl.selected) | {k}
+        idxs = sorted(int(x) for x in here)
+        a = ld_accounts().get(str(k), {})
+        m = tk.Menu(self, tearoff=0, font=("Segoe UI", 10))
+        m.add_command(label="📱  Open LDPlayer", command=lambda: [threading.Thread(target=LD.launch, args=(i,), daemon=True).start() for i in idxs])
+        m.add_command(label="✖  Close LDPlayer", command=lambda: [threading.Thread(target=LD.quit, args=(i,), daemon=True).start() for i in idxs])
+        m.add_command(label="⟳  Restart", command=lambda: [threading.Thread(target=lambda i=i: LD._run(["reboot", "--index", str(i)]), daemon=True).start() for i in idxs])
+        m.add_separator()
+        m.add_command(label="✔  Select", command=lambda: (self._ldp_tbl.checked.update(str(i) for i in idxs), self._ldp_refresh()))
+        m.add_command(label="☐  Unselect", command=lambda: ([self._ldp_tbl.checked.discard(str(i)) for i in idxs], self._ldp_refresh()))
+        gm = tk.Menu(m, tearoff=0)
+        for g in ld_cfg().get("groups", []):
+            gm.add_command(label=g["name"], command=lambda g=g: (self._ldp_tbl.checked.update(str(i) for i in g.get("ids") or []),
+                                                               self._ldp_refresh()))
+        m.add_cascade(label="⧉  Select group", menu=gm)
+        sm = tk.Menu(m, tearoff=0)
+        for nm_, test in (("Checkpoint / Suspended", lambda s: any(w in s for w in ("checkpoint", "suspend"))),
+                          ("Live / Good", lambda s: s in ("", "live", "good", "-")), ):
+            sm.add_command(label=nm_, command=lambda t=test: (self._ldp_tbl.checked.update(
+                kk for kk, aa in ld_accounts().items() if t(str(aa.get("status", "")).lower())), self._ldp_refresh()))
+        m.add_cascade(label="✔✔  Multiple select", menu=sm)
+        m.add_separator()
+        m.add_command(label="▶  Run Active now", command=lambda: self._ldp_start([(i, [("active", None)]) for i in idxs]))
+        m.add_command(label="🎬  Run its pages' posts now", command=lambda: self._ldp_start(
+            [(i, [("post", p) for p in ld_pages() if p.get("ld") == i and p.get("reel_dir")]) for i in idxs]))
+        cm = tk.Menu(m, tearoff=0)
+        for lbl, key in (("UID", "uid"), ("Email", "email"), ("Password", "password"), ("2FA", "twofa")):
+            cm.add_command(label=lbl, command=lambda key=key: (self.clipboard_clear(), self.clipboard_append(
+                "\n".join(str(ld_accounts().get(str(i), {}).get(key, "")) for i in idxs))))
+        cm.add_command(label="Full info", command=lambda: (self.clipboard_clear(), self.clipboard_append("\n".join(
+            "|".join(str(ld_accounts().get(str(i), {}).get(x, "")) for x in ("uid", "email", "password", "twofa", "name"))
+            for i in idxs))))
+        m.add_cascade(label="📋  Copy info", menu=cm)
+        m.add_command(label="✏  Edit", command=lambda: self._ldp_edit_acc(int(k)))
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+
+    def _ldp_edit_acc(self, idx):
+        a = ld_accounts().get(str(idx), {})
+        w = tk.Toplevel(self); w.title(f"LD {idx}"); w.configure(bg=self._B["panel"]); w.transient(self)
+        ents = {}
+        for r, (k, t) in enumerate((("name", "Name"), ("uid", "UID"), ("email", "Email"), ("password", "Password"),
+                                    ("twofa", "2FA"), ("status", "Status"), ("group", "Group"))):
+            tk.Label(w, text=t, bg=self._B["panel"], fg=self._B["text"], font=("Segoe UI", 10)).grid(row=r, column=0, sticky="w", padx=10, pady=3)
+            v = tk.StringVar(value=a.get(k, "")); ents[k] = v
+            tk.Entry(w, textvariable=v, width=40, bg=self._B["panel2"], fg="white", insertbackground="white",
+                     relief="flat").grid(row=r, column=1, padx=10, pady=3, ipady=3)
+        def save():
+            ld_update_acc(idx, **{k: v.get().strip() for k, v in ents.items()})
+            w.destroy(); self._ldp_refresh()
+        self._ldp_btn(w, "Save", save).grid(row=9, column=1, sticky="e", padx=10, pady=8)
+
+    # ----- Active tab -----
+    def _ldp_build_active(self, f, cfg):
+        B = self._B; chk, spin, lab, btn = self._ldp_chk, self._ldp_spin, self._ldp_lab, self._ldp_btn
+        a = cfg["active"]
+        box = tk.Frame(f, bg=B["panel"]); box.pack(fill="both", expand=True, padx=16, pady=12)
+        self._ldp_av = {}
+        def row(r, key, title, kind, unit=""):
+            v = a.get(key) or [False, 1, 1]
+            on = tk.BooleanVar(value=bool(v[0])); vs = [on]
+            chk(box, title, on).grid(row=r, column=0, sticky="w", pady=3)
+            n1 = tk.IntVar(value=int(v[1] if len(v) > 1 else 1)); vs.append(n1)
+            spin(box, n1, 0, 999).grid(row=r, column=1, padx=6)
+            if kind == "range":
+                lab(box, "To").grid(row=r, column=2)
+                n2 = tk.IntVar(value=int(v[2] if len(v) > 2 else v[1])); vs.append(n2)
+                spin(box, n2, 0, 999).grid(row=r, column=3, padx=6)
+                lab(box, unit or "Minutes", fg=B["muted"]).grid(row=r, column=4, sticky="w")
+            self._ldp_av[key] = vs
+        row(0, "notif", "Check Notification", "num")
+        row(1, "feed", "Scroll New Feed", "range")
+        row(2, "stories", "Check Stories", "range")
+        row(3, "videos", "Scroll Videos", "range")
+        row(4, "reels", "Scroll Reels", "range")
+        row(5, "confirm", "Confirm Friends", "num")
+        row(6, "add", "Add Friends", "num")
+        row(7, "react", "Reaction on Post", "num")
+        lab(box, "Delay between tasks (sec)").grid(row=8, column=0, sticky="w", pady=(10, 3))
+        self._ldp_delay = [tk.IntVar(value=a["delay"][0]), tk.IntVar(value=a["delay"][1])]
+        spin(box, self._ldp_delay[0], 0, 999).grid(row=8, column=1, padx=6, pady=(10, 3))
+        lab(box, "To").grid(row=8, column=2, pady=(10, 3))
+        spin(box, self._ldp_delay[1], 0, 999).grid(row=8, column=3, padx=6, pady=(10, 3))
+        lab(box, "Number of Active Loop").grid(row=9, column=0, sticky="w", pady=3)
+        self._ldp_loop = tk.IntVar(value=a.get("loop", 1))
+        spin(box, self._ldp_loop, 1, 99).grid(row=9, column=1, padx=6)
+        self._ldp_act_on = tk.BooleanVar(value=cfg.get("active_on", True))
+        chk(box, "Enable Active when ▶ Play (ticked LDs in Devices)", self._ldp_act_on).grid(row=10, column=0, columnspan=4, sticky="w", pady=(14, 3))
+        btn(box, "▶ Run Active on ticked LDs now", lambda: self._ldp_start([(i, [("active", None)]) for i in self._ldp_ticked()]),
+            bg=B["green"]).grid(row=11, column=0, columnspan=3, sticky="w", pady=8)
+        lab(box, T("Check-in with photo, story and primary location — next update.",
+                   "Check-in photo ke saath, story aur primary location — agle update mein."), fg=B["muted"]).grid(
+            row=12, column=0, columnspan=5, sticky="w", pady=(16, 0))
+
+    # ----- Auto Post tab (Post Table) -----
+    def _ldp_build_post(self, f, cfg):
+        B = self._B; chk, spin, lab, btn = self._ldp_chk, self._ldp_spin, self._ldp_lab, self._ldp_btn
+        top = tk.Frame(f, bg=B["panel"]); top.pack(fill="x", padx=10, pady=(10, 4))
+        self._ldp_sched = tk.BooleanVar(value=cfg.get("schedule_on", False))
+        self._ldp_pwr = tk.BooleanVar(value=cfg.get("post_when_run", False))
+        chk(top, "Enable Schedule Post", self._ldp_sched).pack(side="left")
+        chk(top, "Enable Post When Run (▶)", self._ldp_pwr).pack(side="left", padx=12)
+        btn(top, "▶ Post ticked pages now", lambda: self._ldp_post_now(self._ldp_post_ticked()), bg=B["green"]).pack(side="right")
+        self._ldp_pfoot = lab(top, "", fg=B["muted"]); self._ldp_pfoot.pack(side="right", padx=12)
+        cols = [("ld", "LD"), ("pg", "Page Name"), ("st", "Status"), ("tm", "Time"), ("fl", "Reels Folder"), ("fc", "Files"),
+                ("pn", "Posts"), ("wt", "Wait"), ("dl", "Delete"), ("dy", "Days"), ("en", "Enabled"), ("last", "Last post")]
+        self._ldp_ptbl = LVTable(f, cols, checkbox=True, select=True, font_size=10, row_scale=1.9,
+                                 widths={"ld": 46, "pg": 170, "st": 70, "tm": 110, "fl": 260, "fc": 60, "pn": 56, "wt": 56,
+                                         "dl": 60, "dy": 120, "en": 70, "last": 150},
+                                 fixed=tuple(k for k, _ in cols), on_menu=self._ldp_post_menu,
+                                 on_double=lambda row: self._ldp_edit_page(row[0]))
+        self._ldp_ptbl.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self._ldp_post_refresh()
+
+    def _ldp_post_ticked(self):
+        keys = set(self._ldp_ptbl.checked) or set(self._ldp_ptbl.selected)
+        return [p for p in ld_pages() if p.get("id") in keys]
+
+    def _ldp_post_refresh(self):
+        pages = ld_pages()
+        hist = {}
+        try:
+            for p_name, lst in (_load(PAGE_HISTORY_FILE, {}) or {}).items():
+                ok = [x for x in lst if x.get("status") == "success"]
+                if ok:
+                    hist[p_name] = ok[-1].get("time", "")
+        except Exception:
+            pass
+        rows = []
+        dn = "MTWTFSS"
+        for p in sorted(pages, key=lambda x: (x.get("ld", 0), x.get("name", ""))):
+            files = len(_ld_video_files(p.get("reel_dir", ""))) if p.get("reel_dir") else 0
+            days = "".join(dn[i] if d else "·" for i, d in enumerate(p.get("days") or [True] * 7))
+            vals = [p.get("ld"), p.get("name", ""), p.get("status", ""), ", ".join(s["time"] for s in p.get("slots", [])),
+                    p.get("reel_dir", "") or "—", files, p.get("post_num", 1), p.get("upload_wait", 30),
+                    "✔" if p.get("delete") else "", days, "✔" if p.get("enabled") else "", hist.get(p.get("name"), "")]
+            tag = "mon" if p.get("enabled") else ("issue" if not p.get("reel_dir") else "ok")
+            rows.append((p["id"], vals, tag))
+        self._ldp_ptbl.set_rows(rows)
+        self._ldp_pfoot.config(text=f"Total: {len(pages)}   Enabled: {sum(1 for p in pages if p.get('enabled'))}   "
+                                    f"No folder: {sum(1 for p in pages if not p.get('reel_dir'))}")
+
+    def _ldp_set_pages(self, ids, **kw):
+        lst = ld_pages()
+        for p in lst:
+            if p.get("id") in ids:
+                p.update(kw)
+        ld_save_pages(lst); self._ldp_post_refresh()
+
+    def _ldp_post_menu(self, row, e):
+        k = row[0]
+        if k not in self._ldp_ptbl.selected and k not in self._ldp_ptbl.checked:
+            self._ldp_ptbl._sel_set([k])
+        ids = set(self._ldp_ptbl.selected) | {k}
+        sel = [p for p in ld_pages() if p.get("id") in ids]
+        m = tk.Menu(self, tearoff=0, font=("Segoe UI", 10))
+        m.add_command(label="▶  Run post now", command=lambda: self._ldp_post_now(sel))
+        m.add_command(label="✏  Edit page", command=lambda: self._ldp_edit_page(k))
+        m.add_separator()
+        m.add_command(label="✔  Select", command=lambda: (self._ldp_ptbl.checked.update(ids), self._ldp_ptbl._draw()))
+        m.add_command(label="☐  Unselect", command=lambda: ([self._ldp_ptbl.checked.discard(x) for x in ids], self._ldp_ptbl._draw()))
+        m.add_command(label="🟢  Enable post", command=lambda: self._ldp_set_pages(ids, enabled=True))
+        m.add_command(label="⚪  Disable post", command=lambda: self._ldp_set_pages(ids, enabled=False))
+        m.add_separator()
+        m.add_command(label="📂  Open folder", command=lambda: [os.startfile(p["reel_dir"]) for p in sel
+                                                                if p.get("reel_dir") and os.path.isdir(p["reel_dir"])])
+        def pick():
+            d = filedialog.askdirectory(title="Reels folder")
+            if d:
+                self._ldp_set_pages(ids, reel_dir=d)
+        m.add_command(label="📁  Select folder…", command=pick)
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+
+    def _ldp_edit_page(self, pid):
+        p = next((x for x in ld_pages() if x.get("id") == pid), None)
+        if not p:
+            return
+        B = self._B
+        w = tk.Toplevel(self); w.title(f"Page Setup — {p.get('name')}"); w.configure(bg=B["panel"]); w.transient(self)
+        v = {}
+        def ent(r, key, title, val, width=44):
+            tk.Label(w, text=title, bg=B["panel"], fg=B["text"], font=("Segoe UI", 10)).grid(row=r, column=0, sticky="w", padx=10, pady=3)
+            v[key] = tk.StringVar(value=str(val)); tk.Entry(w, textvariable=v[key], width=width, bg=B["panel2"], fg="white",
+                                                            insertbackground="white", relief="flat").grid(row=r, column=1, sticky="w", padx=10, pady=3, ipady=3)
+        ent(0, "name", "Page Name", p.get("name", ""))
+        ent(1, "uid", "Page ID", p.get("uid", ""))
+        ent(2, "reel_dir", "Reels folder", p.get("reel_dir", ""))
+        self._ldp_btn(w, "…", lambda: v["reel_dir"].set(filedialog.askdirectory() or v["reel_dir"].get())).grid(row=2, column=2)
+        ent(3, "times", "Times (HH:MM, comma)", ", ".join(s["time"] for s in p.get("slots", [])))
+        ent(4, "post_num", "Posts per time", p.get("post_num", 1), 8)
+        ent(5, "upload_wait", "Wait after upload (s)", p.get("upload_wait", 30), 8)
+        ent(6, "caption", "Caption {a|b}", p.get("caption", ""))
+        ent(7, "hashtag", "Hashtags", p.get("hashtag", ""))
+        bv = {k: tk.BooleanVar(value=bool(p.get(k))) for k in ("caption_file", "delete", "enabled")}
+        rr = tk.Frame(w, bg=B["panel"]); rr.grid(row=8, column=0, columnspan=3, sticky="w", padx=6)
+        for k, t in (("caption_file", "Caption from file"), ("delete", "Delete after post"), ("enabled", "Enable post")):
+            self._ldp_chk(rr, t, bv[k]).pack(side="left", padx=4)
+        dv = [tk.BooleanVar(value=d) for d in (p.get("days") or [True] * 7)]
+        rr = tk.Frame(w, bg=B["panel"]); rr.grid(row=9, column=0, columnspan=3, sticky="w", padx=6)
+        for i, t in enumerate(("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")):
+            self._ldp_chk(rr, t, dv[i]).pack(side="left")
+        def save():
+            import re as _re
+            times = [t.strip() for t in v["times"].get().replace(";", ",").split(",") if _re.fullmatch(r"\d{1,2}:\d{2}", t.strip())]
+            lst = ld_pages()
+            for x in lst:
+                if x.get("id") == pid:
+                    x.update(name=v["name"].get().strip(), uid=v["uid"].get().strip(), reel_dir=v["reel_dir"].get().strip(),
+                             slots=[{"time": f"{int(t.split(':')[0]):02d}:{t.split(':')[1]}", "kinds": ["reel"]} for t in times],
+                             post_num=int(v["post_num"].get() or 1), upload_wait=int(v["upload_wait"].get() or 30),
+                             caption=v["caption"].get(), hashtag=v["hashtag"].get(),
+                             days=[d.get() for d in dv], **{k: b.get() for k, b in bv.items()})
+            ld_save_pages(lst); w.destroy(); self._ldp_post_refresh()
+        self._ldp_btn(w, "💾 Save", save).grid(row=10, column=1, sticky="e", padx=10, pady=10)
+
+    def _ldp_post_now(self, pages):
+        by = {}
+        for p in pages:
+            if p.get("reel_dir"):
+                by.setdefault(int(p["ld"]), []).append(("post", p))
+        if not by:
+            messagebox.showwarning("LDPlayer", T("Tick pages that have a Reels folder.", "Reels folder wale pages tick karein."))
+            return
+        self._ldp_start(sorted(by.items()))
+
+    # ----- Report tab (Bob ke Logs jaisa) -----
+    def _ldp_build_report(self, f):
+        cols = [("no", "No."), ("t", "Timestamp"), ("ld", "LD"), ("acc", "Account/Page"), ("ip", "IP Location"),
+                ("act", "Activity"), ("st", "Status"), ("err", "Error"), ("posted", "Posted"), ("files", "Files")]
+        bar = tk.Frame(f, bg=self._B["panel"]); bar.pack(fill="x", padx=10, pady=(10, 4))
+        self._ldp_btn(bar, "⟳", self._ldp_report_refresh).pack(side="left")
+        self._ldp_btn(bar, "🗑 Clear", lambda: (_save(LD_REPORT_FILE, []), self._ldp_report_refresh()), bg=self._B["red"]).pack(side="left", padx=6)
+        self._ldp_rtbl = LVTable(f, cols, checkbox=False, font_size=10, row_scale=1.9,
+                                 widths={"no": 50, "t": 170, "ld": 50, "acc": 180, "ip": 140, "act": 110, "st": 70, "err": 330,
+                                         "posted": 70, "files": 60}, fixed=tuple(k for k, _ in cols))
+        self._ldp_rtbl.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+
+    def _ldp_report_refresh(self):
+        r = list(reversed(_load(LD_REPORT_FILE, []) or []))[:1500]
+        rows = []
+        for i, x in enumerate(r, 1):
+            tag = "mon" if x.get("status") == "OK" else ("fail" if x.get("error") else "ok")
+            rows.append((f"r{i}", [i, x.get("time", ""), x.get("ld", ""), x.get("account", ""), x.get("ip", ""),
+                                   x.get("activity", ""), x.get("status", ""), x.get("error", ""), x.get("posted", ""),
+                                   x.get("files", "")], tag))
+        self._ldp_rtbl.set_rows(rows)
+
+    # ----- run control -----
+    def _ldp_play_click(self):
+        self._ldp_save_all(quiet=True)
+        cfg = ld_cfg()
+        jobs = {}
+        if cfg.get("post_when_run"):
+            for p in ld_pages():
+                if p.get("enabled") and p.get("reel_dir"):
+                    jobs.setdefault(int(p["ld"]), []).append(("post", p))
+        if cfg.get("active_on"):
+            for i in self._ldp_ticked():
+                jobs.setdefault(i, []).append(("active", None))
+        if not jobs:
+            messagebox.showwarning("LDPlayer", T("Nothing to run: tick LDs in Devices (Active) or turn on 'Post When Run'.",
+                                                 "Kuch nahi: Devices mein LD tick karein (Active) ya 'Post When Run' on karein."))
+            return
+        self._ldp_start(sorted(jobs.items()))
+
+    def _ldp_start(self, jobs):
+        jobs = [(i, t) for i, t in jobs if t]
+        if not jobs:
+            return
+        if not ld_available():
+            messagebox.showerror("LDPlayer", T("ldconsole.exe not found — set LDPlayer Location.", "ldconsole.exe nahi mila — LDPlayer Location dein."))
+            return
+        if self._ldp_runner and any(t.is_alive() for t in getattr(self, "_ldp_threads", [])):
+            # chalte kaam ke baad karo
+            self._ldp_queue = getattr(self, "_ldp_queue", []) + jobs
+            self.log_q.put(T(f"[LDPlayer] Queued {len(jobs)} LD job(s).", f"[LDPlayer] {len(jobs)} LD kaam qatar mein."))
+            return
+        self._ldp_save_all(quiet=True)
+        self.stop_flag.clear()
+        self._ldp_runner = LDRunner(self, lambda m: self.log_q.put(m))
+        t = threading.Thread(target=self._ldp_runner.run, args=(jobs,), daemon=True)
+        t.start(); self._ldp_threads = [t]
+        self._ldp_play.config(bg=self._B["green"])
+        self._ldp_tick()
+
+    def _ldp_stop(self):
+        if self._ldp_runner:
+            self._ldp_runner.stop.set()
+        self._ldp_queue = []
+        self.log_q.put(T("[LDPlayer] Stopping…", "[LDPlayer] Ruk raha hai…"))
+
+    def _ldp_done(self):
+        q = getattr(self, "_ldp_queue", [])
+        self._ldp_play.config(bg=self._B["blue"])
+        self._ldp_report_refresh(); self._ldp_post_refresh(); self._ldp_refresh()
+        if q and not (self._ldp_runner and self._ldp_runner.stop.is_set()):
+            self._ldp_queue = []
+            self._ldp_runner = None
+            self._ldp_start(q)
+
+    def _ldp_tick(self):
+        r = self._ldp_runner
+        if r and r.started and any(t.is_alive() for t in getattr(self, "_ldp_threads", [])):
+            s = int(time.time() - r.started)
+            self._ldp_timer.config(text=f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}")
+            self.after(1000, self._ldp_tick)
+
+    def _ldp_running_refresh(self):
+        r = self._ldp_runner
+        if not r:
+            return
+        acc = ld_accounts()
+        rows = [(str(i), [n, i, acc.get(str(i), {}).get("name", ""), act], "ok") for n, (i, act) in enumerate(sorted(r.running.items()), 1)]
+        self._ldp_run_tbl.set_rows(rows)
+        if getattr(self, "_ldp_cur", "") == "rep":
+            self._ldp_report_refresh()
+
+    def _ldp_sched_tick(self):
+        """Har minute: 'Enable Schedule Post' on ho to jin pages ka waqt aa gaya unhein chalao."""
+        try:
+            cfg = ld_cfg()
+            if cfg.get("schedule_on"):
+                import datetime as _dt
+                now = _dt.datetime.now()
+                hm = now.strftime("%H:%M"); day = now.weekday(); dkey = now.strftime("%Y-%m-%d")
+                due = {}
+                for p in ld_pages():
+                    if not (p.get("enabled") and p.get("reel_dir")) or not (p.get("days") or [True] * 7)[day]:
+                        continue
+                    for s_ in p.get("slots", []):
+                        k = (dkey, p["id"], s_["time"])
+                        if s_["time"] == hm and k not in self._ldp_sched_done:
+                            self._ldp_sched_done.add(k)
+                            due.setdefault(int(p["ld"]), []).append(("post", p))
+                if due:
+                    self.log_q.put(T(f"[LDPlayer] Schedule {hm}: {len(due)} LD", f"[LDPlayer] Schedule {hm}: {len(due)} LD"))
+                    self._ldp_start(sorted(due.items()))
+        except Exception as e:
+            self.log_q.put(f"[LDPlayer] schedule: {e}")
+        self.after(30000, self._ldp_sched_tick)
+
 
     # ---------- Schedule page ----------
     # ---------- SCHEDULE (har page ka apna time, 7 din ek saath) ----------
