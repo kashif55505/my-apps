@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.64"
+VERSION = "1.65"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -483,6 +483,16 @@ class Engine:
             urls = (im.get("imageURL") or {}).get("urlList") or []
             if urls:
                 imgs.append(urls)
+        if not imgs:                                     # TikTok ne web data nahi diya: Chrome se page parho
+            try:
+                item = self._browser_video(page, "", mode="item")
+                data = item
+                for im in (item.get("imagePost") or {}).get("images") or []:
+                    urls = (im.get("imageURL") or {}).get("urlList") or []
+                    if urls:
+                        imgs.append(urls)
+            except Exception as e:
+                self.log(f"   ✗ Photo post via Chrome: {str(e)[:120]}")
         if not imgs:
             raise RuntimeError("Photo post: no images found")
         cap = caption_of(info) or ((data or {}).get("desc") or "").strip()
@@ -899,7 +909,7 @@ class Engine:
         raise RuntimeError(f"Chrome/Edge could not start: {str(err)[:120]}")
 
     # ---- TikTok video browser ke zariye (jab yt-dlp ko 403 / IP block mile)
-    def _browser_video(self, url, outdir, timeout=180):
+    def _browser_video(self, url, outdir, timeout=180, mode="video"):
         """Ek hi browser-thread saari videos sambhalta hai (Playwright ek thread ka hota hai)."""
         if getattr(self, "_bv_block_until", 0) > time.time():
             raise RuntimeError("Chrome way paused after a TikTok puzzle — will try again later")
@@ -908,7 +918,7 @@ class Engine:
                 self._bv_q = queue.Queue()
                 self._bv_thread = threading.Thread(target=self._bv_loop, daemon=True)
                 self._bv_thread.start()
-        box = {"ev": threading.Event()}
+        box = {"ev": threading.Event(), "mode": mode}
         self._bv_q.put((url, outdir, box))
         t0 = time.time()
         while not box["ev"].wait(1):
@@ -954,7 +964,7 @@ class Engine:
                         continue
                     idle = 0
                     try:
-                        box["info"] = self._bv_one(ctx, page, url, outdir, show)
+                        box["info"] = self._bv_one(ctx, page, url, outdir, show, box.get("mode", "video"))
                     except Exception as e:
                         box["err"] = f"Chrome way failed too: {str(e)[:150]}"
                     box["ev"].set()
@@ -974,7 +984,7 @@ class Engine:
                 except Exception:
                     pass
 
-    def _bv_one(self, ctx, page, url, outdir, show):
+    def _bv_one(self, ctx, page, url, outdir, show, mode="video"):
         seen = []
         def on_resp(r):
             try:
@@ -1011,6 +1021,10 @@ class Engine:
                     raise RuntimeError(f"TikTok says status {d.get('statusCode')} ({d.get('statusMsg') or 'not available'})")
             except (KeyError, ValueError, TypeError):
                 item = {}
+        if mode == "item":
+            if not item:
+                raise RuntimeError("TikTok page gave no data")
+            return item
         v = item.get("video") or {}
         cap = {"1080p": 1080, "720p": 720, "480p": 480}.get(str(self.store.settings.get("quality") or "1080p").lower(),
                                                                4320)
@@ -1489,6 +1503,12 @@ class Engine:
                 except DownloadCancelled:
                     raise
                 except Exception as e:
+                    if ("Log in for access" in str(e) or "not be comfortable" in str(e)) and \
+                            not vopts.get("_login") and os.path.exists(self.TT_COOKIES):
+                        lg = dict(fast)                      # 18+/sensitive post: TikTok Login wali cookies se
+                        lg.update({"_login": True, "_v": "login", "cookiefile": self.TT_COOKIES})
+                        variants.append(lg)
+                        continue
                     tt403 = "tiktok" in entry["url"].lower() and ("403" in str(e) or "Forbidden" in str(e))
                     blocked = "IP address is blocked" in str(e) or "status code 10204" in str(e)
                     if tt403 and vi < len(variants) - 1:
@@ -1586,7 +1606,7 @@ class Engine:
             spd = mb / dl_secs if dl_secs > 0 else 0
             try:
                 info_part = f"info {info_secs:.0f}s + " if not info.get("_browser") else "via Chrome, "
-                if vopts.get("_v") and not info.get("_browser"):
+                if vopts.get("_v") and vopts["_v"] != "login" and not info.get("_browser"):
                     self._best_v = getattr(self, "_best_v", {})
                     self._best_v[site] = vopts["_v"]
                     if vopts["_v"] != "fast":
