@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.63"
+VERSION = "1.64"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -1290,10 +1290,13 @@ class Engine:
         names = {"profile": "TikTok profile", "browser": "your Chrome/Edge", "tikwm": "TikWM (backup)",
                  "secuid": "creator ID"}
         order = ["profile", "browser", "secuid", "tikwm"]     # TikWM aksar band: sab se aakhir mein
-        pref = src.get("list_via") or self.store.settings.get("last_list_via")   # naya creator: jo abhi chala
-        if pref in order:
-            order.remove(pref)
-            order.insert(0, pref)
+        prefs = [src.get("list_via")]
+        if time.time() - float(self.store.settings.get("last_list_at") or 0) < 1800:
+            prefs.insert(0, self.store.settings.get("last_list_via"))   # abhi abhi jo chala, wahi sab se pehle
+        for pref in reversed([p for p in prefs if p]):
+            if pref in order:
+                order.remove(pref)
+                order.insert(0, pref)
         last = None
         for w in order:
             self.set_status(src, f"Fetching list via {names[w]}...")
@@ -1301,10 +1304,10 @@ class Engine:
                 it = ways[w]()
                 if w != "profile":
                     self.log(f"   ✓ Got the video list via {names[w]}.")
-                if src.get("list_via") != w or self.store.settings.get("last_list_via") != w:
-                    src["list_via"] = w
-                    self.store.settings["last_list_via"] = w
-                    self.store.save()
+                src["list_via"] = w
+                self.store.settings["last_list_via"] = w
+                self.store.settings["last_list_at"] = time.time()
+                self.store.save()
                 return it
             except Exception as e:
                 last = e
