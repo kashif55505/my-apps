@@ -4001,6 +4001,230 @@ class LD:
             log(f"LD[{index}] reel error: {e}")
             return False
 
+    # ================= Bob Prime jaisa reel flow (14-Dec-2026 dekh kar banaya) =================
+    REEL_ALBUM = "DKVIDEO"
+
+    @staticmethod
+    def has_pkg(index, pkg):
+        out = LD.adb(index, f"shell pm list packages {pkg}", timeout=20) or ""
+        return ("package:" + pkg) in out
+
+    @staticmethod
+    def type_unicode(index, text):
+        """Caption likho — ADB Keyboard ho to emoji/Urdu/Spanish sab (Bob ki tarah), warna simple text."""
+        import base64 as _b64
+        ime = "com.android.adbkeyboard/.AdbIME"
+        if LD.has_pkg(index, "com.android.adbkeyboard"):
+            LD.adb(index, f"shell ime enable {ime}", timeout=15)
+            LD.adb(index, f"shell ime set {ime}", timeout=15)
+            time.sleep(1)
+            for line_no, line in enumerate(text.split("\n")):
+                if line_no:
+                    LD.adb(index, "shell input keyevent 66")   # Enter (nayi line)
+                if line:
+                    b = _b64.b64encode(line.encode("utf-8")).decode()
+                    LD.adb(index, f"shell am broadcast -a ADB_INPUT_B64 --es msg {b}", timeout=20)
+                    time.sleep(0.6)
+            return True
+        LD.type_text(index, "".join(ch for ch in text if ord(ch) < 128).replace("\n", " "))
+        return False
+
+    @staticmethod
+    def push_reel_video(index, local):
+        """Video ko alag album (DKVIDEO) mein daalo — gallery mein sirf yehi aik video dikhe (Bob: BOBVIDEO)."""
+        alb = f"/sdcard/DCIM/{LD.REEL_ALBUM}"
+        LD.adb(index, f"shell rm -rf {alb}", timeout=30)
+        LD.adb(index, f"shell mkdir -p {alb}")
+        ext = os.path.splitext(local)[1].lower() or ".mp4"
+        remote = f"{alb}/VID_{time.strftime('%Y%m%d_%H%M%S')}{ext}"
+        LD._run(["adb", "--index", str(index), "--command", f'push "{local}" {remote}'], timeout=600)
+        LD.adb(index, f"shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{remote}")
+        LD.adb(index, "shell content call --method scan_volume --uri content://media --arg external_primary", timeout=30)
+        time.sleep(3)
+        return remote
+
+    @staticmethod
+    def fb_wait_home(index, timeout=60):
+        end = time.time() + timeout
+        while time.time() < end:
+            x = LD.ui_xml(index)
+            if ("What's on your mind" in x or 'content-desc="Home' in x or "Create story" in x):
+                return x
+            # beech mein aane wale popups band
+            for t_ in ("Not now", "NOT NOW", "Skip", "Close", "OK"):
+                n = LD._nodes(x, text=t_, contains=False)
+                if n:
+                    LD.tap(index, n[0][0], n[0][1]); break
+            time.sleep(3)
+        return ""
+
+    @staticmethod
+    def fb_switch_page(index, page_name, page_url=None, log=print):
+        """Bob: 'Check profile' -> 'Scaning for <page>' -> 'Switching to <page>'."""
+        pn = (page_name or "").strip()
+        if not pn:
+            return True
+        # 1) Menu / profile tab kholo
+        x = LD.ui_xml(index)
+        for d in ("Menu", "Profile", "Your profile"):
+            n = LD._nodes(x, desc=d)
+            if n:
+                LD.tap(index, n[0][0], n[0][1]); time.sleep(4); break
+        x = LD.ui_xml(index)
+        # pehle hi page par ho? (menu mein upar page ka naam)
+        top = LD._nodes(x, text=pn)
+        if top and top[0][1] < LD.screen_size(index)[1] * 0.35 and "Switch to " + pn not in x:
+            log(f"  already on page: {pn}")
+            LD.back(index); time.sleep(2)
+            return True
+        # 2) profile switcher kholo (neeche teer / 'See all profiles' / 'Switch profile')
+        opened = False
+        for kw in (dict(desc="Switch profile"), dict(desc="See all profiles"), dict(text="See all profiles"),
+                   dict(desc="profile switcher"), dict(desc="Show profiles"), dict(desc="Switch")):
+            n = LD._nodes(x, **kw)
+            if n:
+                LD.tap(index, n[0][0], n[0][1]); time.sleep(4); opened = True; break
+        log(f"  scanning for {pn}")
+        for _ in range(4):
+            x = LD.ui_xml(index)
+            n = LD._nodes(x, text=pn) or LD._nodes(x, desc=pn)
+            if n:
+                LD.tap(index, n[-1][0], n[-1][1])
+                log(f"  switching to {pn}")
+                time.sleep(10)
+                x = LD.ui_xml(index)
+                for t_ in ("Switch", "Switch now", "Continue", "OK"):
+                    m = LD._nodes(x, text=t_, contains=False)
+                    if m:
+                        LD.tap(index, m[0][0], m[0][1]); time.sleep(8); break
+                LD.fb_wait_home(index, 40)
+                return True
+            if not opened:
+                break
+            W, H = LD.screen_size(index)
+            LD.swipe(index, W // 2, int(H * 0.75), W // 2, int(H * 0.35), 400); time.sleep(2)
+        # 3) fallback: page deep link + 'Switch now'
+        LD.back(index); time.sleep(2)
+        if page_url:
+            LD.open_url(index, page_url); time.sleep(8)
+            for t_ in ("Switch now", "Switch to", "Switch Profile", "Switch profile"):
+                if LD.tap_text(index, text=t_, log=log):
+                    time.sleep(8); LD.tap_text(index, text="Switch", log=log); time.sleep(8)
+                    LD.open_facebook(index); LD.fb_wait_home(index, 40)
+                    return True
+        log(f"  could not switch to {pn}")
+        return False
+
+    @staticmethod
+    def fb_post_reel_bob(index, local_file, caption, log=print, page_name="", page_url=None, set_act=None):
+        """Bob ke exact kadam: FB home -> page switch -> video DKVIDEO album -> Create reel -> album chuno ->
+        Next -> caption (ADB Keyboard) -> Share now -> 'Your reel is published' ka intezaar.
+        Return: (ok, message)"""
+        act = set_act or (lambda t: None)
+        W, H = LD.screen_size(index)
+        try:
+            act("Open Facebook")
+            LD.adb(index, f"shell am force-stop {LD.FB_PKG}")
+            LD.open_facebook(index)
+            act("Facebook home")
+            if not LD.fb_wait_home(index, 70):
+                return False, "Facebook home not loaded (logged out / checkpoint?)"
+            if page_name:
+                act(f"Switching to {page_name}")
+                if not LD.fb_switch_page(index, page_name, page_url, log=log):
+                    return False, f"Could not switch to page {page_name}"
+            act("Loading files")
+            LD.push_reel_video(index, local_file)
+            # Create reel kholo: home '+'/Create -> Reel ; ya Reels tab -> Create
+            act("Check reel button")
+            opened = False
+            for _try in range(3):
+                x = LD.ui_xml(index)
+                if "Create reel" in x and ("Gallery" in x or "Select multiple" in x):
+                    opened = True; break
+                n = LD._nodes(x, desc="Create") or LD._nodes(x, text="Create")
+                if n:
+                    LD.tap(index, n[0][0], n[0][1]); time.sleep(3)
+                    x2 = LD.ui_xml(index)
+                    m = LD._nodes(x2, text="Reel", contains=False) or LD._nodes(x2, desc="Reel")
+                    if m:
+                        LD.tap(index, m[0][0], m[0][1]); time.sleep(5); continue
+                    LD.back(index); time.sleep(2)
+                if LD.tap_text(index, desc="Reels") or LD.tap_text(index, text="Reels"):
+                    time.sleep(4)
+                    LD.tap_text(index, text="Create") or LD.tap_text(index, desc="Create")
+                    time.sleep(5)
+            if not opened:
+                x = LD.ui_xml(index)
+                opened = "Create reel" in x
+            if not opened:
+                return False, "Create reel screen not found"
+            # Album: 'Gallery' dropdown -> DKVIDEO
+            act("Selecting folder")
+            x = LD.ui_xml(index)
+            g = LD._nodes(x, text="Gallery", contains=False) or LD._nodes(x, text="Recents", contains=False) \
+                or LD._nodes(x, text="Camera Roll", contains=False)
+            if g:
+                LD.tap(index, g[0][0], g[0][1]); time.sleep(3)
+                for _ in range(4):
+                    x = LD.ui_xml(index)
+                    a = LD._nodes(x, text=LD.REEL_ALBUM)
+                    if a:
+                        LD.tap(index, a[0][0], a[0][1]); time.sleep(3); break
+                    LD.swipe(index, W // 2, int(H * 0.75), W // 2, int(H * 0.35), 400); time.sleep(2)
+            x = LD.ui_xml(index)
+            sel = LD._nodes(x, text="Select multiple")
+            y0 = sel[0][1] if sel else int(H * 0.27)
+            LD.tap(index, int(W * 0.17), int(y0 + W * 0.20))     # pehla (akela) video
+            time.sleep(5)
+            act("Editor")
+            if not LD.wait_text(index, text="Next", timeout=25, log=log):
+                LD.tap(index, int(W * 0.92), int(H * 0.95))
+            else:
+                LD.tap_text(index, text="Next", log=log)
+            time.sleep(5)
+            act("Describe and hashtags")
+            if not (LD.wait_text(index, text="Reel Settings", timeout=25) or LD.wait_text(index, text="Share now", timeout=5)):
+                return False, "Reel Settings screen not found"
+            if caption:
+                x = LD.ui_xml(index)
+                c = LD._nodes(x, text="Describe your reel") or LD._nodes(x, text="Describe") \
+                    or LD._nodes(x, rid="caption")
+                if c:
+                    LD.tap(index, c[0][0], c[0][1]); time.sleep(1.5)
+                    act("Entering caption")
+                    LD.type_unicode(index, caption); time.sleep(1.5)
+                    LD.adb(index, "shell input keyevent 111")      # keyboard band (ESC)
+                    time.sleep(1)
+            act("Share reel")
+            ok = LD.tap_text(index, text="Share now", log=log) or LD.tap_text(index, text="Share", log=log) \
+                or LD.tap_text(index, text="Publish", log=log)
+            if not ok:
+                return False, "Share now button not found"
+            # Upload ka intezaar: 'Uploading reel' -> 'Your reel is published'
+            act("Facebook uploading")
+            seen_up, end = False, time.time() + 300
+            while time.time() < end:
+                time.sleep(5)
+                x = LD.ui_xml(index)
+                lx = x.lower()
+                if "reel is published" in lx or "your reel is live" in lx or "reel was shared" in lx:
+                    return True, "published"
+                if "couldn't upload" in lx or "upload failed" in lx or "couldn't post" in lx or "try again" in lx and "upload" in lx:
+                    return False, "Facebook upload failed"
+                if "uploading" in lx:
+                    seen_up = True
+                elif seen_up:
+                    return True, "uploaded (bar finished)"
+            return (True, "sent (not confirmed)") if seen_up else (False, "Upload not started")
+        except Exception as e:
+            return False, f"reel error: {e}"
+        finally:
+            try:
+                LD.adb(index, f"shell rm -rf /sdcard/DCIM/{LD.REEL_ALBUM}", timeout=20)
+            except Exception:
+                pass
+
     @staticmethod
     def fb_active(index, settings, log=print):
         """FB app me warm-up: feed scroll + thori der."""
@@ -4268,8 +4492,48 @@ def ld_wait_boot(idx, timeout=180, stop=None):
     return False
 
 
+def _ld_bobip(idx):
+    """Bob ki BobIP app LD mein ho to (curl nahi hota) us se IP lo — /sdcard/Download/bob_ip.txt"""
+    import re as _re
+    try:
+        out = LD.adb(idx, "shell pm list packages bob", timeout=20) or ""
+        pk = [l.split(":", 1)[1].strip() for l in out.splitlines() if l.startswith("package:") and "ip" in l.lower()]
+        if not pk:
+            return None
+        LD.adb(idx, "shell rm -f /sdcard/Download/bob_ip.txt")
+        LD.adb(idx, f"shell monkey -p {pk[0]} -c android.intent.category.LAUNCHER 1", timeout=20)
+        txt = ""
+        for _ in range(8):
+            time.sleep(2)
+            txt = LD.adb(idx, "shell cat /sdcard/Download/bob_ip.txt", timeout=15) or ""
+            if "No such file" not in txt and len(txt.strip()) > 5:
+                break
+        LD.adb(idx, f"shell am force-stop {pk[0]}")
+        def g(*keys):
+            for k in keys:
+                m = _re.search(r'"?' + k + r'"?\s*[:=]\s*"?([^",\n}]+)', txt, _re.I)
+                if m:
+                    return m.group(1).strip()
+            return ""
+        ip = g("query", "ip") or (_re.search(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", txt) or [""])[0]
+        cc = g("countryCode", "country_code", "cc")
+        if not cc:
+            c = g("country")
+            cc = c[:2].upper() if c else ""
+        if ip or cc:
+            return {"cc": cc.upper()[:2], "city": g("city"), "ip": ip}
+    except Exception:
+        pass
+    return None
+
+
 def ld_ip_country(idx):
-    """LD ke andar se IP ka mulk (curl/wget, jo mile)."""
+    """LD ke andar se IP ka mulk (curl/wget, jo mile; warna Bob ki BobIP app)."""
+    r = _ld_ip_country_net(idx)
+    return r or _ld_bobip(idx)
+
+
+def _ld_ip_country_net(idx):
     for cmd in ('shell curl -s -m 12 "http://ip-api.com/line/?fields=countryCode,city,query"',
                 'shell wget -q -T 12 -O - "http://ip-api.com/line/?fields=countryCode,city,query"'):
         out = (LD.adb(idx, cmd, timeout=25) or "").strip().splitlines()
@@ -4448,8 +4712,16 @@ class LDRunner:
                 break
             self.set_act(idx, f"Reel → {pname} ({done + 1}/{len(todo)})")
             cap = ld_caption_for(page, f)
-            ok = LD.fb_post(idx, f, "reel", cap, log=lambda m: self.log(f"{tag} {m}"),
-                            page=(f"fb://page/{page['uid']}" if page.get("uid") else pname))
+            purl = (f"fb://page/{page['uid']}" if page.get("uid") else None)
+            ok, msg = LD.fb_post_reel_bob(idx, f, cap, log=lambda m: self.log(f"{tag} {m}"), page_name=pname,
+                                          page_url=purl, set_act=lambda t: self.set_act(idx, f"{t} ({pname})"))
+            self.log(f"{tag} {pname}: {os.path.basename(f)} → {'OK' if ok else 'ERROR'} — {msg}")
+            if not ok:
+                err = msg
+                add_page_history(pname, f, "fail", msg)
+                if "switch" in msg.lower() or "home not loaded" in msg.lower():
+                    break
+                continue
             if ok:
                 done += 1
                 mark_uploaded(pname, h)
@@ -4463,9 +4735,6 @@ class LDRunner:
                     except Exception:
                         pass
                 self.stop.wait(max(5, int(page.get("upload_wait", 30))))
-            else:
-                err = "Upload error"
-                add_page_history(pname, f, "fail", "LD reel not confirmed")
         ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "OK" if done else "-",
                        "error": err, "posted": f"{done}|{len(todo)}", "files": len(files) - done})
         self.log(f"{tag} {pname}: reel {done}/{len(todo)}")
