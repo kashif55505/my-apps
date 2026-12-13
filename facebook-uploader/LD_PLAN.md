@@ -95,3 +95,12 @@ LD18 BrainRot World, LD20 Teo-Salazar, LD22 Lia Navarro, LD28 Arisabellini,
 LD31 Fiolunita, LD32 Giulia Bella, LD35 Rosi valen, LD37 Kiara Montiel,
 LD39 Lucasia, LD42 Ema Jovanovic, LD47 Ecazaedelam
 Testing: Danish khud aik page batayega, sirf us par post (pehle poochna).
+
+## Bob daily setup snapshot (14-Dec-2026 01:05) — restore after tests
+Ticked IDs (28): 4 5 9 10 11 12 13 15 16 17 18 20 21 22 28 31 32 34 35 37 39 42 43 44 45 46 47 82
+Enabled pages: 4 Olivia Ava, Wave Rage, ClayPop | 5 Mixorapops | 9 Lucía Cortés | 10 Jezalitan |
+11 Clay Creations | 12 Mateo Diego | 13 Ena Vukic | 15 Crafty Pops, MemeToons, Riley Eloise | 16 Blaze Leo |
+17 Claycraft | 18 BrainRot World | 20 Teo-Salazar | 22 Lia Navarro | 28 Arisabellini | 31 Fiolunita |
+32 Giulia Bella | 35 Rosi valen | 37 Kiara Montiel | 39 Lucasia | 42 Ema Jovanovic | 47 Ecazaedelam |
+82 Epic Moments Zone, Hollow Pine. (21,34,43,44,45,46 ticked but no page enabled.)
+Backup copy on PC: Downloads\Bob_backup_2026-12-14 (bob.config + bob_daily_snapshot.json)
