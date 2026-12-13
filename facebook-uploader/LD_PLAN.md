@@ -85,3 +85,13 @@ Account recovery automation.
 3. Auto Post (Reel first, then photo/video/story) with schedule, Post Table, report log.
 4. Active on LD.
 5. Account/Page manager tables for LD IDs, LD backup/restore.
+
+## Danish ke daily upload pages (Bob log 13-Dec-2026, 3 reels each)
+Jab Danish kahe "daily wale pages select karo" to sirf ye 24 select karne hain:
+LD4 Wave Rage, LD4 ClayPop, LD5 Mixorapops, LD9 Lucía Cortés, LD10 Jezalitan,
+LD11 Clay Creations, LD12 Mateo Diego, LD13 Ena Vukic, LD15 Riley Eloise,
+LD15 Crafty Pops, LD15 MemeToons, LD16 Blaze Leo, LD17 Claycraft,
+LD18 BrainRot World, LD20 Teo-Salazar, LD22 Lia Navarro, LD28 Arisabellini,
+LD31 Fiolunita, LD32 Giulia Bella, LD35 Rosi valen, LD37 Kiara Montiel,
+LD39 Lucasia, LD42 Ema Jovanovic, LD47 Ecazaedelam
+Testing: Danish khud aik page batayega, sirf us par post (pehle poochna).
