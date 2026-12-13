@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.69"
+VERSION = "1.70"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -262,6 +262,28 @@ def _name_words(stem):
     t = re.sub(r"\(\d+\)\s*$", "", stem)            # " (2)" hatao
     t = HASHTAG_RE.sub(" ", t).lower()
     return re.findall(r"[^\W_]+", t)
+
+
+def name_taken(folder, stem):
+    """Is folder mein pehle se aisa naam (ya shuru ke 3 lafz ek jaise) hai?"""
+    w = _name_words(stem)
+    if not w:
+        return False
+    try:
+        names = [os.path.splitext(f)[0] for f in os.listdir(folder)
+                 if os.path.splitext(f)[1].lower() in VIDEO_EXTS]
+    except OSError:
+        return False
+    for n in names:
+        nw = _name_words(n)
+        if nw == w or (len(w) >= 3 and len(nw) >= 3 and nw[:3] == w[:3]):
+            return True
+    return False
+
+
+def tidy_stem(stem):
+    """Bina AI: @mentions hatao, 4 se zyada hashtags kam karo."""
+    return clean_caption(stem)
 
 
 def duplicate_names(folder, files):
@@ -1664,8 +1686,11 @@ class Engine:
             cap = caption_of(info)
             title = None
             st = self.store.settings
-            if st.get("ai_names") and danish_ai.has_key(st) and is_hashtag_only(cap):
+            dup = bool(cap) and not is_hashtag_only(cap) and name_taken(folder, clean_caption(cap))
+            if st.get("ai_names") and danish_ai.has_key(st) and (is_hashtag_only(cap) or dup):
                 try:
+                    if dup:
+                        self.log("   ✨ Same name already in folder — making a different name with AI...")
                     frame = danish_ai.grab_frame(path, FFMPEG_PATH)
                     profile = self.get_profile(src, info) if src.get("id") != "_links_" else ""
                     avoid = self._recent_names(folder)
@@ -1682,6 +1707,9 @@ class Engine:
             if title and src.get("id") != "_links_":
                 with self.store.lock:
                     src.setdefault("ai_renamed", []).append(os.path.basename(final))
+            if src.get("id") != "_links_":
+                self._touched = getattr(self, "_touched", set())
+                self._touched.add(src["id"])
             self.store.mark_done(src, vid, entry["id"], id_from_url(entry["url"]))
             cid = str(info.get("channel_id") or "")
             if src.get("id") != "_links_" and cid.startswith("MS4w") and not src.get("tiktok_secuid"):
@@ -2001,6 +2029,21 @@ class Engine:
         st = self.store.settings
         files = sorted(f for f in os.listdir(folder)
                        if os.path.splitext(f)[1].lower() in VIDEO_EXTS and os.path.isfile(os.path.join(folder, f)))
+        fixed = 0                                      # bina AI: @mentions / 4 se zyada hashtags
+        for f in list(files):
+            stem, ext = os.path.splitext(f)
+            new = tidy_stem(stem)
+            if new and new != stem and not is_hashtag_only(new):
+                with self.name_lock:
+                    final = unique_path(folder, new, ext)
+                    try:
+                        os.rename(os.path.join(folder, f), final)
+                        files[files.index(f)] = os.path.basename(final)
+                        fixed += 1
+                    except OSError:
+                        pass
+        if fixed:
+            self.log(f"   ✓ {fixed} name(s) cleaned (@mentions removed / max 4 hashtags).")
         done_set = set(src.get("ai_renamed", []))
         base = [f for f in files if f not in done_set and
                 (is_hashtag_only(os.path.splitext(f)[0]) or is_numbered_name(os.path.splitext(f)[0], folder))]
@@ -2105,6 +2148,19 @@ class Engine:
                 if self.stop_event.is_set():
                     break
                 self.check_source(s, force=force)
+            # Downloads ke baad: naye folders ke naam saaf karo (duplicate / sirf hashtags / zyada hashtags)
+            touched = [x for x in srcs if x["id"] in getattr(self, "_touched", set())]
+            self._touched = set()
+            st_ = self.store.settings
+            if touched and st_.get("ai_names") and danish_ai.has_key(st_) and not self.stop_event.is_set():
+                self.log(f"✨ Tidying names in {len(touched)} folder(s)...")
+                for x in touched:
+                    if self.stop_event.is_set():
+                        break
+                    try:
+                        self.rename_folder(x)
+                    except Exception as e:
+                        self.log(f"   ⚠ Rename {os.path.basename(x['folder'])}: {e}")
             self.log(f"✔ Check complete — {now_str()}")
         except Exception as e:
             self.log(f"✗ Error: {e}")
