@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.68"
+VERSION = "1.69"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -87,6 +87,7 @@ DEFAULT_SETTINGS = {
 }
 
 PRIORITY_DAYS = 3          # kai folders ek saath: pehle har ek mein itne din
+PRIORITY_LEVELS = (3, 7)   # phir itne din; aakhir mein poora stock
 
 DEFAULT_SOURCE = {
     "url": "",
@@ -2080,22 +2081,26 @@ class Engine:
             srcs = [s for s in self.store.sources if (ids is None and s.get("enabled", True)) or (ids and s["id"] in ids)]
             if not srcs:
                 self.log("No creators in the list.")
-            first = PRIORITY_DAYS
-            low = []
-            for s in srcs:
-                pd = max(int(s.get("per_day") or 1), 1)
-                if count_videos(s["folder"]) < pd * min(first, max(int(s.get("stock_days") or 1), 1)):
-                    low.append(s)
-            if len(srcs) > 1 and low:
-                # Pehle har kam wale folder mein 3 din ki videos, sab se khaali pehle; phir baqi poora
-                low.sort(key=lambda s: count_videos(s["folder"]) / max(int(s.get("per_day") or 1), 1))
-                self.log(f"⚡ First filling {len(low)} low folder(s) up to {first} days each, emptiest first...")
-                for s in low:
+            def days_of(x):
+                return count_videos(x["folder"]) / max(int(x.get("per_day") or 1), 1)
+
+            if len(srcs) > 1:
+                # Seedhi chadhai: pehle sab ko 3 din, phir 7 din, phir poora stock - har daur mein sab se khaali pehle
+                for level in PRIORITY_LEVELS:
                     if self.stop_event.is_set():
                         break
-                    self.check_source(s, force=True, cap_days=first)
+                    low = [x for x in srcs if days_of(x) < min(level, max(int(x.get("stock_days") or 1), 1))]
+                    if not low:
+                        continue
+                    low.sort(key=days_of)
+                    self.log(f"⚡ Filling {len(low)} folder(s) up to {level} days each, emptiest first...")
+                    for x in low:
+                        if self.stop_event.is_set():
+                            break
+                        self.check_source(x, force=True, cap_days=level)
                 if not self.stop_event.is_set():
-                    self.log("⚡ All low folders have their first days — now filling to full stock...")
+                    self.log("⚡ Now filling every folder to its full stock, emptiest first...")
+                srcs = sorted(srcs, key=days_of)
             for s in srcs:
                 if self.stop_event.is_set():
                     break
