@@ -11178,7 +11178,7 @@ class ProUIMixin:
             _dpi = self.winfo_fpixels("1i") / 96.0
         except Exception:
             _dpi = 1.0
-        side = tk.Frame(self, bg=P["side"], width=int(205 * ui_zoom() * _dpi))
+        side = tk.Frame(self, bg=P["side"], width=int(178 * ui_zoom() * _dpi))
         side.pack(side="left", fill="y"); side.pack_propagate(False)
         brand = tk.Frame(side, bg=P["side"]); brand.pack(fill="x", padx=16, pady=(16, 10))
         tk.Label(brand, text="DK", bg=P["accent2"], fg="white", font=("Segoe UI", 15, "bold"),
@@ -16476,11 +16476,11 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         # ---- body: left running list + right tabs ----
         body = tk.Frame(root, bg=B["bg"]); body.pack(fill="both", expand=True, padx=10, pady=(0, 8))
         import tkinter.font as _tkf
-        left = tk.Frame(body, bg=B["panel"], width=_tkf.Font(family="Segoe UI", size=9).measure("x" * 30) + 20); left.pack(side="left", fill="y"); left.pack_propagate(False)
+        left = tk.Frame(body, bg=B["panel"], width=_tkf.Font(family="Segoe UI", size=10).measure("x" * 52) + 20); left.pack(side="left", fill="y"); left.pack_propagate(False)
         lab(left, "  Running Devices", font=FB).pack(anchor="w", pady=(8, 4))
         self._ldp_run_tbl = LVTable(left, [("no", "No."), ("ld", "LD"), ("nm", "Name"), ("act", "Activity")],
-                                    checkbox=False, font_size=9, row_scale=1.8,
-                                    widths={"no": 34, "ld": 40, "nm": 100, "act": 150}, fixed=("no", "ld", "nm", "act"))
+                                    checkbox=False, font_size=10, row_scale=1.9,
+                                    widths={"no": 34, "ld": 40, "nm": 120, "act": 260}, fixed=("no", "ld"))
         self._ldp_run_tbl.pack(fill="both", expand=True, padx=4, pady=4)
         right = tk.Frame(body, bg=B["bg"]); right.pack(side="left", fill="both", expand=True, padx=(8, 0))
         tabs = tk.Frame(right, bg=B["bg"]); tabs.pack(fill="x")
