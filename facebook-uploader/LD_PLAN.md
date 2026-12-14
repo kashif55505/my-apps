@@ -154,3 +154,10 @@ Live log of that run:
 - Danish installing AdsPower on his PC. Study all its options (profiles, fingerprint, proxy, groups, RPA, API) and
   COMPARE with our Facebook Uploader browser (per-ID Chromium profile + fingerprint + WireGuard tunnel) -> tell which is better.
 - Goal: build the same kind of tool for YOUTUBE work (AdsPower-like profile manager), reuse our browser engine.
+
+## Danish 15-Dec 04:05 — LDPlayer Active tab must match browser "ACTIVITIES" panel
+Add to LD Active (same as browser mode): Check message (+Reply text box), Comments on Post (+comment text),
+ID info (Detect name/DOB/gender/location, Check primary location, Turn ON Professional mode),
+Posts & story (Check-in post + Photo folder, Photo post + folder, Create story N + folder),
+Groups (Join groups N + list, Active in groups N + like/comment ticks, Post in groups), Number of running.
+Keep existing: notifications, feed, stories, videos, reels, confirm/add friends, reactions, delay, loops.
