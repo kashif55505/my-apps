@@ -123,3 +123,5 @@ Backup copy on PC: Downloads\Bob_backup_2026-12-14 (bob.config + bob_daily_snaps
 - Green "Accounts" button currently only jumps to Devices tab -> build a real Account Manager tab (like Bob green window /
   like our Page Manager): all LD IDs with the detail columns above, group filter, search, totals (Checkpoint count),
   right-click menu (Open/Close LD, select, groups, export, copy, remove, etc.).
+- FIX Page Manager right-click: if the right-clicked row is NOT ticked, act only on it (+ highlighted rows), not on
+  other ticked rows. Today _ldp_pm_sel = checked ∪ selected ∪ {row} -> could run on extra ticked pages.
