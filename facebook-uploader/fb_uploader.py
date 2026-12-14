@@ -5420,7 +5420,7 @@ def _lda_gactive(idx, v, log, stop, tag):
         if acts >= n or stop():
             break
         LD.swipe(idx, W // 2, int(H * 0.78), W // 2, int(H * 0.3), _r.randint(300, 600)); time.sleep(_r.uniform(3, 6))
-        if like and _r.random() < 0.4 and _lda_tap_any(idx, "Like", ymax=0.92):
+        if like and _r.random() < 0.4 and LD.tap_text(idx, desc="Like"):
             acts += 1; time.sleep(2)
     return f"group feed: {acts} like(s)"
 
