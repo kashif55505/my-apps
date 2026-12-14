@@ -3713,9 +3713,15 @@ class LD:
         if not console:
             return None
         try:
-            out = subprocess.run([console] + args, capture_output=True, text=True,
+            out = subprocess.run([console] + args, capture_output=True,
                                  timeout=timeout, **_NOWIN)
-            return out.stdout
+            raw = out.stdout or b""
+            # UI dump UTF-8 hota hai (… ’ emoji) — pehle utf-8, warna Windows codepage
+            try:
+                return raw.decode("utf-8")
+            except UnicodeDecodeError:
+                import locale as _lc
+                return raw.decode(_lc.getpreferredencoding(False) or "cp1252", errors="replace")
         except Exception:
             return None
 
@@ -4895,7 +4901,7 @@ class LDRunner:
             if cfg.get("check_ip"):
                 ipinfo = ld_ip_country(idx)
                 if ipinfo:
-                    ld_update_acc(idx, ip_loc=f"{ipinfo['city']}, {ipinfo['cc']}".strip(", "))
+                    ld_update_acc(idx, ip_loc=f"{ipinfo['city']}, {ipinfo['cc']}".strip(", "), ip=ipinfo.get("ip", ""))
                     self.log(f"{tag} IP: {ipinfo.get('ip')} {ipinfo.get('city')}, {ipinfo.get('cc')}")
                     # har LD ka IP alag hona chahiye — same IP ho to warning (Danish 15-Dec)
                     _ips = LD_RUN_IPS.setdefault(ipinfo.get("ip"), [])
@@ -5125,6 +5131,39 @@ def _lda_nodes(idx):
     return LD._node_list(LD.ui_xml(idx))
 
 
+def _lda_first_media(idx):
+    """Gallery ka pehla (sab se naya) photo — 'Select photo, Dec 14…' ya 'Photo, item 1 …'."""
+    best = None
+    for t, d, x, y, _e in _lda_nodes(idx):
+        dl = d.lower()
+        if dl.startswith("select photo") or "select photo," in dl or ("photo" in dl and ("item 1" in dl or "taken on" in dl)):
+            if best is None or (y, x) < (best[1], best[0]):
+                best = (x, y)
+    return best
+
+
+def _lda_home(idx, tries=4):
+    """FB ki Home screen pakki karo: purani khuli screen (story/composer) band, FB na khula ho to kholo."""
+    for i in range(tries):
+        nodes = _lda_nodes(idx)
+        descs = {d for _t, d, *_ in nodes}
+        texts = {t for t, *_ in nodes}
+        if "Select photos or videos for your post" in descs or "What's on your mind?" in texts:
+            return True
+        if any(d.startswith("Home, tab") for d in descs) and i >= 1:
+            LD.tap_text(idx, desc="Home, tab"); time.sleep(3); continue
+        if "Facebook" in texts and "BobIP II" in texts or not nodes:
+            LD.open_facebook(idx); time.sleep(10); continue
+        if "Close" in descs:
+            _lda_tap_any(idx, "Close"); time.sleep(2)
+            _lda_tap_any(idx, "Discard", "Discard story", "Discard post", "Exit"); time.sleep(2)
+            continue
+        LD.back(idx); time.sleep(2)
+        if i == tries - 2:
+            LD.adb(idx, f"shell am force-stop {LD.FB_PKG}"); time.sleep(1); LD.open_facebook(idx); time.sleep(10)
+    return False
+
+
 def _lda_tap_any(idx, *labels, ymax=None):
     """Pehla node jiska text/desc in mein se kisi ke barabar ya shuru ho — tap."""
     H = LD.screen_size(idx)[1]
@@ -5186,6 +5225,8 @@ def _lda_messages(idx, v, log, stop, tag):
     else:
         LD.adb(idx, "shell monkey -p com.facebook.orca -c android.intent.category.LAUNCHER 1"); time.sleep(10)
     LD.save_dump(idx, "active_messages")
+    if any(t.strip() == "INSTALL" or "Install Messenger" in t for t, *_ in _lda_nodes(idx)):
+        return "Messenger app is not installed on this LD — messages skipped"
     opened = 0; replied = 0
     for t, d, x, y, _e in _lda_nodes(idx):
         if opened >= n or stop():
@@ -5207,9 +5248,15 @@ def _lda_info(idx, v, log, stop, tag):
     H = LD.screen_size(idx)[1]
     nodes = _lda_nodes(idx)
     name = ""
+    sw = [y for t, d, x, y, _e in nodes if d == "Open profile switcher"]
     for t, d, x, y, _e in nodes:
-        if t and H * 0.25 < y < H * 0.6 and 3 <= len(t) <= 40 and not _re.search(r"\d|follow|post|friend|edit|add|story", t, _re.I):
-            name = t.strip(); break
+        lab = (d or t).strip()
+        if sw and abs(y - sw[0]) < 30 and lab and lab != "Open profile switcher" and 3 <= len(lab) <= 40 \
+                and not _re.search(r"\d|katana|profile|edit|switcher", lab, _re.I):
+            name = lab; break
+    blob0 = " | ".join((d or t) for t, d, *_ in nodes)
+    m0 = _re.search(r"Location, ([^|]+)", blob0)
+    loc0 = m0.group(1).strip() if m0 else ""
     _lda_tap_any(idx, "See your About info", "About", "See your about info"); time.sleep(6)
     LD.save_dump(idx, "active_about")
     blob = " | ".join((t or d) for t, d, *_ in _lda_nodes(idx))
@@ -5222,9 +5269,11 @@ def _lda_info(idx, v, log, stop, tag):
     m = _re.search(r"\b(Male|Female)\b", blob)
     if m:
         res["gender"] = m.group(1).upper()
-    m = _re.search(r"Lives in ([^|]+)", blob)
+    m = _re.search(r"Lives in ([^|]+)", blob) or _re.search(r"Location, ([^|]+)", blob)
     if m:
         res["primary_loc"] = m.group(1).strip()
+    elif loc0:
+        res["primary_loc"] = loc0
     if res:
         ld_update_acc(idx, **res)
     return ", ".join(f"{k}={v_}" for k, v_ in res.items()) or "nothing found (screen saved)"
@@ -5261,14 +5310,14 @@ def _lda_story(idx, v, log, stop, tag):
         if not f or stop():
             return f"no photo in folder ({folder})" if not f else f"story {done}/{n}"
         _lda_push_photo(idx, f)
-        LD.open_facebook(idx); LD.fb_wait_home(idx, 40)
+        LD.open_facebook(idx); LD.fb_wait_home(idx, 40); _lda_home(idx)
         if not _lda_tap_any(idx, "Create story", "Create a story", ymax=0.6):
             LD.save_dump(idx, "active_story_no_button"); break
         time.sleep(5)
-        items = [(x, y) for t, d, x, y, _e in _lda_nodes(idx) if "Photo" in d and ("item 1" in d or "taken on" in d)]
-        if not items:
+        it = _lda_first_media(idx)
+        if not it:
             LD.save_dump(idx, "active_story_gallery"); break
-        LD.tap(idx, *items[0]); time.sleep(5)
+        LD.tap(idx, *it); time.sleep(6)
         if _lda_tap_any(idx, "Share", "Share to story", "Share now"):
             done += 1; time.sleep(8)
         else:
@@ -5282,13 +5331,15 @@ def _lda_photo(idx, v, log, stop, tag, checkin=False):
     if not f:
         return f"no photo in folder ({folder})"
     _lda_push_photo(idx, f)
-    if not _lda_tap_any(idx, "Select photos or videos for your post", "Photo", ymax=0.3):
+    _lda_home(idx)
+    if not _lda_tap_any(idx, "Select photos or videos for your post", ymax=0.3):
         LD.save_dump(idx, "active_photo_no_button"); return "photo button not found (screen saved)"
     time.sleep(5)
-    items = [(x, y) for t, d, x, y, _e in _lda_nodes(idx) if "Photo" in d and ("item 1" in d or "taken on" in d)]
-    if not items:
+    it = _lda_first_media(idx)
+    if not it:
         LD.save_dump(idx, "active_photo_gallery"); return "photo not found in gallery (screen saved)"
-    LD.tap(idx, *items[0]); time.sleep(3)
+    LD.tap(idx, *it); time.sleep(3)
+    LD.save_dump(idx, "active_photo_after_pick")
     _lda_tap_any(idx, "Next", "Done"); time.sleep(4)
     # caption: AI se (photo ka naam IMG_... hai, wo nahi likhna) — Danish 15-Dec
     try:
@@ -15000,9 +15051,17 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     def _busy(self):
         """Koi kaam (posting/active/login) chal raha hai?"""
         try:
-            return any(t.is_alive() for t in self.workers)
+            if any(t.is_alive() for t in self.workers):
+                return True
         except Exception:
-            return False
+            pass
+        try:   # LDPlayer run chal raha ho to bhi update/restart nahi (15-Dec: update ne Active beech me rok diya tha)
+            r = getattr(self, "_ldp_runner", None)
+            if r and (r.running or any(t.is_alive() for t in getattr(r, "threads", []) or [])):
+                return True
+        except Exception:
+            pass
+        return False
 
     def _auto_update_tick(self):
         """Har 15 min: nayi version ho aur koi kaam na chal raha ho to KHUD update + restart."""
