@@ -148,3 +148,4 @@ Live log of that run:
        -> "Could not switch" -> reel 0/3 -> LD closed.
   LD2: "already on page: Vaxony" (WEAK check — may be wrong, must verify real active profile) -> tapped Next ->
        tapped Share now (button disabled) -> stuck in "Facebook uploading" wait.
+- BUG: pressing ■ Stop in our LDPlayer page does NOT close the running LDPlayer (LD 2 stayed open). Stop must quit every LD that this run opened (and force-stop FB).
