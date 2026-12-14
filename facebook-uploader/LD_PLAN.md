@@ -114,3 +114,9 @@ Backup copy on PC: Downloads\Bob_backup_2026-12-14 (bob.config + bob_daily_snaps
   Error, Posted, Files, Monetize, Reach, Followers, Engage, Page Status (+ everything else Logs has: search, run
   dropdown, delete, logs folder). Every ▶ run (Active run, page upload run, Run Page task) = its own separate log in the dropdown;
   latest run selected by default.
+- Report rows: monetized pages = GREEN row like Logs page. Report table must fill the whole page (wide columns, like Logs).
+- Page Manager + Auto Post tables: open up to full right side, wider columns (no squeezed small columns).
+- Active tab: make it a bit bigger.
+- Devices tab: LD/ID table must use full width (right side was empty) with ID details like Bob Account Manager:
+  No, LD, Name, UID, Email, Password, 2FA, Primary Location, Creation Date, IP Location, Status, Last Update, Group,
+  + detail: PF (profile pic yes/no), Country, Fri (friends count), DOB, Gender. Skip: App, Posts, Cookies, Token.
