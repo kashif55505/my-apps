@@ -5283,6 +5283,9 @@ def _lda_info(idx, v, log, stop, tag):
 
 
 def _lda_primary(idx, v, log, stop, tag):
+    have = (ld_accounts().get(str(idx), {}).get("primary_loc") or "").strip()
+    if have:          # Bob se aa chuki (Accounts Center FB app ke andar URL se nahi khulta)
+        return f"{have} (saved)"
     LD.open_url(idx, "https://accountscenter.facebook.com/account_status"); time.sleep(10)
     LD.save_dump(idx, "active_primary_location")
     blob = " | ".join((t or d) for t, d, *_ in _lda_nodes(idx))
