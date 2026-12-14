@@ -4316,7 +4316,9 @@ class LD:
             sh = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"]
             if not sh:
                 return False, "'Share now' button not found"
-            ttl = (title if title is not None else os.path.splitext(os.path.basename(local_file))[0]).strip()[:90]
+            ttl = (title if title is not None else os.path.splitext(os.path.basename(local_file))[0])
+            ttl = ttl.split("#")[0].strip(" -_|@") or ttl.strip()          # title mein hashtags nahi
+            ttl = ttl[:90]
             # Title (upar) + Description (neeche) — Bob dono likhta hai
             for field, text in (("Add title", ttl), ("Describe your reel", caption or ttl)):
                 if not text or stop():
@@ -4339,7 +4341,7 @@ class LD:
             if not left:
                 return False, "'Share now' did not work (button disabled?) — stopped, nothing posted"
             act("Uploading reel")
-            seen_up, end = False, time.time() + 300
+            seen_up, end = False, time.time() + 600
             while time.time() < end and not stop():
                 time.sleep(4)
                 lx = LD.ui_xml(index).lower()
@@ -4347,7 +4349,7 @@ class LD:
                     return True, "published"
                 if "couldn't upload" in lx or "upload failed" in lx or "couldn't post" in lx:
                     return False, "Facebook upload failed"
-                if "uploading reel" in lx:
+                if "uploading reel" in lx or "copyright scan" in lx or "keep facebook open" in lx:
                     seen_up = True
                 elif seen_up:
                     return True, "uploaded (upload bar finished)"
