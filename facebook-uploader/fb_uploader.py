@@ -4458,6 +4458,7 @@ def bob_import(bob_dir, log=print):
     if not os.path.isdir(sysd):
         raise RuntimeError(f"Bob System folder not found in {bob_dir}")
     cfg = ld_cfg()
+    _old_pages = {x.get("id"): x for x in (ld_pages() or [])}
     # 1) settings
     try:
         app = json.load(open(os.path.join(bob_dir, "app.config"), encoding="utf-8"))
@@ -4618,6 +4619,13 @@ def bob_import(bob_dir, log=print):
                 else:
                     p.setdefault("enabled", False)
                 p.setdefault("id", f"{i}-{uid or name}")
+                old_ = _old_pages.get(p.get("id"))
+                if old_ and old_.get("user_edited"):
+                    # Danish ne hamare app mein badla tha — wo cheezein Bob import se wapas na badlein
+                    for k_ in ("post_num", "upload_wait", "slots", "days", "delete", "reel_dir", "caption", "hashtag",
+                               "caption_file", "enabled", "user_edited"):
+                        if k_ in old_:
+                            p[k_] = old_[k_]
                 pages.append(p)
         except Exception as e:
             log(f"[Bob] pages: {e}")
@@ -11170,7 +11178,7 @@ class ProUIMixin:
             _dpi = self.winfo_fpixels("1i") / 96.0
         except Exception:
             _dpi = 1.0
-        side = tk.Frame(self, bg=P["side"], width=int(240 * ui_zoom() * _dpi))
+        side = tk.Frame(self, bg=P["side"], width=int(205 * ui_zoom() * _dpi))
         side.pack(side="left", fill="y"); side.pack_propagate(False)
         brand = tk.Frame(side, bg=P["side"]); brand.pack(fill="x", padx=16, pady=(16, 10))
         tk.Label(brand, text="DK", bg=P["accent2"], fg="white", font=("Segoe UI", 15, "bold"),
@@ -16857,7 +16865,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         lst = ld_pages()
         for p in lst:
             if p.get("id") in ids:
-                p.update(kw)
+                p.update(kw); p["user_edited"] = True
         ld_save_pages(lst); self._ldp_post_refresh()
 
     def _ldp_post_menu(self, row, e):
@@ -16923,7 +16931,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                              slots=[{"time": f"{int(t.split(':')[0]):02d}:{t.split(':')[1]}", "kinds": ["reel"]} for t in times],
                              post_num=int(v["post_num"].get() or 1), upload_wait=int(v["upload_wait"].get() or 30),
                              caption=v["caption"].get(), hashtag=v["hashtag"].get(),
-                             days=[d.get() for d in dv], **{k: b.get() for k, b in bv.items()})
+                             days=[d.get() for d in dv], user_edited=True, **{k: b.get() for k, b in bv.items()})
             ld_save_pages(lst); w.destroy(); self._ldp_post_refresh()
         self._ldp_btn(w, "💾 Save", save).grid(row=10, column=1, sticky="e", padx=10, pady=10)
 
