@@ -4471,6 +4471,10 @@ LD_BATCH = {"id": ""}
 def ld_new_batch():
     import datetime as _dt
     LD_BATCH["id"] = "L-" + _dt.datetime.now().strftime("%Y-%m-%d-%H-%M-%S-%f")
+    try:
+        LD_RUN_IPS.clear()
+    except NameError:
+        pass
     return LD_BATCH["id"]
 
 
@@ -4733,6 +4737,9 @@ def _ld_bobip(idx):
     return None
 
 
+LD_RUN_IPS = {}   # is run me kis IP par kaun se LD
+
+
 def ld_ip_country(idx):
     """LD ke andar se IP ka mulk (curl/wget, jo mile; warna Bob ki BobIP app)."""
     r = _ld_ip_country_net(idx)
@@ -4890,6 +4897,14 @@ class LDRunner:
                 if ipinfo:
                     ld_update_acc(idx, ip_loc=f"{ipinfo['city']}, {ipinfo['cc']}".strip(", "))
                     self.log(f"{tag} IP: {ipinfo.get('ip')} {ipinfo.get('city')}, {ipinfo.get('cc')}")
+                    # har LD ka IP alag hona chahiye — same IP ho to warning (Danish 15-Dec)
+                    _ips = LD_RUN_IPS.setdefault(ipinfo.get("ip"), [])
+                    if _ips and idx not in _ips:
+                        self.log(f"{tag} ⚠ SAME IP as LD {', '.join(map(str, _ips))} — {ipinfo.get('ip')}")
+                        ld_report_add({"ld": idx, "account": nm, "ip": ipinfo.get("ip"), "activity": "Check IP",
+                                       "status": "!", "error": f"Same IP as LD {', '.join(map(str, _ips))}"})
+                    if idx not in _ips:
+                        _ips.append(idx)
                 if cfg.get("block_ip") and ipinfo and ipinfo.get("cc") == "PK":
                     self.log(f"{tag} ⛔ " + T("Pakistan IP — skipped (VPN off?)", "Pakistan IP — chhor diya (VPN band?)"))
                     ld_report_add({"ld": idx, "account": nm, "ip": "PK", "activity": "Check IP", "status": "-",
@@ -4915,9 +4930,21 @@ class LDRunner:
                         pass
                 elif kind == "active":
                     self.set_act(idx, "Active")
-                    ok = ld_active(idx, cfg.get("active") or {}, self.log, self.is_stopped)
+                    _steps = []
+                    def _alog(m, _steps=_steps):
+                        self.log(m)
+                        try:
+                            t_ = str(m).split("]", 1)[-1].strip()
+                            if t_:
+                                _steps.append(t_)
+                        except Exception:
+                            pass
+                    ok = ld_active(idx, cfg.get("active") or {}, _alog, self.is_stopped)
+                    # Logs me har Active kaam dikhe (Danish 15-Dec)
+                    _bad = [x for x in _steps if any(w in x.lower() for w in ("not done", "not found", "error", "saved)"))]
                     ld_report_add({"ld": idx, "account": nm, "ip": iploc, "activity": "Active",
-                                   "status": "OK" if ok else "-", "error": "" if ok else "see log"})
+                                   "status": "OK" if ok else "-", "posted": " | ".join(_steps)[:900],
+                                   "error": (" | ".join(_bad)[:400]) if _bad else ("" if ok else "see log")})
             n = int(cfg.get("runs", 0)) + 1
             ld_save_cfg(runs=n)
             if cfg.get("clear_cache_n") and n % int(cfg["clear_cache_n"]) == 0:
@@ -5263,6 +5290,18 @@ def _lda_photo(idx, v, log, stop, tag, checkin=False):
         LD.save_dump(idx, "active_photo_gallery"); return "photo not found in gallery (screen saved)"
     LD.tap(idx, *items[0]); time.sleep(3)
     _lda_tap_any(idx, "Next", "Done"); time.sleep(4)
+    # caption: AI se (photo ka naam IMG_... hai, wo nahi likhna) — Danish 15-Dec
+    try:
+        acc_ = ld_accounts().get(str(idx), {})
+        city_ = (acc_.get("ip_loc") or acc_.get("primary_loc") or "").split(",")[0].strip()
+        cap_ = ai_caption(city_, f, log) or ""
+    except Exception:
+        cap_ = ""
+    if cap_ and _lda_tap_any(idx, "What's on your mind?", "Say something about this photo…", "Say something about this photo...",
+                             "Say something about this photo", "Write something…", "Write something..."):
+        time.sleep(1.5); LD.type_unicode(idx, cap_); time.sleep(1.5)
+        LD.adb(idx, "shell input keyevent 111"); time.sleep(1)
+        log(f"  caption: {cap_[:60]}")
     if checkin:
         if _lda_tap_any(idx, "Check in", "Check-in", "Location"):
             time.sleep(6)
@@ -5332,79 +5371,108 @@ def ld_active(idx, a, log=print, stop=None):
         return _r.uniform(float(v[1]), float(v[2] if len(v) > 2 else v[1]))
     try:
         loops = max(1, int(a.get("loop", 1)))
-        for lp in range(loops):
-            LD.open_facebook(idx); time.sleep(8)
-            if a.get("notif", [0])[0] and not stop():
-                log(f"{tag} notifications")
-                LD.tap_text(idx, desc="Notifications") or LD.tap_text(idx, text="Notifications")
-                time.sleep(4); scroll_for(0.3); LD.back(idx); pause()
-            if a.get("feed", [0])[0] and not stop():
-                m = mins(a["feed"]); log(f"{tag} feed {m:.1f} min")
-                LD.tap_text(idx, desc="Home") ; time.sleep(3)
-                n_react = int(a.get("react", [0, 0])[1]) if a.get("react", [0])[0] else 0
-                end = time.time() + m * 60
+        def _old0():
+            LD.open_facebook(idx); time.sleep(6)
+            log(f"{tag} notifications")
+            LD.tap_text(idx, desc="Notifications") or LD.tap_text(idx, text="Notifications")
+            time.sleep(4); scroll_for(0.3); LD.back(idx); pause()
+        def _old1():
+            LD.open_facebook(idx); time.sleep(6)
+            m = mins(a["feed"]); log(f"{tag} feed {m:.1f} min")
+            LD.tap_text(idx, desc="Home") ; time.sleep(3)
+            n_react = int(a.get("react", [0, 0])[1]) if a.get("react", [0])[0] else 0
+            end = time.time() + m * 60
+            while time.time() < end and not stop():
+                LD.swipe(idx, W // 2, int(H * 0.78), W // 2, int(H * 0.30), _r.randint(250, 600))
+                time.sleep(_r.uniform(3, 7))
+                if n_react and _r.random() < 0.25 and LD.tap_text(idx, desc="Like"):
+                    n_react -= 1; log(f"{tag} like")
+            pause()
+        def _old2():
+            LD.open_facebook(idx); time.sleep(6)
+            log(f"{tag} stories")
+            if LD.tap_text(idx, desc="story"):
+                end = time.time() + mins(a["stories"]) * 60
                 while time.time() < end and not stop():
-                    LD.swipe(idx, W // 2, int(H * 0.78), W // 2, int(H * 0.30), _r.randint(250, 600))
-                    time.sleep(_r.uniform(3, 7))
-                    if n_react and _r.random() < 0.25 and LD.tap_text(idx, desc="Like"):
-                        n_react -= 1; log(f"{tag} like")
-                pause()
-            if a.get("stories", [0])[0] and not stop():
-                log(f"{tag} stories")
-                if LD.tap_text(idx, desc="story"):
-                    end = time.time() + mins(a["stories"]) * 60
-                    while time.time() < end and not stop():
-                        time.sleep(_r.uniform(4, 8)); LD.tap(idx, int(W * 0.9), H // 2)
-                    LD.back(idx)
-                pause()
-            if a.get("videos", [0])[0] and not stop():
-                log(f"{tag} videos")
-                if LD.tap_text(idx, desc="Video") or LD.tap_text(idx, desc="Watch"):
-                    time.sleep(4); scroll_for(mins(a["videos"])); LD.back(idx)
-                pause()
-            if a.get("reels", [0])[0] and not stop():
-                log(f"{tag} reels")
-                if LD.tap_text(idx, desc="Reels") or LD.tap_text(idx, text="Reels"):
-                    end = time.time() + mins(a["reels"]) * 60
-                    while time.time() < end and not stop():
-                        time.sleep(_r.uniform(6, 15)); LD.swipe(idx, W // 2, int(H * 0.8), W // 2, int(H * 0.2), 300)
-                    LD.back(idx)
-                pause()
-            if (a.get("confirm", [0])[0] or a.get("add", [0])[0]) and not stop():
-                LD.open_url(idx, "fb://friends"); time.sleep(6)
-                n = int(a.get("confirm", [0, 0])[1]) if a.get("confirm", [0])[0] else 0
-                c = 0
-                while c < n and not stop() and LD.tap_text(idx, text="Confirm"):
-                    c += 1; time.sleep(_r.uniform(2, 5))
-                if c:
-                    log(f"{tag} confirmed {c} friend request(s)")
-                n = int(a.get("add", [0, 0])[1]) if a.get("add", [0])[0] else 0
-                c = 0
-                tries = 0
-                while c < n and tries < 6 and not stop():
-                    if LD.tap_text(idx, text="Add friend"):
-                        c += 1; time.sleep(_r.uniform(4, 9))
-                    else:
-                        LD.swipe(idx, W // 2, int(H * 0.75), W // 2, int(H * 0.35), 400); time.sleep(2); tries += 1
-                if c:
-                    log(f"{tag} sent {c} friend request(s)")
-                pause()
-            # ---- naye kaam (browser ACTIVITIES jaise) — har ek alag try, atke to chhor kar aage ----
-            for key, fn in (("comment", _lda_comment), ("msg", _lda_messages), ("info", _lda_info), ("primary", _lda_primary),
-                            ("pro", _lda_pro), ("story", _lda_story), ("photo", _lda_photo), ("checkin", _lda_checkin),
-                            ("gjoin", _lda_gjoin), ("gactive", _lda_gactive), ("gpost", _lda_gpost)):
-                v = a.get(key) or [False]
-                if not v or not v[0] or stop():
-                    continue
+                    time.sleep(_r.uniform(4, 8)); LD.tap(idx, int(W * 0.9), H // 2)
+                LD.back(idx)
+            pause()
+        def _old3():
+            LD.open_facebook(idx); time.sleep(6)
+            log(f"{tag} videos")
+            if LD.tap_text(idx, desc="Video") or LD.tap_text(idx, desc="Watch"):
+                time.sleep(4); scroll_for(mins(a["videos"])); LD.back(idx)
+            pause()
+        def _old4():
+            LD.open_facebook(idx); time.sleep(6)
+            log(f"{tag} reels")
+            if LD.tap_text(idx, desc="Reels") or LD.tap_text(idx, text="Reels"):
+                end = time.time() + mins(a["reels"]) * 60
+                while time.time() < end and not stop():
+                    time.sleep(_r.uniform(6, 15)); LD.swipe(idx, W // 2, int(H * 0.8), W // 2, int(H * 0.2), 300)
+                LD.back(idx)
+            pause()
+        def _old5():
+            LD.open_facebook(idx); time.sleep(6)
+            LD.open_url(idx, "fb://friends"); time.sleep(6)
+            n = int(a.get("confirm", [0, 0])[1]) if a.get("confirm", [0])[0] else 0
+            c = 0
+            while c < n and not stop() and LD.tap_text(idx, text="Confirm"):
+                c += 1; time.sleep(_r.uniform(2, 5))
+            if c:
+                log(f"{tag} confirmed {c} friend request(s)")
+            n = int(a.get("add", [0, 0])[1]) if a.get("add", [0])[0] else 0
+            c = 0
+            tries = 0
+            while c < n and tries < 6 and not stop():
+                if LD.tap_text(idx, text="Add friend"):
+                    c += 1; time.sleep(_r.uniform(4, 9))
+                else:
+                    LD.swipe(idx, W // 2, int(H * 0.75), W // 2, int(H * 0.35), 400); time.sleep(2); tries += 1
+            if c:
+                log(f"{tag} sent {c} friend request(s)")
+            pause()
+        def _new(key, fn):
+            def run():
                 try:
                     LD.adb(idx, f"shell am force-stop {LD.FB_PKG}"); time.sleep(1)
                     LD.open_facebook(idx); LD.fb_wait_home(idx, 50)
-                    res = fn(idx, v, log, stop, tag)
+                    res = fn(idx, a.get(key), log, stop, tag)
                     log(f"{tag} {key}: {res}")
                 except Exception as e_:
                     log(f"{tag} {key}: not done — {e_}")
                     LD.save_dump(idx, f"active_{key}_error")
                 pause()
+            return run
+        for lp in range(loops):
+            jobs = []
+            if a.get("notif", [0])[0]:
+                jobs.append(_old0)
+            if a.get("feed", [0])[0]:
+                jobs.append(_old1)
+            if a.get("stories", [0])[0]:
+                jobs.append(_old2)
+            if a.get("videos", [0])[0]:
+                jobs.append(_old3)
+            if a.get("reels", [0])[0]:
+                jobs.append(_old4)
+            if (a.get("confirm", [0])[0] or a.get("add", [0])[0]):
+                jobs.append(_old5)
+            for key, fn in (("comment", _lda_comment), ("msg", _lda_messages), ("info", _lda_info), ("primary", _lda_primary),
+                            ("pro", _lda_pro), ("story", _lda_story), ("photo", _lda_photo), ("checkin", _lda_checkin),
+                            ("gjoin", _lda_gjoin), ("gactive", _lda_gactive), ("gpost", _lda_gpost)):
+                v = a.get(key) or [False]
+                if v and v[0]:
+                    jobs.append(_new(key, fn))
+            # har LD par kaam ka order alag (mix) — Danish 15-Dec
+            _r.shuffle(jobs)
+            for job in jobs:
+                if stop():
+                    break
+                try:
+                    job()
+                except Exception as e_:
+                    log(f"{tag} step error: {e_}")
         LD.home(idx)
         return True
     except Exception as e:
