@@ -4129,6 +4129,26 @@ class LD:
         return out
 
     @staticmethod
+    def save_dump(index, tag):
+        """Screen ki XML + screenshot PC par save (Claude/Danish dekh sakein ke button asal mein kya hain)."""
+        import re
+        try:
+            d = os.path.join(DATA_DIR, "ld_dumps"); os.makedirs(d, exist_ok=True)
+            base = os.path.join(d, f"{time.strftime('%Y%m%d-%H%M%S')}_LD{index}_{re.sub(r'[^A-Za-z0-9]+', '_', tag)[:40]}")
+            open(base + ".xml", "w", encoding="utf-8").write(LD.ui_xml(index) or "")
+            LD.adb(index, "shell screencap -p /sdcard/dk_shot.png", timeout=20)
+            LD._run(["adb", "--index", str(index), "--command", f'pull /sdcard/dk_shot.png "{base}.png"'], timeout=60)
+            # sirf aakhri 80 dumps rakho
+            fs = sorted(os.listdir(d))
+            for f in fs[:-160]:
+                try:
+                    os.remove(os.path.join(d, f))
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    @staticmethod
     def fb_on_page(index, page_name, log=print):
         """Pakka check: apni profile kholo (jo bhi abhi active hai) aur dekho upar page ka naam hai ya nahi."""
         pn = (page_name or "").strip().lower()
@@ -4137,7 +4157,11 @@ class LD:
         LD.open_url(index, "fb://profile"); time.sleep(7)
         x = LD.ui_xml(index)
         H = LD.screen_size(index)[1]
-        ok = any((t or d).strip().lower() == pn and y < H * 0.6 for t, d, _x, y, _e in LD._node_list(x))
+        def _m(v):
+            v = (v or "").strip().lower()
+            return v == pn or (v.startswith(pn) and len(v) <= len(pn) + 30)
+        ok = any((_m(t) or _m(d)) and y < H * 0.6 for t, d, _x, y, _e in LD._node_list(x))
+        LD.save_dump(index, f"profile_check_{page_name}")
         LD.back(index); time.sleep(2)
         log(f"  active profile is page '{page_name}': {'YES' if ok else 'NO'}")
         return ok
@@ -4289,6 +4313,10 @@ class LD:
         except Exception as e:
             return False, f"reel error: {e}"
         finally:
+            try:
+                LD.save_dump(index, "reel_end")
+            except Exception:
+                pass
             try:
                 LD.adb(index, f"shell rm -rf /sdcard/DCIM/{LD.REEL_ALBUM}", timeout=20)
             except Exception:
