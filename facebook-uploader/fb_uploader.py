@@ -4252,18 +4252,13 @@ class LD:
             if g:
                 LD.tap(index, g[0][0], g[0][1]); time.sleep(3)
                 LD.save_dump(index, "album_list")
-                for _ in range(4):
-                    x = LD.ui_xml(index)
-                    a = [(xx, y) for t, d, xx, y, _e in nodes(x)
-                         if t.strip() == LD.REEL_ALBUM or d.strip() in (LD.REEL_ALBUM, "Select album, " + LD.REEL_ALBUM)]
-                    if a:
-                        LD.tap(index, a[0][0], a[0][1]); time.sleep(3); found = True; break
-                    if "Select album, Videos" not in x:
-                        break
-                    LD.swipe(index, W // 3, int(H * 0.62), W // 3, int(H * 0.45), 300); time.sleep(2)
+                x = LD.ui_xml(index)
+                a = [(xx, y) for t, d, xx, y, _e in nodes(x)
+                     if t.strip() == LD.REEL_ALBUM or d.strip() in (LD.REEL_ALBUM, "Select album, " + LD.REEL_ALBUM)]
+                if a:
+                    LD.tap(index, a[0][0], a[0][1]); time.sleep(3); found = True
                 if not found:
                     # DKVIDEO list mein nahi: 'Videos' album (sab videos, nayi sab se upar) — phir time check
-                    x = LD.ui_xml(index)
                     v_ = [(xx, y) for t, d, xx, y, _e in nodes(x) if d.strip() == "Select album, Videos" or t.strip() == "Videos"]
                     if v_:
                         LD.tap(index, v_[0][0], v_[0][1]); time.sleep(3)
