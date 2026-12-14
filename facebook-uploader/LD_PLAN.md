@@ -149,3 +149,8 @@ Live log of that run:
   LD2: "already on page: Vaxony" (WEAK check — may be wrong, must verify real active profile) -> tapped Next ->
        tapped Share now (button disabled) -> stuck in "Facebook uploading" wait.
 - BUG: pressing ■ Stop in our LDPlayer page does NOT close the running LDPlayer (LD 2 stayed open). Stop must quit every LD that this run opened (and force-stop FB).
+
+## AdsPower (Danish 15-Dec 00:05)
+- Danish installing AdsPower on his PC. Study all its options (profiles, fingerprint, proxy, groups, RPA, API) and
+  COMPARE with our Facebook Uploader browser (per-ID Chromium profile + fingerprint + WireGuard tunnel) -> tell which is better.
+- Goal: build the same kind of tool for YOUTUBE work (AdsPower-like profile manager), reuse our browser engine.
