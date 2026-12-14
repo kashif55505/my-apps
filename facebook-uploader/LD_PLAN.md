@@ -125,3 +125,7 @@ Backup copy on PC: Downloads\Bob_backup_2026-12-14 (bob.config + bob_daily_snaps
   right-click menu (Open/Close LD, select, groups, export, copy, remove, etc.).
 - FIX Page Manager right-click: if the right-clicked row is NOT ticked, act only on it (+ highlighted rows), not on
   other ticked rows. Today _ldp_pm_sel = checked ∪ selected ∪ {row} -> could run on extra ticked pages.
+- Rule (Danish): anything NOT selected must never be included in an action. Right-click acts only on the clicked row
+  (or on the rows the user selected together with it) — applies to ALL LD tables (Devices, Auto Post, Page Manager, Accounts).
+- Devices > Emulator Setting panel: a bit bigger (not too much), move slightly left; checkboxes bigger with a clear
+  WHITE tick on a visible box so on/off is obvious (same for all LD checkboxes).
