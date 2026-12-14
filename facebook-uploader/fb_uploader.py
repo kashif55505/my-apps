@@ -4085,9 +4085,16 @@ class LD:
             x = LD.ui_xml(index)
             n = LD._nodes(x, text=pn) or LD._nodes(x, desc=pn)
             if n:
+                LD.save_dump(index, f"switcher_{pn}")
                 LD.tap(index, n[-1][0], n[-1][1])
                 log(f"  switching to {pn}")
-                time.sleep(10)
+                time.sleep(6)
+                x2 = LD.ui_xml(index)
+                if "Go to Meta Account settings" in x2 or "notifications" in x2:
+                    # sheet abhi bhi khula = ye page pehle se chuna hua tha
+                    log(f"  {pn} was already selected — closing list")
+                    LD.back(index); time.sleep(2)
+                    return True
                 x = LD.ui_xml(index)
                 for t_ in ("Switch", "Switch now", "Continue", "OK"):
                     m = LD._nodes(x, text=t_, contains=False)
@@ -4212,13 +4219,17 @@ class LD:
             x = LD.ui_xml(index)
             mind = [y for t, d, _x, y, _e in nodes(x) if "What's on your mind" in t or "What's on your mind" in d]
             y_min = mind[0] if mind else 0
-            tab = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() == "Reels" and y_min < y < H * 0.6]
+            def _is_reels(t, d):
+                t, d = t.strip().lower(), d.strip().lower()
+                return t == "reels" or d == "reels" or d.startswith("reels,") or d.startswith("reels tab")
+            tab = [(xx, y) for t, d, xx, y, _e in nodes(x) if _is_reels(t, d) and max(y_min, H * 0.12) < y < H * 0.6]
             if not tab:
                 LD.swipe(index, W // 2, int(H * 0.35), W // 2, int(H * 0.8), 300); time.sleep(3)
                 x = LD.ui_xml(index)
-                tab = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() == "Reels" and y < H * 0.6 and y > H * 0.12]
+                tab = [(xx, y) for t, d, xx, y, _e in nodes(x) if _is_reels(t, d) and H * 0.12 < y < H * 0.6]
             if not tab:
-                return False, "Home 'Reels' tab not found"
+                LD.save_dump(index, "home_no_reels_tab")
+                return False, "Home 'Reels' tab not found (screen saved in ld_dumps)"
             LD.tap(index, tab[0][0], tab[0][1]); time.sleep(3)
             x = wait_for(lambda x_: "Create reel" in x_, 15)
             cr = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() == "Create reel" or d.strip() == "Create reel"]
@@ -4691,7 +4702,40 @@ def ld_apply_hw(idx, cfg):
         pass
 
 
-def ld_arrange():
+def ld_arrange(cfg=None):
+    """Bob jaisa size: har LD khidki screen ki aadhi unchai (2 qataar), chaurai 9:16 ke hisaab se,
+    upar-left se ek ke baad ek (har qataar mein 'per row' tak)."""
+    cfg = cfg or ld_cfg()
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.windll.user32
+        rect = wintypes.RECT()
+        u.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0)          # SPI_GETWORKAREA (taskbar ke baghair)
+        wa_w, wa_h = rect.right - rect.left, rect.bottom - rect.top
+        h = max(400, wa_h // 2)
+        w = int(h * 0.61)                                                 # 9:16 screen + LD ki side toolbar
+        per = max(1, int(cfg.get("perrow", 6)))
+        out = LD._run(["list2"]) or ""
+        slot = 0
+        for line in out.splitlines():
+            parts = line.split(",")
+            if len(parts) < 5 or not parts[0].strip().isdigit():
+                continue
+            if parts[4].strip() in ("0", "", "-1"):
+                continue
+            try:
+                hwnd = int(parts[2])
+            except Exception:
+                continue
+            if not hwnd:
+                continue
+            col, row = slot % per, (slot // per) % 2
+            u.MoveWindow(hwnd, rect.left + col * w, rect.top + row * h, w, h, True)
+            slot += 1
+        return
+    except Exception:
+        pass
     LD._run(["sortWnd"], timeout=20)
 
 
@@ -4782,7 +4826,7 @@ class LDRunner:
                 ld_report_add({"ld": idx, "account": nm, "activity": "Start", "status": "-", "error": "Boot timeout"})
                 return
             if cfg.get("arrange"):
-                ld_arrange()
+                ld_arrange(cfg)
             self.set_act(idx, T("Waiting after boot", "Boot ke baad intezaar"))
             self.stop.wait(int(cfg.get("wait_boot", 20)))
             ipinfo = None
