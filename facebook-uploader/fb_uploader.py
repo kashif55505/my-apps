@@ -5411,7 +5411,13 @@ def ld_active(idx, a, log=print, stop=None):
     def pause():
         d = a.get("delay") or [20, 35]
         end = time.time() + _r.uniform(min(d), max(d)) / 4
+        # khali khara na rahe — beech me insaan ki tarah halka scroll (Danish 15-Dec)
+        nxt = time.time() + _r.uniform(3, 7)
         while time.time() < end and not stop():
+            if time.time() >= nxt:
+                up = _r.random() < 0.15
+                LD.swipe(idx, W // 2, int(H * (0.35 if up else 0.72)), W // 2, int(H * (0.65 if up else 0.40)), _r.randint(350, 800))
+                nxt = time.time() + _r.uniform(3, 8)
             time.sleep(1)
     def scroll_for(minutes):
         end = time.time() + minutes * 60
