@@ -4244,25 +4244,46 @@ class LD:
             if not x:
                 return False, "Create reel screen not opened"
             act("Selecting folder")
-            g = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() in ("Gallery", "Recents", "Camera Roll", "All")]
+            # album dropdown = node desc "Select album, Gallery" (14-Dec dump)
+            g = [(xx, y) for t, d, xx, y, _e in nodes(x) if d.startswith("Select album") or t.strip() in ("Gallery", "Recents")]
+            found = False
             if g:
                 LD.tap(index, g[0][0], g[0][1]); time.sleep(3)
-            LD.save_dump(index, "album_list")
-            found = False
-            for _ in range(4):
-                x = LD.ui_xml(index)
-                a = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() == LD.REEL_ALBUM]
-                if a:
-                    LD.tap(index, a[0][0], a[0][1]); time.sleep(3); found = True; break
-                LD.swipe(index, W // 2, int(H * 0.7), W // 2, int(H * 0.4), 300); time.sleep(2)
+                LD.save_dump(index, "album_list")
+                for _ in range(4):
+                    x = LD.ui_xml(index)
+                    a = [(xx, y) for t, d, xx, y, _e in nodes(x)
+                         if t.strip() == LD.REEL_ALBUM or d.strip() == LD.REEL_ALBUM or d.startswith(LD.REEL_ALBUM + ",")]
+                    if a:
+                        LD.tap(index, a[0][0], a[0][1]); time.sleep(3); found = True; break
+                    LD.swipe(index, W // 2, int(H * 0.7), W // 2, int(H * 0.4), 300); time.sleep(2)
+                if not found:
+                    LD.back(index); time.sleep(2)            # list band, Gallery par wapas
             x = LD.ui_xml(index)
-            if not found or LD.REEL_ALBUM not in x:
-                LD.save_dump(index, "album_not_found")
-                return False, f"Album {LD.REEL_ALBUM} not found in gallery (screen saved)"
-            sel = [y for t, d, xx, y, _e in nodes(x) if "Select multiple" in t]
-            y0 = sel[0] if sel else int(H * 0.27)
+            vids = [(xx, y, d) for t, d, xx, y, _e in nodes(x) if d.startswith("Create reel with Video, item 1,")]
+            if not vids:
+                vids = [(xx, y, d) for t, d, xx, y, _e in nodes(x) if d.startswith("Create reel with Video")]
+            if not vids:
+                LD.save_dump(index, "no_video_in_gallery")
+                return False, "Our video not found in gallery (screen saved)"
+            log(f"  album {'DKVIDEO' if found else 'Gallery'} -> {vids[0][2][:70]}")
+            if not found:
+                # Album na mila: sirf tab chuno jab item 1 abhi abhi (10 min) wali video ho — ghalat video post na ho
+                import re as _re, datetime as _dt
+                m_ = _re.search(r"taken on (\w{3} \d{2}, \d{4} \d{1,2}:\d{2})", vids[0][2])
+                now_ = (LD.adb(index, "shell date +%Y-%m-%dT%H:%M", timeout=10) or "").strip()
+                ok_ = False
+                try:
+                    t_ = _dt.datetime.strptime(m_.group(1), "%b %d, %Y %H:%M")
+                    n_ = _dt.datetime.strptime(now_[:16], "%Y-%m-%dT%H:%M")
+                    ok_ = abs((n_ - t_).total_seconds()) <= 600
+                except Exception:
+                    ok_ = False
+                if not ok_:
+                    LD.save_dump(index, "gallery_item1_not_ours")
+                    return False, "DKVIDEO album not found and newest gallery video is not ours — stopped (screen saved)"
             act("Select a video file")
-            LD.tap(index, int(W * 0.17), int(y0 + W * 0.20))
+            LD.tap(index, vids[0][0], vids[0][1])
             # Editor: Audio / Edit / Effects / Text / Stickers + neela teer 'Next'
             x = wait_for(lambda x_: "Stickers" in x_ or "Effects" in x_, 30)
             if not x:
