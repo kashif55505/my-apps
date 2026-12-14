@@ -120,3 +120,6 @@ Backup copy on PC: Downloads\Bob_backup_2026-12-14 (bob.config + bob_daily_snaps
 - Devices tab: LD/ID table must use full width (right side was empty) with ID details like Bob Account Manager:
   No, LD, Name, UID, Email, Password, 2FA, Primary Location, Creation Date, IP Location, Status, Last Update, Group,
   + detail: PF (profile pic yes/no), Country, Fri (friends count), DOB, Gender. Skip: App, Posts, Cookies, Token.
+- Green "Accounts" button currently only jumps to Devices tab -> build a real Account Manager tab (like Bob green window /
+  like our Page Manager): all LD IDs with the detail columns above, group filter, search, totals (Checkpoint count),
+  right-click menu (Open/Close LD, select, groups, export, copy, remove, etc.).
