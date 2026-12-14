@@ -4411,6 +4411,10 @@ LD_DEFAULTS = {
     "clear_cache_n": 200, "runs": 0, "groups": [],
     "active": {"notif": [True, 3], "feed": [True, 2, 3], "stories": [True, 1, 1], "videos": [True, 2, 4],
                "reels": [True, 1, 3], "confirm": [True, 20], "add": [True, 2], "react": [True, 2],
+               "msg": [False, 2, False, "{Hi|Hey|Hello}"], "comment": [False, 1, "{good|nice|I agree with you}"],
+               "info": [True], "primary": [False], "pro": [False],
+               "checkin": [False, False, ""], "photo": [False, ""], "story": [False, 1, ""],
+               "gjoin": [False, 5, ""], "gactive": [False, 3, True, True], "gpost": [False, "", ""],
                "delay": [20, 35], "loop": 1},
     "schedule_on": False, "post_when_run": False,
 }
@@ -5090,6 +5094,224 @@ def ld_page_task(idx, page, kind, extra, log=print, stop=None):
     return False, "unknown task"
 
 
+def _lda_nodes(idx):
+    return LD._node_list(LD.ui_xml(idx))
+
+
+def _lda_tap_any(idx, *labels, ymax=None):
+    """Pehla node jiska text/desc in mein se kisi ke barabar ya shuru ho — tap."""
+    H = LD.screen_size(idx)[1]
+    for t, d, x, y, _e in _lda_nodes(idx):
+        if ymax and y > H * ymax:
+            continue
+        for l in labels:
+            if t.strip() == l or d.strip() == l or d.startswith(l + ",") or (len(l) > 6 and (t.startswith(l) or d.startswith(l))):
+                LD.tap(idx, x, y); return True
+    return False
+
+
+def _lda_pick_media(folder, exts=(".jpg", ".jpeg", ".png", ".webp")):
+    import random as _r
+    if not folder or not os.path.isdir(folder):
+        return None
+    fs = [os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(exts)]
+    return _r.choice(fs) if fs else None
+
+
+def _lda_push_photo(idx, local):
+    alb = "/sdcard/DCIM/DKPHOTO"
+    LD.adb(idx, f"shell rm -rf {alb}"); LD.adb(idx, f"shell mkdir -p {alb}")
+    remote = f"{alb}/IMG_{time.strftime('%Y%m%d_%H%M%S')}{os.path.splitext(local)[1].lower() or '.jpg'}"
+    LD._run(["adb", "--index", str(idx), "--command", f'push "{local}" {remote}'], timeout=300)
+    LD.adb(idx, f"shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{remote}")
+    time.sleep(3)
+    return remote
+
+
+def _lda_type(idx, text):
+    LD.type_unicode(idx, spin(text) if "{" in (text or "") else text)
+
+
+def _lda_comment(idx, v, log, stop, tag):
+    import random as _r
+    n, text = int(v[1] if len(v) > 1 else 1), (v[2] if len(v) > 2 else "") or "{Nice|Great|Love this}"
+    W, H = LD.screen_size(idx); done = 0
+    for _ in range(n * 6):
+        if done >= n or stop():
+            break
+        LD.swipe(idx, W // 2, int(H * 0.78), W // 2, int(H * 0.3), _r.randint(300, 600)); time.sleep(_r.uniform(3, 6))
+        if _r.random() < 0.5 and _lda_tap_any(idx, "Comment", ymax=0.92):
+            time.sleep(4)
+            if _lda_tap_any(idx, "Write a comment…", "Write a comment...", "Write a comment", "Comment as"):
+                time.sleep(1.5); _lda_type(idx, text); time.sleep(1.5)
+                if _lda_tap_any(idx, "Send", "Post"):
+                    done += 1; time.sleep(3)
+            LD.back(idx); time.sleep(2); LD.back(idx); time.sleep(2)
+            LD.open_facebook(idx); time.sleep(4)
+    return f"commented {done}/{n}"
+
+
+def _lda_messages(idx, v, log, stop, tag):
+    n = int(v[1] if len(v) > 1 else 1); reply = bool(v[2]) if len(v) > 2 else False
+    text = (v[3] if len(v) > 3 else "") or "{Hi|Hey|Hello}"
+    if not LD.has_pkg(idx, "com.facebook.orca"):
+        LD.open_url(idx, "fb://messaging"); time.sleep(8)
+    else:
+        LD.adb(idx, "shell monkey -p com.facebook.orca -c android.intent.category.LAUNCHER 1"); time.sleep(10)
+    LD.save_dump(idx, "active_messages")
+    opened = 0; replied = 0
+    for t, d, x, y, _e in _lda_nodes(idx):
+        if opened >= n or stop():
+            break
+        if "unread" in d.lower() and "message" in d.lower():
+            LD.tap(idx, x, y); time.sleep(5); opened += 1
+            if reply and _lda_tap_any(idx, "Message", "Aa", "Type a message"):
+                time.sleep(1); _lda_type(idx, text); time.sleep(1)
+                if _lda_tap_any(idx, "Send"):
+                    replied += 1
+            LD.back(idx); time.sleep(3)
+    LD.adb(idx, "shell am force-stop com.facebook.orca")
+    return f"opened {opened} chat(s), replied {replied}"
+
+
+def _lda_info(idx, v, log, stop, tag):
+    import re as _re
+    LD.open_url(idx, "fb://profile"); time.sleep(8)
+    H = LD.screen_size(idx)[1]
+    nodes = _lda_nodes(idx)
+    name = ""
+    for t, d, x, y, _e in nodes:
+        if t and H * 0.25 < y < H * 0.6 and 3 <= len(t) <= 40 and not _re.search(r"\d|follow|post|friend|edit|add|story", t, _re.I):
+            name = t.strip(); break
+    _lda_tap_any(idx, "See your About info", "About", "See your about info"); time.sleep(6)
+    LD.save_dump(idx, "active_about")
+    blob = " | ".join((t or d) for t, d, *_ in _lda_nodes(idx))
+    res = {}
+    if name:
+        res["name"] = name
+    m = _re.search(r"([A-Z][a-z]+ \d{1,2}, \d{4})\s*\|\s*Birthday", blob) or _re.search(r"Birthday\s*\|\s*([A-Z][a-z]+ \d{1,2}, \d{4})", blob)
+    if m:
+        res["dob"] = m.group(1)
+    m = _re.search(r"\b(Male|Female)\b", blob)
+    if m:
+        res["gender"] = m.group(1).upper()
+    m = _re.search(r"Lives in ([^|]+)", blob)
+    if m:
+        res["primary_loc"] = m.group(1).strip()
+    if res:
+        ld_update_acc(idx, **res)
+    return ", ".join(f"{k}={v_}" for k, v_ in res.items()) or "nothing found (screen saved)"
+
+
+def _lda_primary(idx, v, log, stop, tag):
+    LD.open_url(idx, "https://accountscenter.facebook.com/account_status"); time.sleep(10)
+    LD.save_dump(idx, "active_primary_location")
+    blob = " | ".join((t or d) for t, d, *_ in _lda_nodes(idx))
+    import re as _re
+    m = _re.search(r"Primary location\s*\|\s*([^|]+)", blob)
+    if m:
+        ld_update_acc(idx, primary_loc=m.group(1).strip())
+        return m.group(1).strip()
+    return "not found (screen saved)"
+
+
+def _lda_pro(idx, v, log, stop, tag):
+    LD.open_url(idx, "fb://profile"); time.sleep(7)
+    if _lda_tap_any(idx, "Profile settings", "More options", "See more options"):
+        time.sleep(4)
+        if _lda_tap_any(idx, "Turn on professional mode"):
+            time.sleep(4); _lda_tap_any(idx, "Turn on", "Continue"); time.sleep(4); _lda_tap_any(idx, "Turn on", "Done")
+            return "professional mode turned on"
+    LD.save_dump(idx, "active_pro")
+    return "option not found (maybe already ON) — screen saved"
+
+
+def _lda_story(idx, v, log, stop, tag):
+    n = int(v[1] if len(v) > 1 else 1); folder = v[2] if len(v) > 2 else ""
+    done = 0
+    for _ in range(n):
+        f = _lda_pick_media(folder)
+        if not f or stop():
+            return f"no photo in folder ({folder})" if not f else f"story {done}/{n}"
+        _lda_push_photo(idx, f)
+        LD.open_facebook(idx); LD.fb_wait_home(idx, 40)
+        if not _lda_tap_any(idx, "Create story", "Create a story", ymax=0.6):
+            LD.save_dump(idx, "active_story_no_button"); break
+        time.sleep(5)
+        items = [(x, y) for t, d, x, y, _e in _lda_nodes(idx) if "Photo" in d and ("item 1" in d or "taken on" in d)]
+        if not items:
+            LD.save_dump(idx, "active_story_gallery"); break
+        LD.tap(idx, *items[0]); time.sleep(5)
+        if _lda_tap_any(idx, "Share", "Share to story", "Share now"):
+            done += 1; time.sleep(8)
+        else:
+            LD.save_dump(idx, "active_story_share"); break
+    return f"story {done}/{n}"
+
+
+def _lda_photo(idx, v, log, stop, tag, checkin=False):
+    folder = v[1] if len(v) > 1 else ""
+    f = _lda_pick_media(folder)
+    if not f:
+        return f"no photo in folder ({folder})"
+    _lda_push_photo(idx, f)
+    if not _lda_tap_any(idx, "Select photos or videos for your post", "Photo", ymax=0.3):
+        LD.save_dump(idx, "active_photo_no_button"); return "photo button not found (screen saved)"
+    time.sleep(5)
+    items = [(x, y) for t, d, x, y, _e in _lda_nodes(idx) if "Photo" in d and ("item 1" in d or "taken on" in d)]
+    if not items:
+        LD.save_dump(idx, "active_photo_gallery"); return "photo not found in gallery (screen saved)"
+    LD.tap(idx, *items[0]); time.sleep(3)
+    _lda_tap_any(idx, "Next", "Done"); time.sleep(4)
+    if checkin:
+        if _lda_tap_any(idx, "Check in", "Check-in", "Location"):
+            time.sleep(6)
+            nodes = [(x, y) for t, d, x, y, _e in _lda_nodes(idx) if t and y > LD.screen_size(idx)[1] * 0.25]
+            if nodes:
+                LD.tap(idx, *nodes[0]); time.sleep(4)
+    if _lda_tap_any(idx, "POST", "Post", "Share", "Share now"):
+        time.sleep(8); return "posted" + (" with check-in" if checkin else "")
+    LD.save_dump(idx, "active_photo_post"); return "post button not found (screen saved)"
+
+
+def _lda_checkin(idx, v, log, stop, tag):
+    return _lda_photo(idx, [v[0], v[2] if len(v) > 2 else ""], log, stop, tag, checkin=True)
+
+
+def _lda_gjoin(idx, v, log, stop, tag):
+    import re as _re
+    n = int(v[1] if len(v) > 1 else 1); lst = [g.strip() for g in str(v[2] if len(v) > 2 else "").replace("\n", ",").split(",") if g.strip()]
+    ok = 0
+    for g in lst[:n]:
+        if stop():
+            break
+        gid = _re.search(r"groups/([^/?#]+)", g)
+        LD.open_url(idx, f"fb://group/{gid.group(1) if gid else g}"); time.sleep(8)
+        if _lda_tap_any(idx, "Join group", "Join"):
+            ok += 1; time.sleep(4); _lda_tap_any(idx, "Not now"); _lda_tap_any(idx, "Submit")
+        time.sleep(5)
+    return f"joined {ok}/{min(n, len(lst))}" if lst else "no group list given"
+
+
+def _lda_gactive(idx, v, log, stop, tag):
+    import random as _r
+    n = int(v[1] if len(v) > 1 else 1); like = bool(v[2]) if len(v) > 2 else True
+    W, H = LD.screen_size(idx)
+    LD.open_url(idx, "fb://groups"); time.sleep(8)
+    acts = 0
+    for _ in range(n * 6):
+        if acts >= n or stop():
+            break
+        LD.swipe(idx, W // 2, int(H * 0.78), W // 2, int(H * 0.3), _r.randint(300, 600)); time.sleep(_r.uniform(3, 6))
+        if like and _r.random() < 0.4 and _lda_tap_any(idx, "Like", ymax=0.92):
+            acts += 1; time.sleep(2)
+    return f"group feed: {acts} like(s)"
+
+
+def _lda_gpost(idx, v, log, stop, tag):
+    return "post in groups: needs group list — use Page Manager ▸ Join Group first (not run automatically yet)"
+
+
 def ld_active(idx, a, log=print, stop=None):
     """Bob 'Active' (LD par): notifications, feed, stories, videos, reels, friends, reactions — insaan ki tarah waqfe."""
     import random as _r
@@ -5166,6 +5388,22 @@ def ld_active(idx, a, log=print, stop=None):
                         LD.swipe(idx, W // 2, int(H * 0.75), W // 2, int(H * 0.35), 400); time.sleep(2); tries += 1
                 if c:
                     log(f"{tag} sent {c} friend request(s)")
+                pause()
+            # ---- naye kaam (browser ACTIVITIES jaise) — har ek alag try, atke to chhor kar aage ----
+            for key, fn in (("comment", _lda_comment), ("msg", _lda_messages), ("info", _lda_info), ("primary", _lda_primary),
+                            ("pro", _lda_pro), ("story", _lda_story), ("photo", _lda_photo), ("checkin", _lda_checkin),
+                            ("gjoin", _lda_gjoin), ("gactive", _lda_gactive), ("gpost", _lda_gpost)):
+                v = a.get(key) or [False]
+                if not v or not v[0] or stop():
+                    continue
+                try:
+                    LD.adb(idx, f"shell am force-stop {LD.FB_PKG}"); time.sleep(1)
+                    LD.open_facebook(idx); LD.fb_wait_home(idx, 50)
+                    res = fn(idx, v, log, stop, tag)
+                    log(f"{tag} {key}: {res}")
+                except Exception as e_:
+                    log(f"{tag} {key}: not done — {e_}")
+                    LD.save_dump(idx, f"active_{key}_error")
                 pause()
         LD.home(idx)
         return True
@@ -16816,45 +17054,107 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
     # ----- Active tab -----
     def _ldp_build_active(self, f, cfg):
+        """Browser wale ACTIVITIES jaisa: Daily activity | Posts & story | Groups | ID info."""
         B = self._B; chk, spin, lab, btn = self._ldp_chk, self._ldp_spin, self._ldp_lab, self._ldp_btn
         a = cfg["active"]
-        box = tk.Frame(f, bg=B["panel"]); box.pack(fill="both", expand=True, padx=30, pady=20)
         self._ldp_av = {}
-        def row(r, key, title, kind, unit=""):
-            v = a.get(key) or [False, 1, 1]
+        wrap = tk.Frame(f, bg=B["panel"]); wrap.pack(fill="both", expand=True, padx=24, pady=14)
+        L = tk.Frame(wrap, bg=B["panel"]); L.pack(side="left", fill="y", anchor="n")
+        R = tk.Frame(wrap, bg=B["panel"]); R.pack(side="left", fill="y", anchor="n", padx=(60, 0))
+        H1 = ("Segoe UI", 13, "bold")
+        def head(par, text, r):
+            tk.Label(par, text=text, bg=B["panel"], fg="#29b6f6", font=H1).grid(row=r, column=0, columnspan=6, sticky="w", pady=(6, 4))
+        def ent(par, var, w=18):
+            return tk.Entry(par, textvariable=var, bg=B["panel2"], fg=B["text"], insertbackground="white", relief="flat",
+                            width=w, font=("Segoe UI", 10))
+        def folder(par, var):
+            def pick():
+                d = filedialog.askdirectory(parent=self)
+                if d:
+                    var.set(d)
+            return btn(par, "…", pick)
+        def row(par, r, key, title, kind, unit="min"):
+            v = list(a.get(key) or [False, 1, 1])
             on = tk.BooleanVar(value=bool(v[0])); vs = [on]
-            chk(box, title, on).grid(row=r, column=0, sticky="w", pady=6, ipadx=4)
-            n1 = tk.IntVar(value=int(v[1] if len(v) > 1 else 1)); vs.append(n1)
-            spin(box, n1, 0, 999).grid(row=r, column=1, padx=6)
+            chk(par, title, on).grid(row=r, column=0, sticky="w", pady=4, ipadx=2)
+            if kind in ("num", "range"):
+                n1 = tk.IntVar(value=int(v[1] if len(v) > 1 else 1)); vs.append(n1)
+                spin(par, n1, 0, 999).grid(row=r, column=1, padx=6)
             if kind == "range":
-                lab(box, "To").grid(row=r, column=2)
+                lab(par, "to").grid(row=r, column=2)
                 n2 = tk.IntVar(value=int(v[2] if len(v) > 2 else v[1])); vs.append(n2)
-                spin(box, n2, 0, 999).grid(row=r, column=3, padx=6)
-                lab(box, unit or "Minutes", fg=B["muted"]).grid(row=r, column=4, sticky="w")
+                spin(par, n2, 0, 999).grid(row=r, column=3, padx=6)
+                lab(par, unit, fg=B["muted"]).grid(row=r, column=4, sticky="w")
             self._ldp_av[key] = vs
-        row(0, "notif", "Check Notification", "num")
-        row(1, "feed", "Scroll New Feed", "range")
-        row(2, "stories", "Check Stories", "range")
-        row(3, "videos", "Scroll Videos", "range")
-        row(4, "reels", "Scroll Reels", "range")
-        row(5, "confirm", "Confirm Friends", "num")
-        row(6, "add", "Add Friends", "num")
-        row(7, "react", "Reaction on Post", "num")
-        lab(box, "Delay between tasks (sec)").grid(row=8, column=0, sticky="w", pady=(10, 3))
+            return vs, v
+        r = 0
+        head(L, "Daily activity", r); r += 1
+        row(L, r, "notif", "Check Notification", "num"); r += 1
+        row(L, r, "feed", "Scroll New Feed", "range"); r += 1
+        row(L, r, "stories", "Check Stories", "range"); r += 1
+        row(L, r, "videos", "Scroll Videos", "range"); r += 1
+        row(L, r, "reels", "Scroll Reels", "range"); r += 1
+        row(L, r, "confirm", "Confirm Friends", "num"); r += 1
+        row(L, r, "add", "Add Friends", "num"); r += 1
+        row(L, r, "react", "Reaction on Post", "num"); r += 1
+        vs, v = row(L, r, "msg", "Check message", "num")
+        rp = tk.BooleanVar(value=bool(v[2] if len(v) > 2 else False)); vs.append(rp)
+        chk(L, "Reply", rp).grid(row=r, column=2, columnspan=2, sticky="w")
+        tx = tk.StringVar(value=v[3] if len(v) > 3 else "{Hi|Hey|Hello}"); vs.append(tx)
+        ent(L, tx, 16).grid(row=r, column=4, sticky="w"); r += 1
+        vs, v = row(L, r, "comment", "Comments on Post", "num")
+        tx = tk.StringVar(value=v[2] if len(v) > 2 else ""); vs.append(tx)
+        ent(L, tx, 22).grid(row=r, column=2, columnspan=3, sticky="w"); r += 1
+        head(L, "ID info", r); r += 1
+        row(L, r, "info", "Detect name, DOB, gender, location", "chk"); r += 1
+        row(L, r, "primary", "Check primary location", "chk"); r += 1
+        row(L, r, "pro", "Turn ON Professional mode (ID)", "chk"); r += 1
+        lab(L, "Delay between tasks (sec)").grid(row=r, column=0, sticky="w", pady=(12, 3))
         self._ldp_delay = [tk.IntVar(value=a["delay"][0]), tk.IntVar(value=a["delay"][1])]
-        spin(box, self._ldp_delay[0], 0, 999).grid(row=8, column=1, padx=6, pady=(10, 3))
-        lab(box, "To").grid(row=8, column=2, pady=(10, 3))
-        spin(box, self._ldp_delay[1], 0, 999).grid(row=8, column=3, padx=6, pady=(10, 3))
-        lab(box, "Number of Active Loop").grid(row=9, column=0, sticky="w", pady=3)
+        spin(L, self._ldp_delay[0], 0, 999).grid(row=r, column=1, padx=6, pady=(12, 3))
+        lab(L, "to").grid(row=r, column=2, pady=(12, 3))
+        spin(L, self._ldp_delay[1], 0, 999).grid(row=r, column=3, padx=6, pady=(12, 3)); r += 1
+        lab(L, "Number of Active Loop").grid(row=r, column=0, sticky="w", pady=3)
         self._ldp_loop = tk.IntVar(value=a.get("loop", 1))
-        spin(box, self._ldp_loop, 1, 99).grid(row=9, column=1, padx=6)
+        spin(L, self._ldp_loop, 1, 99).grid(row=r, column=1, padx=6); r += 1
+        if "running" in self._ldp_v:
+            tk.Label(L, text="Number of running:", bg=B["panel"], fg=B["text"], font=("Segoe UI", 12, "bold")).grid(
+                row=r, column=0, sticky="w", pady=(10, 3))
+            spin(L, self._ldp_v["running"], 1, 50).grid(row=r, column=1, padx=6, pady=(10, 3)); r += 1
+        r2 = 0
+        head(R, "Posts & story", r2); r2 += 1
+        vs, v = row(R, r2, "checkin", "Check-in post", "chk")
+        ph = tk.BooleanVar(value=bool(v[1] if len(v) > 1 else False)); vs.append(ph)
+        chk(R, "Photo", ph).grid(row=r2, column=1, sticky="w")
+        fd = tk.StringVar(value=v[2] if len(v) > 2 else ""); vs.append(fd)
+        ent(R, fd, 14).grid(row=r2, column=2, sticky="w"); folder(R, fd).grid(row=r2, column=3, padx=4); r2 += 1
+        vs, v = row(R, r2, "photo", "Photo post", "chk")
+        fd = tk.StringVar(value=v[1] if len(v) > 1 else ""); vs.append(fd)
+        ent(R, fd, 14).grid(row=r2, column=2, sticky="w"); folder(R, fd).grid(row=r2, column=3, padx=4); r2 += 1
+        vs, v = row(R, r2, "story", "Create story", "num")
+        fd = tk.StringVar(value=v[2] if len(v) > 2 else ""); vs.append(fd)
+        ent(R, fd, 14).grid(row=r2, column=2, sticky="w"); folder(R, fd).grid(row=r2, column=3, padx=4); r2 += 1
+        head(R, "Groups", r2); r2 += 1
+        vs, v = row(R, r2, "gjoin", "Join groups", "num")
+        tx = tk.StringVar(value=v[2] if len(v) > 2 else ""); vs.append(tx)
+        ent(R, tx, 14).grid(row=r2, column=2, sticky="w")
+        lab(R, "IDs/links, comma", fg=B["muted"]).grid(row=r2, column=3, sticky="w"); r2 += 1
+        vs, v = row(R, r2, "gactive", "Active in groups", "num")
+        lk = tk.BooleanVar(value=bool(v[2] if len(v) > 2 else True)); vs.append(lk)
+        chk(R, "👍", lk).grid(row=r2, column=2, sticky="w")
+        cm = tk.BooleanVar(value=bool(v[3] if len(v) > 3 else True)); vs.append(cm)
+        chk(R, "💬", cm).grid(row=r2, column=3, sticky="w"); r2 += 1
+        vs, v = row(R, r2, "gpost", "Post in groups", "chk")
+        tx = tk.StringVar(value=v[1] if len(v) > 1 else ""); vs.append(tx)
+        ent(R, tx, 14).grid(row=r2, column=1, columnspan=2, sticky="w")
+        fd = tk.StringVar(value=v[2] if len(v) > 2 else ""); vs.append(fd)
+        ent(R, fd, 10).grid(row=r2, column=3, sticky="w"); folder(R, fd).grid(row=r2, column=4, padx=4); r2 += 1
+        lab(R, "Post in groups: text  |  photo folder", fg=B["muted"]).grid(row=r2, column=0, columnspan=5, sticky="w"); r2 += 1
         self._ldp_act_on = tk.BooleanVar(value=cfg.get("active_on", True))
-        chk(box, "Enable Active when ▶ Play (ticked LDs in Devices)", self._ldp_act_on).grid(row=10, column=0, columnspan=4, sticky="w", pady=(14, 3))
-        btn(box, "▶ Run Active on ticked LDs now", lambda: self._ldp_start([(i, [("active", None)]) for i in self._ldp_ticked()]),
-            bg=B["green"]).grid(row=11, column=0, columnspan=3, sticky="w", pady=8)
-        lab(box, T("Check-in with photo, story and primary location — next update.",
-                   "Check-in photo ke saath, story aur primary location — agle update mein."), fg=B["muted"]).grid(
-            row=12, column=0, columnspan=5, sticky="w", pady=(16, 0))
+        chk(R, "Enable Active when ▶ Play (ticked LDs in Devices)", self._ldp_act_on).grid(
+            row=r2, column=0, columnspan=5, sticky="w", pady=(24, 3)); r2 += 1
+        btn(R, "▶ Run Active on ticked LDs now", lambda: self._ldp_start([(i, [("active", None)]) for i in self._ldp_ticked()]),
+            bg=B["green"]).grid(row=r2, column=0, columnspan=4, sticky="w", pady=8)
 
     # ----- Auto Post tab (Post Table) -----
     def _ldp_build_post(self, f, cfg):
