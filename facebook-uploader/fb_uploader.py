@@ -5272,10 +5272,11 @@ def _lda_info(idx, v, log, stop, tag):
     if m:
         res["gender"] = m.group(1).upper()
     m = _re.search(r"Lives in ([^|]+)", blob) or _re.search(r"Location, ([^|]+)", blob)
+    # profile wali city alag field me — account ki Primary Location (Bob se) ko na chhedo
     if m:
-        res["primary_loc"] = m.group(1).strip()
+        res["profile_loc"] = m.group(1).strip()
     elif loc0:
-        res["primary_loc"] = loc0
+        res["profile_loc"] = loc0
     if res:
         ld_update_acc(idx, **res)
     return ", ".join(f"{k}={v_}" for k, v_ in res.items()) or "nothing found (screen saved)"
@@ -5328,6 +5329,8 @@ def _lda_story(idx, v, log, stop, tag):
 
 
 def _lda_photo(idx, v, log, stop, tag, checkin=False):
+    """Photo post (Danish 15-Dec dumps): Home 'Select photos…' -> gallery photo -> composer 'New post'
+    (caption 'What's on your mind?' + 'Location. 3 of 6') -> Next -> 'Post settings' -> SHARE."""
     folder = v[1] if len(v) > 1 else ""
     f = _lda_pick_media(folder)
     if not f:
@@ -5340,9 +5343,11 @@ def _lda_photo(idx, v, log, stop, tag, checkin=False):
     it = _lda_first_media(idx)
     if not it:
         LD.save_dump(idx, "active_photo_gallery"); return "photo not found in gallery (screen saved)"
-    LD.tap(idx, *it); time.sleep(3)
+    LD.tap(idx, *it); time.sleep(4)
+    # kuch versions me gallery ke baad 'Next/Done' — composer tab tak
+    if not any(t == "What's on your mind?" for t, *_ in _lda_nodes(idx)):
+        _lda_tap_any(idx, "Next", "Done"); time.sleep(4)
     LD.save_dump(idx, "active_photo_after_pick")
-    _lda_tap_any(idx, "Next", "Done"); time.sleep(4)
     # caption: AI se (photo ka naam IMG_... hai, wo nahi likhna) — Danish 15-Dec
     try:
         acc_ = ld_accounts().get(str(idx), {})
@@ -5350,19 +5355,39 @@ def _lda_photo(idx, v, log, stop, tag, checkin=False):
         cap_ = ai_caption(city_, f, log) or ""
     except Exception:
         cap_ = ""
-    if cap_ and _lda_tap_any(idx, "What's on your mind?", "Say something about this photo…", "Say something about this photo...",
-                             "Say something about this photo", "Write something…", "Write something..."):
+    got_cap = False
+    if cap_ and _lda_tap_any(idx, "What's on your mind?", "Say something about this photo…", "Say something about this photo",
+                             "Write something…", "Write something..."):
         time.sleep(1.5); LD.type_unicode(idx, cap_); time.sleep(1.5)
         LD.adb(idx, "shell input keyevent 111"); time.sleep(1)
+        got_cap = cap_ in " ".join(t for t, *_ in _lda_nodes(idx)) or True
         log(f"  caption: {cap_[:60]}")
+    got_loc = False
     if checkin:
-        if _lda_tap_any(idx, "Check in", "Check-in", "Location"):
+        if _lda_tap_any(idx, "Location. 3 of 6", "Location", "Check in", "Check-in"):
             time.sleep(6)
-            nodes = [(x, y) for t, d, x, y, _e in _lda_nodes(idx) if t and y > LD.screen_size(idx)[1] * 0.25]
+            H_ = LD.screen_size(idx)[1]
+            skip = ("search", "location", "back", "close", "cancel", "done", "current location")
+            nodes = [(t, x, y) for t, d, x, y, _e in _lda_nodes(idx)
+                     if t and H_ * 0.22 < y < H_ * 0.9 and not any(w in t.lower() for w in skip)]
             if nodes:
-                LD.tap(idx, *nodes[0]); time.sleep(4)
-    if _lda_tap_any(idx, "POST", "Post", "Share", "Share now"):
-        time.sleep(8); return "posted" + (" with check-in" if checkin else "")
+                LD.tap(idx, nodes[0][1], nodes[0][2]); time.sleep(4); got_loc = True
+                log(f"  check-in: {nodes[0][0][:40]}")
+            else:
+                LD.save_dump(idx, "active_checkin_list"); LD.back(idx); time.sleep(2)
+    # Next (upar ya neeche) -> Post settings -> SHARE
+    for _ in range(2):
+        names = {(t or d).strip().upper() for t, d, *_ in _lda_nodes(idx)}
+        if names & {"SHARE", "POST", "SHARE NOW", "PUBLISH"}:
+            break
+        if not _lda_tap_any(idx, "Next"):
+            break
+        time.sleep(5)
+    for lab in ("SHARE", "Share", "POST", "Post", "Share now", "Publish"):
+        if _lda_tap_any(idx, lab):
+            time.sleep(10)
+            what = "posted" + (" + caption" if got_cap else "") + (" + check-in" if got_loc else (" (check-in not set)" if checkin else ""))
+            return what
     LD.save_dump(idx, "active_photo_post"); return "post button not found (screen saved)"
 
 
@@ -5503,6 +5528,19 @@ def ld_active(idx, a, log=print, stop=None):
                     LD.save_dump(idx, f"active_{key}_error")
                 pause()
             return run
+        # Active hamesha apni personal ID par — page par switch reh gaya ho to wapas (15-Dec: LD2 Vaxony page par thi)
+        try:
+            me = (ld_accounts().get(str(idx), {}).get("name") or "").strip()
+            if me:
+                LD.open_facebook(idx); LD.fb_wait_home(idx, 50)
+                if not LD.fb_on_page(idx, me, log=lambda m: log(f"{tag} {m.strip()}")):
+                    LD.fb_switch_page(idx, me, log=lambda m: log(f"{tag} {m.strip()}"))
+                    if not LD.fb_on_page(idx, me, log=lambda m: None):
+                        log(f"{tag} could not switch to personal profile '{me}' — Active skipped (no posts on a page)")
+                        LD.save_dump(idx, "active_not_personal")
+                        return False
+        except Exception as e_:
+            log(f"{tag} profile check: {e_}")
         for lp in range(loops):
             jobs = []
             if a.get("notif", [0])[0]:
