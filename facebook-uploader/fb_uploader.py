@@ -16995,7 +16995,12 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         cols = self._LDP_ACC_COLS
         self._ldp_tbl = LVTable(mid, cols, checkbox=True, select=True, font_size=10, row_scale=1.9,
                                 widths=self._LDP_ACC_W, fixed=("ld", "pg", "run", "pf", "gen", "ctry"), on_menu=self._ldp_dev_menu,
-                                on_double=lambda row: self._ldp_edit_acc(int(row[0])))
+                                on_double=lambda row: self._ldp_edit_acc(int(row[0])),
+                                on_check=lambda ch: ld_save_cfg(ticked=sorted(str(k) for k in ch)))
+        try:   # tick restart/update ke baad bhi yaad rahein (Danish 15-Dec)
+            self._ldp_tbl.checked = set(str(k) for k in (ld_cfg().get("ticked") or []))
+        except Exception:
+            pass
         import tkinter.font as _tkf
         side = tk.Frame(mid, bg=B["panel2"], width=_tkf.Font(family="Segoe UI", size=11).measure("Auto Advanced Config (540x960)") + 90)
         side.pack(side="right", fill="y", padx=(10, 34)); side.pack_propagate(False)
@@ -17773,6 +17778,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     def _ldp_start(self, jobs):
         jobs = [(i, t) for i, t in jobs if t]
         if not jobs:
+            messagebox.showinfo("LDPlayer", T("No LD is ticked in Devices — tick the IDs first.",
+                                              "Devices me koi LD tick nahi — pehle IDs tick karein."))
             return
         if not ld_available():
             messagebox.showerror("LDPlayer", T("ldconsole.exe not found — set LDPlayer Location.", "ldconsole.exe nahi mila — LDPlayer Location dein."))
