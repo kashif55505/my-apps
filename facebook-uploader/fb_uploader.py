@@ -4341,7 +4341,12 @@ class LD:
             if not left:
                 return False, "'Share now' did not work (button disabled?) — stopped, nothing posted"
             act("Uploading reel")
+            # Bob: upload ke dauran page ki profile kholta hai, phir home — is se FB upload/scan aage badhta hai
+            time.sleep(5)
+            LD.open_url(index, "fb://profile"); time.sleep(15)
+            LD.back(index); time.sleep(3)
             seen_up, end = False, time.time() + 600
+            last_kick = time.time()
             while time.time() < end and not stop():
                 time.sleep(4)
                 lx = LD.ui_xml(index).lower()
@@ -4349,8 +4354,11 @@ class LD:
                     return True, "published"
                 if "couldn't upload" in lx or "upload failed" in lx or "couldn't post" in lx:
                     return False, "Facebook upload failed"
-                if "uploading reel" in lx or "copyright scan" in lx or "keep facebook open" in lx:
+                if "uploading reel" in lx or "copyright scan" in lx or "keep facebook open" in lx or "finishing reel" in lx:
                     seen_up = True
+                    if time.time() - last_kick > 90:          # atka lage to Bob ki tarah profile -> home
+                        LD.open_url(index, "fb://profile"); time.sleep(12); LD.back(index); time.sleep(3)
+                        last_kick = time.time()
                 elif seen_up:
                     return True, "uploaded (upload bar finished)"
             if stop():
