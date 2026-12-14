@@ -109,3 +109,4 @@ Backup copy on PC: Downloads\Bob_backup_2026-12-14 (bob.config + bob_daily_snaps
 - Delete All Posts dialog: add an "ALL posts" choice (delete every post on the page, not only N latest).
 - Still to add from Bob Pages menu: Share post, Join by Keywords, Reviews, Page settings.
 - Post-reel: open Dashboard + Monetize like Bob and fill Reach/Followers/Monetize in report.
+- LDPlayer runs must also show in the left-side Logs page (each LD run = its own batch in the dropdown, one line per page: LD no, page, IP, Reel Post, OK/Error, Posted x|y, Files) — today they only show in the LDPlayer Report tab.
