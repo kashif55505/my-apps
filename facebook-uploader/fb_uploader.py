@@ -3015,7 +3015,7 @@ def new_log_batch(prefix="B"):
     return CUR_BATCH["id"]
 
 
-def post_log_add(page, ok, posted="", files="", err="", acc_id="", via="", city="", activity="", batch=None):
+def post_log_add(page, ok, posted="", files="", err="", acc_id="", via="", city="", activity="", batch=None, acc_no=None):
     """Har run (batch) mein har page ki EK line — har post par wahi line update hoti hai (Posted 2|3 -> 3|3)."""
     try:
         if batch is None:
@@ -3024,7 +3024,8 @@ def post_log_add(page, ok, posted="", files="", err="", acc_id="", via="", city=
                 batch = new_log_batch("A" if via == "API" else "B")
         if not activity:
             activity = "Post (API)" if via == "API" else "Post"
-        acc_no = acc_number(acc_id) if acc_id else ""
+        if acc_no is None:
+            acc_no = acc_number(acc_id) if acc_id else ""
         now = time.strftime("%Y-%m-%d %H:%M:%S")
         with _PLOG_LOCK:
             lst = post_log_load()
@@ -4310,7 +4311,26 @@ def ld_save_pages(lst):
     _save(LD_PAGE_FILE, lst)
 
 
+LD_BATCH = {"id": ""}
+
+
+def ld_new_batch():
+    import datetime as _dt
+    LD_BATCH["id"] = "L-" + _dt.datetime.now().strftime("%Y-%m-%d-%H-%M-%S-%f")
+    return LD_BATCH["id"]
+
+
 def ld_report_add(row):
+    try:
+        if not LD_BATCH["id"]:
+            ld_new_batch()
+        ok = str(row.get("status", "")) == "OK"
+        post_log_add(str(row.get("account", "") or ""), ok, posted=str(row.get("posted", "") or ""),
+                     files=str(row.get("files", "") if row.get("files", "") != "" else ""),
+                     err=str(row.get("error", "") or ""), via="LDPlayer", city=str(row.get("ip", "") or ""),
+                     activity=str(row.get("activity", "") or ""), batch=LD_BATCH["id"], acc_no=str(row.get("ld", "")))
+    except Exception:
+        pass
     with _ACC_LOCK:
         r = _load(LD_REPORT_FILE, []) or []
         row = dict(row); row.setdefault("time", _now_str())
@@ -4395,11 +4415,20 @@ def bob_import(bob_dir, log=print):
             for k_src, k_dst in (("name", "name"), ("uid", "uid"), ("mail", "email"), ("mail2", "email2"), ("pass", "password"),
                                  ("2fa", "twofa"), ("ip_location", "ip_loc"), ("primary_location", "primary_loc"),
                                  ("creation_date", "created"), ("birthday", "dob"), ("sex", "gender"), ("followers", "followers"),
-                                 ("group", "group"), ("ld_name", "ld_name"), ("status", "status"), ("update", "last_update")):
+                                 ("group", "group"), ("ld_name", "ld_name"), ("status", "status"), ("update", "last_update"),
+                                 ("primary_email", "primary_email"), ("location_prediction", "country"),
+                                 ("profile_pic_url", "pf"), ("audience_mode", "audience")):
                 v = a.get(k_src)
                 if v not in (None, "") and not row.get(k_dst + "_edited"):
                     row[k_dst] = str(v)
             row["app"] = a.get("app") or pkg
+            try:
+                dv_ = a.get("device")
+                dv_ = json.loads(dv_) if isinstance(dv_, str) and dv_.strip().startswith("{") else (dv_ or {})
+                if isinstance(dv_, dict) and dv_:
+                    row["device"] = f"{dv_.get('manufacturer', '')} {dv_.get('model', '')}".strip()
+            except Exception:
+                pass
             row["index"] = idx
             accs[str(idx)] = row; n_acc += 1
     # status / location Bob ki database se (zyada taaza)
@@ -4469,6 +4498,14 @@ def bob_import(bob_dir, log=print):
                               "monet": d_.get("monetize", ""), "page_status": d_.get("status", ""),
                               "posts_count": d_.get("posts_count", ""), "earning": d_.get("earning", ""),
                               "last_update": d_.get("update", ""), "ip_loc": d_.get("ip_location", "")})
+                if d_ and name:
+                    try:
+                        _ps = page_stats_load().get(name, {})
+                        if not _ps.get("followers"):
+                            page_stats_set(name, followers=d_.get("follower"), reach=d_.get("reach"), engage=d_.get("engage"),
+                                           monetization=d_.get("monetize"), status=d_.get("status"))
+                    except Exception:
+                        pass
                 if (int(i), name) in en_map:
                     p["enabled"] = en_map[(int(i), name)] and bool(p.get("reel_dir"))
                 else:
@@ -4611,6 +4648,7 @@ class LDRunner:
         """jobs: list of (idx, [tasks]) — task = ("post", page) / ("active", None)"""
         cfg = ld_cfg()
         self.started = time.time()
+        ld_new_batch()
         limit = max(1, int(cfg.get("running", 8)))
         pending = list(jobs)
         threads = []
@@ -4754,9 +4792,55 @@ class LDRunner:
                     except Exception:
                         pass
                 self.stop.wait(max(5, int(page.get("upload_wait", 30))))
+        if done and not self.is_stopped():
+            try:
+                self.set_act(idx, f"Load dashboard ({pname})")
+                ld_read_dashboard(idx, page, lambda m: self.log(f"{tag} {m}"))
+            except Exception as e_:
+                self.log(f"{tag} dashboard: {e_}")
         ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "OK" if done else "-",
                        "error": err, "posted": f"{done}|{len(todo)}", "files": len(files) - done})
+        LD.adb(idx, f"shell am force-stop {LD.FB_PKG}")
         self.log(f"{tag} {pname}: reel {done}/{len(todo)}")
+
+
+def ld_read_dashboard(idx, page, log=print):
+    """Bob: 'Load dashboard' + 'Load monetize' — page par switch ho chuka ho. Followers/Reach/Engage/Monetize."""
+    import re as _re
+    LD.open_url(idx, "fb://professional_dashboard"); time.sleep(8)
+    x = LD.ui_xml(idx)
+    if "Dashboard" not in x:
+        LD.open_facebook(idx); LD.fb_wait_home(idx, 30)
+        LD.tap_text(idx, desc="Professional dashboard") or LD.tap_text(idx, text="Professional dashboard"); time.sleep(8)
+        x = LD.ui_xml(idx)
+    texts = [t for t in _re.findall(r'(?:text|content-desc)="([^"]+)"', x) if t.strip()]
+    blob = " | ".join(texts)
+    res = {}
+    m = _re.search(r"([\d.,]+[KM]?)\s+followers", blob, _re.I)
+    if m:
+        res["followers"] = m.group(1)
+    for key, lab_ in (("reach", "Views|Reach"), ("engage", "Engagement|Interactions")):
+        mm = _re.search(r"(?:" + lab_ + r")\s*\|\s*([\d.,]+[KM]?)", blob, _re.I) or \
+             _re.search(r"([\d.,]+[KM]?)\s*\|\s*(?:" + lab_ + r")", blob, _re.I)
+        if mm:
+            res[key] = mm.group(1)
+    LD.open_url(idx, "fb://professional_dashboard/monetization"); time.sleep(7)
+    mx = LD.ui_xml(idx).lower()
+    if "how do you want to earn" in mx or "where to start" in mx:
+        res["monet"] = "[Setup]"
+    for nm_, key_ in (("stars", "Star"), ("subscriptions", "Subscriptions"), ("content monetization", "Content Monetization"),
+                      ("in-stream", "In-stream ads")):
+        if nm_ in mx and ("onboarded" in mx or "eligible" in mx or "earning" in mx):
+            res["monet"] = key_
+    res["last_update"] = time.strftime("%Y-%m-%d")
+    lst = ld_pages()
+    for p in lst:
+        if p.get("id") == page.get("id"):
+            p.update(res)
+    ld_save_pages(lst)
+    page_stats_set(page.get("name", ""), followers=res.get("followers"), reach=res.get("reach"),
+                   engage=res.get("engage"), monetization=res.get("monet"))
+    return res
 
 
 def ld_page_task(idx, page, kind, extra, log=print, stop=None):
@@ -4771,37 +4855,7 @@ def ld_page_task(idx, page, kind, extra, log=print, stop=None):
     if not LD.fb_switch_page(idx, pname, purl, log=log):
         return False, f"Could not switch to {pname}"
     if kind == "dashboard":
-        LD.open_url(idx, "fb://professional_dashboard"); time.sleep(8)
-        x = LD.ui_xml(idx)
-        if "Dashboard" not in x:
-            LD.open_facebook(idx); LD.fb_wait_home(idx, 30)
-            LD.tap_text(idx, desc="Professional dashboard") or LD.tap_text(idx, text="Professional dashboard"); time.sleep(8)
-            x = LD.ui_xml(idx)
-        texts = [t for t in _re.findall(r'(?:text|content-desc)="([^"]+)"', x) if t.strip()]
-        blob = " | ".join(texts)
-        res = {}
-        m = _re.search(r"([\d.,]+[KM]?)\s+followers", blob, _re.I)
-        if m:
-            res["followers"] = m.group(1)
-        for key, lab_ in (("reach", "Views|Reach"), ("engage", "Engagement|Interactions")):
-            mm = _re.search(r"(?:" + lab_ + r")\s*\|\s*([\d.,]+[KM]?)", blob, _re.I) or \
-                 _re.search(r"([\d.,]+[KM]?)\s*\|\s*(?:" + lab_ + r")", blob, _re.I)
-            if mm:
-                res[key] = mm.group(1)
-        LD.open_url(idx, "fb://professional_dashboard/monetization"); time.sleep(7)
-        mx = LD.ui_xml(idx).lower()
-        if "how do you want to earn" in mx or "where to start" in mx:
-            res["monet"] = "[Setup]"
-        for nm_, key_ in (("stars", "Star"), ("subscriptions", "Subscriptions"), ("content monetization", "Content Monetization"),
-                          ("in-stream", "In-stream ads")):
-            if nm_ in mx and ("onboarded" in mx or "eligible" in mx or "earning" in mx):
-                res["monet"] = key_
-        res["last_update"] = time.strftime("%Y-%m-%d")
-        lst = ld_pages()
-        for p in lst:
-            if p.get("id") == page.get("id"):
-                p.update(res)
-        ld_save_pages(lst)
+        res = ld_read_dashboard(idx, page, log)
         return True, ", ".join(f"{k}={v}" for k, v in res.items() if k != "last_update") or "opened"
     if kind == "join_group":
         ok_n = 0
@@ -4817,17 +4871,19 @@ def ld_page_task(idx, page, kind, extra, log=print, stop=None):
             time.sleep(6)
         return ok_n > 0, f"joined {ok_n}"
     if kind == "delete_posts":
-        want = int(extra or 0); done = 0
+        want = int(extra or 0); done = 0; miss = 0          # want 0 = SAARI posts
         if purl:
             LD.open_url(idx, purl); time.sleep(8)
-        for _ in range(want * 3):
-            if stop() or done >= want:
+        for _ in range(want * 3 if want else 6000):
+            if stop() or (want and done >= want) or miss >= 8:
                 break
             x = LD.ui_xml(idx)
             more = LD._nodes(x, desc="More options") or LD._nodes(x, desc="Actions for this post")
             more = [n for n in more if n[1] > H * 0.25]
             if not more:
+                miss += 1
                 LD.swipe(idx, W // 2, int(H * 0.8), W // 2, int(H * 0.35), 400); time.sleep(3); continue
+            miss = 0
             LD.tap(idx, more[0][0], more[0][1]); time.sleep(3)
             x = LD.ui_xml(idx)
             d = LD._nodes(x, text="Move to trash") or LD._nodes(x, text="Delete post") or LD._nodes(x, text="Delete")
@@ -4840,7 +4896,7 @@ def ld_page_task(idx, page, kind, extra, log=print, stop=None):
                 or LD._nodes(x, text="MOVE", contains=False) or LD._nodes(x, text="DELETE", contains=False)
             if c:
                 LD.tap(idx, c[-1][0], c[-1][1]); done += 1; log(f"  deleted post {done}/{want}"); time.sleep(5)
-        return done > 0, f"deleted {done}/{want}"
+        return done > 0, f"deleted {done}/{want or 'all'}"
     return False, "unknown task"
 
 
@@ -11500,9 +11556,9 @@ class ProUIMixin:
         except Exception:
             pass
 
-    def _lv_build(self, parent, popup=False):
+    def _lv_build(self, parent, popup=False, via=None):
         self._lv_style()
-        v = {"popup": popup}
+        v = {"popup": popup, "via": via}
         tb = tk.Frame(parent, bg="#23272f"); tb.pack(fill="x", padx=0, pady=0)
         v["q"] = tk.StringVar()
         ent = tk.Entry(tb, textvariable=v["q"], width=20, font=("Segoe UI", 12), bg="#e9edf5", fg="#555",
@@ -11642,6 +11698,11 @@ class ProUIMixin:
 
     def _lv_delete(self, v):
         lst = post_log_load()
+        if v.get("via"):
+            other = [e for e in lst if e.get("via") != v["via"]]
+            lst = [e for e in lst if e.get("via") == v["via"]]
+        else:
+            other = []
         if self._lv_checked:
             ids = set(self._lv_checked)
             if not messagebox.askyesno("Logs", T(f"Delete {len(ids)} ticked row(s)?", f"{len(ids)} tick lines delete karein?"),
@@ -11660,7 +11721,7 @@ class ProUIMixin:
                     return
                 keep = [e for e in lst if (e.get("batch") or "") != b]
         with _PLOG_LOCK:
-            json.dump(keep, open(_plog_path(), "w", encoding="utf-8"))
+            json.dump(keep + other, open(_plog_path(), "w", encoding="utf-8"))
         self._logs_refresh()
 
     @staticmethod
@@ -11781,9 +11842,8 @@ class ProUIMixin:
             self._logs_refresh()
 
     def _logs_refresh(self):
-        lst = post_log_load()
+        lst_all = post_log_load()
         stats = page_stats_load()
-        batches = self._lv_batches(lst)
         if not hasattr(self, "_lv_rows_cache"):
             self._lv_rows_cache = {}
         for v in list(getattr(self, "_lv_views", [])):
@@ -11793,6 +11853,8 @@ class ProUIMixin:
                     continue
             except Exception:
                 continue
+            lst = [e for e in lst_all if not v.get("via") or e.get("via") == v["via"]]
+            batches = self._lv_batches(lst)
             try:
                 v["batch_cb"].config(values=["Latest run", "All runs"] + batches)
             except Exception:
@@ -13145,6 +13207,20 @@ class LVTable(tk.Frame):
             w.bind("<Button-5>", lambda e: self.body.yview_scroll(2, "units"))
         self.body.configure(yscrollincrement=self.rh // 2, xscrollincrement=20)
         self.head.configure(xscrollincrement=20)
+        self._lw, self._rs_job = 0, None
+        self.body.bind("<Configure>", self._on_resize, add="+")
+
+    def _on_resize(self, e):
+        """Khidki/tab ka size badle to khane dobara poori chaurai mein phail jayen."""
+        if abs(e.width - self._lw) < 15 or not self.rows:
+            self._lw = e.width; return
+        self._lw = e.width
+        if self._rs_job:
+            try:
+                self.after_cancel(self._rs_job)
+            except Exception:
+                pass
+        self._rs_job = self.after(200, lambda: self.set_rows(self.rows))
 
     def _xview(self, *a):
         self.body.xview(*a); self.head.xview(*a)
@@ -16214,10 +16290,14 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 b.config(width=w)
             return b
 
-        def chk(parent, text, var):
-            return tk.Checkbutton(parent, text=text, variable=var, bg=B["panel"], fg=B["text"], selectcolor=B["panel2"],
-                                  activebackground=B["panel"], activeforeground=B["text"], font=FS, anchor="w",
-                                  highlightthickness=0, bd=0, relief="flat")
+        self._ldp_ck_imgs()
+
+        def chk(parent, text, var, bg=None):
+            bg = bg or B["panel"]
+            return tk.Checkbutton(parent, text="  " + text, variable=var, bg=bg, fg=B["text"], selectcolor=bg,
+                                  activebackground=bg, activeforeground=B["text"], font=("Segoe UI", 11), anchor="w",
+                                  image=self._ldp_ck_off, selectimage=self._ldp_ck_on, compound="left", indicatoron=False,
+                                  highlightthickness=0, bd=0, relief="flat", offrelief="flat", overrelief="flat", cursor="hand2")
 
         def spin(parent, var, lo=0, hi=9999, w=5):
             return tk.Spinbox(parent, from_=lo, to=hi, textvariable=var, width=w, bg=B["panel2"], fg=B["text"],
@@ -16239,7 +16319,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._ldp_timer.pack(side="left", padx=14)
         btn(top, "💾 Save", self._ldp_save_all).pack(side="right")
         btn(top, "🚩 Pages", self._ldp_show_pages, bg=B["red"]).pack(side="right", padx=4)
-        btn(top, "👤 Accounts", self._ldp_show_devices, bg=B["green"]).pack(side="right", padx=4)
+        btn(top, "👤 Accounts", lambda: (self._ldp_tab("am"), self._ldp_am_refresh()), bg=B["green"]).pack(side="right", padx=4)
         self._ldp_find = tk.StringVar()
         e = tk.Entry(top, textvariable=self._ldp_find, bg=B["panel2"], fg=B["text"], insertbackground="white",
                      relief="flat", font=FS, width=22)
@@ -16259,7 +16339,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         tabs = tk.Frame(right, bg=B["bg"]); tabs.pack(fill="x")
         self._ldp_tabs, self._ldp_tabbtn = {}, {}
         holder = tk.Frame(right, bg=B["panel"]); holder.pack(fill="both", expand=True)
-        for key, title in (("dev", "Devices"), ("act", "Active"), ("post", "Auto Post"), ("pm", "Page Manager"), ("rep", "Report")):
+        for key, title in (("dev", "Devices"), ("act", "Active"), ("post", "Auto Post"), ("am", "Accounts"), ("pm", "Page Manager"),
+                           ("rep", "Report")):
             fr = tk.Frame(holder, bg=B["panel"]); fr.place(relx=0, rely=0, relwidth=1, relheight=1)
             self._ldp_tabs[key] = fr
             b = tk.Label(tabs, text=f"   {title}   ", bg=B["bg"], fg=B["text"], font=("Segoe UI", 11, "bold"),
@@ -16272,11 +16353,33 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._ldp_build_post(self._ldp_tabs["post"], cfg)
         self._ldp_build_report(self._ldp_tabs["rep"])
         self._ldp_build_pm(self._ldp_tabs["pm"])
+        self._ldp_build_am(self._ldp_tabs["am"])
         self._ldp_tab("dev")
         self._ldp_runner = None
         self._ldp_sched_done = set()
         self.after(3000, self._ldp_refresh)
         self.after(20000, self._ldp_sched_tick)
+
+    def _ldp_ck_imgs(self):
+        """Checkbox ki tasveerein: khali dabba (safed border) aur bhara (neela + mota safed tick)."""
+        if getattr(self, "_ldp_ck_on", None):
+            return
+        n = max(18, int(18 * ui_zoom()))
+        off = tk.PhotoImage(width=n, height=n); on = tk.PhotoImage(width=n, height=n)
+        bgc, edge, blue = "#2d3244", "#d8dde8", "#1a73e8"
+        off.put(bgc, to=(0, 0, n, n)); on.put(blue, to=(0, 0, n, n))
+        for im, ec in ((off, edge), (on, "#ffffff")):
+            im.put(ec, to=(0, 0, n, 2)); im.put(ec, to=(0, n - 2, n, n)); im.put(ec, to=(0, 0, 2, n)); im.put(ec, to=(n - 2, 0, n, n))
+        t = max(2, n // 7)
+        pts = []
+        for i in range(n // 3):                    # tick ka chhota hissa
+            pts.append((int(n * 0.22) + i, int(n * 0.50) + i))
+        x0, y0 = pts[-1]
+        for i in range(int(n * 0.45)):             # tick ka lamba hissa
+            pts.append((x0 + i, y0 - i))
+        for x, y in pts:
+            on.put("#ffffff", to=(max(0, x), max(0, y - t // 2), min(n, x + t), min(n, y + t)))
+        self._ldp_ck_off, self._ldp_ck_on = off, on
 
     def _ldp_tab(self, key):
         B = self._B
@@ -16326,21 +16429,18 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._ldp_gcb.pack(side="left", padx=6)
         self._ldp_gcb.bind("<<ComboboxSelected>>", lambda e: self._ldp_refresh())
         mid = tk.Frame(f, bg=B["panel"]); mid.pack(fill="both", expand=True, padx=10, pady=(4, 10))
-        cols = [("ld", "LD"), ("nm", "Name"), ("uid", "UID"), ("em", "Email"), ("st", "Status"), ("pl", "Primary Location"),
-                ("cr", "Creation Date"), ("ip", "IP Location"), ("gr", "Group"), ("pg", "Pages"), ("run", "Running")]
+        cols = self._LDP_ACC_COLS
         self._ldp_tbl = LVTable(mid, cols, checkbox=True, select=True, font_size=10, row_scale=1.9,
-                                widths={"ld": 46, "nm": 150, "uid": 140, "em": 210, "st": 110, "pl": 150, "cr": 110,
-                                        "ip": 130, "gr": 140, "pg": 60, "run": 70},
-                                fixed=tuple(k for k, _ in cols), on_menu=self._ldp_dev_menu)
+                                widths=self._LDP_ACC_W, fixed=("ld", "pg", "run", "pf", "gen", "ctry"), on_menu=self._ldp_dev_menu,
+                                on_double=lambda row: self._ldp_edit_acc(int(row[0])))
         import tkinter.font as _tkf
-        side = tk.Frame(mid, bg=B["panel2"], width=_tkf.Font(family="Segoe UI", size=10).measure("Auto Advanced Config (540x960)") + 40)
-        side.pack(side="right", fill="y", padx=(8, 0)); side.pack_propagate(False)
+        side = tk.Frame(mid, bg=B["panel2"], width=_tkf.Font(family="Segoe UI", size=11).measure("Auto Advanced Config (540x960)") + 90)
+        side.pack(side="right", fill="y", padx=(10, 34)); side.pack_propagate(False)
         self._ldp_tbl.pack(side="left", fill="both", expand=True)
-        tk.Label(side, text=" Emulator Setting", bg=B["panel2"], fg=B["text"], font=("Segoe UI", 11, "bold")).pack(anchor="w", pady=(8, 6))
+        tk.Label(side, text=" Emulator Setting", bg=B["panel2"], fg=B["text"], font=("Segoe UI", 13, "bold")).pack(anchor="w", pady=(10, 8))
         def sc(text, k, default):
-            c = tk.Checkbutton(side, text=text, variable=bv(k, default), bg=B["panel2"], fg=B["text"], selectcolor=B["panel"],
-                               activebackground=B["panel2"], font=("Segoe UI", 10), anchor="w", highlightthickness=0, bd=0)
-            c.pack(fill="x", padx=8, pady=1); return c
+            c = chk(side, text, bv(k, default), bg=B["panel2"])
+            c.pack(fill="x", padx=10, pady=3); return c
         sc("Check IP", "check_ip", cfg["check_ip"]); sc("Block IP (Pakistan)", "block_ip", cfg["block_ip"])
         sc("Auto Advanced Config (540x960)", "adv", cfg["adv"])
         rr = tk.Frame(side, bg=B["panel2"]); rr.pack(fill="x", padx=26)
@@ -16455,9 +16555,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             a = accs[k]; i = int(k)
             if gid is not None and i not in gid:
                 continue
-            vals = [i, a.get("name", ""), a.get("uid", ""), a.get("email", ""), a.get("status", "") or "-",
-                    a.get("primary_loc", ""), a.get("created", ""), a.get("ip_loc", ""), a.get("group") or gname.get(i, ""),
-                    pc.get(i, 0) or "", "▶" if live.get(i) or i in (self._ldp_runner.running if self._ldp_runner else {}) else ""]
+            vals = self._ldp_acc_vals(i, a, gname, pc, live)
             if q and q not in " ".join(str(x).lower() for x in vals):
                 continue
             st = str(a.get("status", "")).lower()
@@ -16473,10 +16571,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
     def _ldp_dev_menu(self, row, e):
         k = row[0]
-        if k not in self._ldp_tbl.selected and k not in self._ldp_tbl.checked:
-            self._ldp_tbl._sel_set([k])
-        here = set(self._ldp_tbl.selected) | {k}
-        idxs = sorted(int(x) for x in here)
+        idxs = sorted(int(x) for x in self._ldp_scope(self._ldp_tbl, k))
         a = ld_accounts().get(str(k), {})
         m = tk.Menu(self, tearoff=0, font=("Segoe UI", 10))
         m.add_command(label="📱  Open LDPlayer", command=lambda: [threading.Thread(target=LD.launch, args=(i,), daemon=True).start() for i in idxs])
@@ -16533,12 +16628,12 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     def _ldp_build_active(self, f, cfg):
         B = self._B; chk, spin, lab, btn = self._ldp_chk, self._ldp_spin, self._ldp_lab, self._ldp_btn
         a = cfg["active"]
-        box = tk.Frame(f, bg=B["panel"]); box.pack(fill="both", expand=True, padx=16, pady=12)
+        box = tk.Frame(f, bg=B["panel"]); box.pack(fill="both", expand=True, padx=30, pady=20)
         self._ldp_av = {}
         def row(r, key, title, kind, unit=""):
             v = a.get(key) or [False, 1, 1]
             on = tk.BooleanVar(value=bool(v[0])); vs = [on]
-            chk(box, title, on).grid(row=r, column=0, sticky="w", pady=3)
+            chk(box, title, on).grid(row=r, column=0, sticky="w", pady=6, ipadx=4)
             n1 = tk.IntVar(value=int(v[1] if len(v) > 1 else 1)); vs.append(n1)
             spin(box, n1, 0, 999).grid(row=r, column=1, padx=6)
             if kind == "range":
@@ -16586,7 +16681,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._ldp_ptbl = LVTable(f, cols, checkbox=True, select=True, font_size=10, row_scale=1.9,
                                  widths={"ld": 46, "pg": 170, "st": 70, "tm": 110, "fl": 260, "fc": 60, "pn": 56, "wt": 56,
                                          "dl": 60, "dy": 120, "en": 70, "last": 150},
-                                 fixed=tuple(k for k, _ in cols), on_menu=self._ldp_post_menu,
+                                 fixed=("ld", "fc", "pn", "wt", "dl", "en"), on_menu=self._ldp_post_menu,
                                  on_double=lambda row: self._ldp_edit_page(row[0]))
         self._ldp_ptbl.pack(fill="both", expand=True, padx=10, pady=(0, 10))
         self._ldp_post_refresh()
@@ -16628,9 +16723,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
     def _ldp_post_menu(self, row, e):
         k = row[0]
-        if k not in self._ldp_ptbl.selected and k not in self._ldp_ptbl.checked:
-            self._ldp_ptbl._sel_set([k])
-        ids = set(self._ldp_ptbl.selected) | {k}
+        ids = self._ldp_scope(self._ldp_ptbl, k)
         sel = [p for p in ld_pages() if p.get("id") in ids]
         m = tk.Menu(self, tearoff=0, font=("Segoe UI", 10))
         m.add_command(label="▶  Run post now", command=lambda: self._ldp_post_now(sel))
@@ -16705,6 +16798,143 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             return
         self._ldp_start(sorted(by.items()))
 
+    _LDP_ACC_COLS = [("ld", "LD"), ("nm", "Name"), ("uid", "UID"), ("em", "Email"), ("pw", "Password"), ("fa", "2FA"),
+                     ("pl", "Primary Location"), ("cr", "Creation Date"), ("ip", "IP Location"), ("st", "Status"),
+                     ("lu", "Last Update"), ("gr", "Group"), ("pf", "PF"), ("ctry", "Ctry"), ("fol", "Followers"),
+                     ("dob", "DOB"), ("gen", "Sex"), ("dev", "Device"), ("pg", "Pages"), ("run", "Run")]
+    _LDP_ACC_W = {"ld": 46, "nm": 150, "uid": 140, "em": 230, "pw": 120, "fa": 150, "pl": 170, "cr": 120, "ip": 130,
+                  "st": 100, "lu": 100, "gr": 120, "pf": 40, "ctry": 50, "fol": 80, "dob": 110, "gen": 60, "dev": 130,
+                  "pg": 56, "run": 46}
+
+    def _ldp_acc_vals(self, i, a, gname, pc, live):
+        run = self._ldp_runner.running if getattr(self, "_ldp_runner", None) else {}
+        g = (a.get("gender") or "").upper()
+        return [i, a.get("name", ""), a.get("uid", ""), a.get("email", ""), a.get("password", ""), a.get("twofa", ""),
+                a.get("primary_loc", ""), a.get("created", ""), a.get("ip_loc", ""), a.get("status", "") or "-",
+                a.get("last_update", ""), a.get("group") or gname.get(i, ""), "✔" if a.get("pf") else "",
+                a.get("country", ""), a.get("followers", ""), a.get("dob", ""), {"FEMALE": "F", "MALE": "M"}.get(g, g[:1]),
+                a.get("device", ""), pc.get(i, 0) or "", "▶" if live.get(i) or i in run else ""]
+
+    @staticmethod
+    def _ldp_scope(tbl, k):
+        """Danish ka usool: jo select nahi kiya wo kaam mein nahi. Right-click wali line ticked ho to sab ticked;
+        warna sirf wo line (+ jo lines saath mein highlight ki hon)."""
+        if k in tbl.checked:
+            return set(tbl.checked)
+        if k not in tbl.selected:
+            tbl._sel_set([k])
+        return set(tbl.selected) | {k}
+
+    # ----- Account Manager (Bob ka hara 👤 Accounts window) -----
+    def _ldp_build_am(self, f):
+        B = self._B; lab, btn = self._ldp_lab, self._ldp_btn
+        top = tk.Frame(f, bg=B["panel"]); top.pack(fill="x", padx=10, pady=(10, 4))
+        lab(top, "Group:").pack(side="left")
+        self._ldp_am_grp = tk.StringVar(value="All")
+        self._ldp_am_grpcb = ttk.Combobox(top, textvariable=self._ldp_am_grp, width=18, state="readonly")
+        self._ldp_am_grpcb.pack(side="left", padx=6)
+        self._ldp_am_grpcb.bind("<<ComboboxSelected>>", lambda e: self._ldp_am_refresh())
+        self._ldp_am_q = tk.StringVar()
+        lab(top, "  Search:").pack(side="left")
+        en = tk.Entry(top, textvariable=self._ldp_am_q, bg=B["panel2"], fg=B["text"], insertbackground="white", relief="flat", width=24)
+        en.pack(side="left", padx=6, ipady=3); en.bind("<KeyRelease>", lambda e: self._ldp_am_refresh())
+        btn(top, "⟳ Refresh", self._ldp_am_refresh).pack(side="left", padx=6)
+        self._ldp_am_foot = lab(top, "", fg=B["muted"]); self._ldp_am_foot.pack(side="right")
+        self._ldp_am = LVTable(f, self._LDP_ACC_COLS, checkbox=True, select=True, font_size=10, row_scale=1.9,
+                               widths=self._LDP_ACC_W, fixed=("ld", "pg", "run", "pf", "gen", "ctry"),
+                               on_menu=self._ldp_am_menu, on_double=lambda row: self._ldp_edit_acc(int(row[0])))
+        self._ldp_am.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self._ldp_am_refresh()
+
+    def _ldp_am_refresh(self):
+        accs = ld_accounts(); pages = ld_pages()
+        pc = {}
+        for p in pages:
+            pc[p.get("ld")] = pc.get(p.get("ld"), 0) + 1
+        gname = {}
+        for g in ld_cfg().get("groups", []):
+            for i in g.get("ids") or []:
+                gname.setdefault(i, g["name"])
+        groups = sorted({a.get("group") or gname.get(int(k), "") for k, a in accs.items()} - {""})
+        try:
+            self._ldp_am_grpcb.config(values=["All"] + groups)
+        except Exception:
+            pass
+        g = self._ldp_am_grp.get(); q = self._ldp_am_q.get().strip().lower()
+        live = getattr(self, "_ldp_live", {})
+        rows, bad = [], 0
+        for k in sorted(accs, key=lambda x: int(x)):
+            a = accs[k]; i = int(k)
+            vals = self._ldp_acc_vals(i, a, gname, pc, live)
+            if g not in ("", "All") and vals[11] != g:
+                continue
+            if q and q not in " ".join(str(x).lower() for x in vals):
+                continue
+            st = str(a.get("status", "")).lower()
+            tag = "fail" if any(w in st for w in ("checkpoint", "suspend", "die", "lock", "disabled")) else "ok"
+            bad += tag == "fail"
+            rows.append((k, vals, tag))
+        self._ldp_am.set_rows(rows)
+        self._ldp_am_foot.config(text=f"Total: {len(rows)}    Checkpoint/Suspended: {bad}    Selected: {len(self._ldp_am.checked)}")
+
+    def _ldp_am_menu(self, row, e):
+        tbl = self._ldp_am; k = row[0]
+        keys = self._ldp_scope(tbl, k)
+        idxs = sorted(int(x) for x in keys)
+        m = tk.Menu(self, tearoff=0, font=("Segoe UI", 10))
+        m.add_command(label="📱  Open LDPlayer", command=lambda: [threading.Thread(target=LD.launch, args=(i,), daemon=True).start() for i in idxs])
+        m.add_command(label="✖  Close LDPlayer", command=lambda: [threading.Thread(target=LD.quit, args=(i,), daemon=True).start() for i in idxs])
+        m.add_separator()
+        m.add_command(label="✔  Select", command=lambda: (tbl.checked.update(keys), self._ldp_am_refresh()))
+        m.add_command(label="☐  Unselect", command=lambda: ([tbl.checked.discard(x) for x in keys], self._ldp_am_refresh()))
+        m.add_command(label="☑  Select all", command=lambda: (tbl.checked.update(r[0] for r in tbl.rows), self._ldp_am_refresh()))
+        m.add_command(label="☐  Unselect all", command=lambda: (tbl.checked.clear(), self._ldp_am_refresh()))
+        gm = tk.Menu(m, tearoff=0)
+        for g in ld_cfg().get("groups", []):
+            gm.add_command(label=g["name"], command=lambda g=g: (tbl.checked.update(str(i) for i in g.get("ids") or []), self._ldp_am_refresh()))
+        m.add_cascade(label="☑  Multiple select ▸ By group", menu=gm)
+        def add_group():
+            from tkinter import simpledialog
+            gn = simpledialog.askstring("Group", T("Group name:", "Group ka naam:"), parent=self)
+            if gn is not None:
+                for i in idxs:
+                    ld_update_acc(i, group=gn.strip())
+                self._ldp_am_refresh(); self._ldp_refresh()
+        m.add_command(label="➕  Add to group…", command=add_group)
+        def export(all_=False):
+            import csv
+            fp = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV", "*.csv")], initialfile="ld_ids.csv")
+            if not fp:
+                return
+            ac = ld_accounts(); ks = sorted(ac, key=int) if all_ else [str(i) for i in idxs]
+            with open(fp, "w", newline="", encoding="utf-8-sig") as fh:
+                w = csv.writer(fh); w.writerow([t for _, t in self._LDP_ACC_COLS])
+                for kk in ks:
+                    w.writerow(self._ldp_acc_vals(int(kk), ac.get(kk, {}), {}, {}, {}))
+        me = tk.Menu(m, tearoff=0)
+        me.add_command(label="Selected", command=lambda: export(False)); me.add_command(label="Full", command=lambda: export(True))
+        m.add_cascade(label="⤓  Export", menu=me)
+        cm = tk.Menu(m, tearoff=0)
+        for lbl, key in (("UID", "uid"), ("Email", "email"), ("Password", "password"), ("2FA", "twofa"), ("Name", "name")):
+            cm.add_command(label=lbl, command=lambda key=key: (self.clipboard_clear(), self.clipboard_append(
+                "\n".join(str(ld_accounts().get(str(i), {}).get(key, "")) for i in idxs))))
+        cm.add_command(label="Full info", command=lambda: (self.clipboard_clear(), self.clipboard_append("\n".join(
+            "|".join(str(ld_accounts().get(str(i), {}).get(x, "")) for x in ("uid", "email", "password", "twofa", "name"))
+            for i in idxs))))
+        m.add_cascade(label="📋  Copy info", menu=cm)
+        m.add_command(label="🌐  View profile (in LDPlayer)", command=lambda: [threading.Thread(target=lambda i=i: (
+            LD.launch(i), ld_wait_boot(i, 180) and (time.sleep(5), LD.open_url(i, f"fb://profile/{ld_accounts().get(str(i), {}).get('uid', '')}"))),
+            daemon=True).start() for i in idxs[:4]])
+        m.add_separator()
+        m.add_command(label="▶  Run Active now", command=lambda: self._ldp_start([(i, [("active", None)]) for i in idxs]))
+        m.add_command(label="🎬  Run its pages' posts now", command=lambda: self._ldp_start(
+            [(i, [("post", p) for p in ld_pages() if p.get("ld") == i and p.get("reel_dir")]) for i in idxs]))
+        m.add_command(label="✏  Edit", command=lambda: self._ldp_edit_acc(int(k)))
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+
     # ----- Page Manager (Bob ka laal 🚩 Pages window) -----
     def _ldp_build_pm(self, f):
         B = self._B; lab, btn = self._ldp_lab, self._ldp_btn
@@ -16725,7 +16955,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._ldp_pm = LVTable(f, cols, checkbox=True, select=True, font_size=10, row_scale=1.9,
                                widths={"no": 44, "ld": 46, "pg": 190, "uid": 150, "fol": 80, "mon": 150, "rch": 90, "eng": 70,
                                        "pc": 60, "st": 80, "upd": 100, "grp": 110},
-                               fixed=tuple(k for k, _ in cols), on_menu=self._ldp_pm_menu,
+                               fixed=("no", "ld", "pc"), on_menu=self._ldp_pm_menu,
                                on_double=lambda row: self._ldp_pm_view([row[0]]))
         self._ldp_pm.pack(fill="both", expand=True, padx=10, pady=(0, 10))
         self._ldp_pm_refresh()
@@ -16762,10 +16992,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
     def _ldp_pm_menu(self, row, e):
         k = row[0]
-        if k not in self._ldp_pm.selected and k not in self._ldp_pm.checked:
-            self._ldp_pm._sel_set([k])
-        sel = self._ldp_pm_sel(k)
-        ids = {p["id"] for p in sel}
+        ids = self._ldp_scope(self._ldp_pm, k)
+        sel = [p for p in ld_pages() if p.get("id") in ids]
         tbl = self._ldp_pm
         m = tk.Menu(self, tearoff=0, font=("Segoe UI", 10))
         m.add_command(label="📱  Open LDPlayer", command=lambda: [threading.Thread(target=LD.launch, args=(int(p["ld"]),), daemon=True).start()
@@ -16860,14 +17088,24 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         extra = None
         if what == "delete_posts":
             from tkinter import simpledialog
-            n = simpledialog.askinteger("Delete All Posts", T(
-                f"This DELETES posts on {len(pages)} page(s) on Facebook and cannot be undone.\nHow many latest posts per page to delete?",
-                f"Ye {len(pages)} page(s) ki posts Facebook se DELETE karega, wapas nahi aayengi.\nHar page ki kitni nayi posts delete karni hain?"),
-                parent=self, minvalue=1, maxvalue=500, initialvalue=10)
-            if not n:
+            names = ", ".join(p.get("name", "") for p in pages[:6]) + (" …" if len(pages) > 6 else "")
+            a = messagebox.askyesnocancel("Delete Posts", T(
+                f"Pages ({len(pages)}): {names}\n\nThis DELETES posts on Facebook and cannot be undone.\n\n"
+                f"YES = delete ALL posts\nNO = choose how many latest posts\nCANCEL = stop",
+                f"Pages ({len(pages)}): {names}\n\nYe Facebook se posts DELETE karega, wapas nahi aayengi.\n\n"
+                f"YES = SAARI posts delete\nNO = kitni nayi posts, wo chuno\nCANCEL = ruk jao"), parent=self)
+            if a is None:
                 return
-            if not messagebox.askyesno("Delete All Posts", T(f"Sure? {n} posts × {len(pages)} page(s).",
-                                                              f"Pakka? {n} posts × {len(pages)} page(s).")):
+            if a:
+                n = 0
+            else:
+                n = simpledialog.askinteger("Delete Posts", T("How many latest posts per page?", "Har page ki kitni nayi posts?"),
+                                            parent=self, minvalue=1, maxvalue=5000, initialvalue=10)
+                if not n:
+                    return
+            if not messagebox.askyesno("Delete Posts", T(f"Sure? {'ALL' if n == 0 else n} posts × {len(pages)} page(s): {names}",
+                                                          f"Pakka? {'SAARI' if n == 0 else n} posts × {len(pages)} page(s): {names}"),
+                                       parent=self):
                 return
             extra = n
         elif what == "join_group":
@@ -16883,25 +17121,11 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
     # ----- Report tab (Bob ke Logs jaisa) -----
     def _ldp_build_report(self, f):
-        cols = [("no", "No."), ("t", "Timestamp"), ("ld", "LD"), ("acc", "Account/Page"), ("ip", "IP Location"),
-                ("act", "Activity"), ("st", "Status"), ("err", "Error"), ("posted", "Posted"), ("files", "Files")]
-        bar = tk.Frame(f, bg=self._B["panel"]); bar.pack(fill="x", padx=10, pady=(10, 4))
-        self._ldp_btn(bar, "⟳", self._ldp_report_refresh).pack(side="left")
-        self._ldp_btn(bar, "🗑 Clear", lambda: (_save(LD_REPORT_FILE, []), self._ldp_report_refresh()), bg=self._B["red"]).pack(side="left", padx=6)
-        self._ldp_rtbl = LVTable(f, cols, checkbox=False, font_size=10, row_scale=1.9,
-                                 widths={"no": 50, "t": 170, "ld": 50, "acc": 180, "ip": 140, "act": 110, "st": 70, "err": 330,
-                                         "posted": 70, "files": 60}, fixed=tuple(k for k, _ in cols))
-        self._ldp_rtbl.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        """Report = bilkul Logs Viewer jaisa (search, runs dropdown, delete, export, folder, green monetize) — sirf LDPlayer runs."""
+        self._ldp_rep_view = self._lv_build(f, popup=True, via="LDPlayer")
 
     def _ldp_report_refresh(self):
-        r = list(reversed(_load(LD_REPORT_FILE, []) or []))[:1500]
-        rows = []
-        for i, x in enumerate(r, 1):
-            tag = "mon" if x.get("status") == "OK" else ("fail" if x.get("error") else "ok")
-            rows.append((f"r{i}", [i, x.get("time", ""), x.get("ld", ""), x.get("account", ""), x.get("ip", ""),
-                                   x.get("activity", ""), x.get("status", ""), x.get("error", ""), x.get("posted", ""),
-                                   x.get("files", "")], tag))
-        self._ldp_rtbl.set_rows(rows)
+        self._logs_refresh()
 
     # ----- run control -----
     def _ldp_play_click(self):
