@@ -4418,13 +4418,14 @@ def bob_import(bob_dir, log=print):
         except Exception as e:
             log(f"[Bob] ACC_ACTIVE: {e}")
         # 4) pages + schedule  (Bob ka 'Enable Post' page_N.config mein)
-        en_map = {}
+        en_map, dash_map = {}, {}
         for f in glob.glob(os.path.join(sysd, ".data", "pages", "page_*.config")):
             try:
                 pc_ = json.load(open(f, encoding="utf-8"))
                 for nm_, v_ in (pc_.get("reels") or {}).items():
                     if isinstance(v_, dict):
                         en_map[(int(pc_.get("id", -1) if str(pc_.get("id", "")).isdigit() else -1), nm_)] = bool(v_.get("post_enable"))
+                        dash_map[(int(pc_.get("id", -1) if str(pc_.get("id", "")).isdigit() else -1), nm_)] = v_.get("dashboard") or {}
             except Exception:
                 pass
         try:
@@ -4462,6 +4463,12 @@ def bob_import(bob_dir, log=print):
                           "caption_file": bool(rc.get("caption_file_only")), "hashtag": rc.get("hashtag", ""),
                           "days": [bool(wk.get(d, True)) for d in ("monday", "tuesday", "wednesday", "thursday",
                                                                     "friday", "saturday", "sunday")]})
+                d_ = dash_map.get((int(i), name)) or {}
+                if d_:
+                    p.update({"followers": d_.get("follower", ""), "reach": d_.get("reach", ""), "engage": d_.get("engage", ""),
+                              "monet": d_.get("monetize", ""), "page_status": d_.get("status", ""),
+                              "posts_count": d_.get("posts_count", ""), "earning": d_.get("earning", ""),
+                              "last_update": d_.get("update", ""), "ip_loc": d_.get("ip_location", "")})
                 if (int(i), name) in en_map:
                     p["enabled"] = en_map[(int(i), name)] and bool(p.get("reel_dir"))
                 else:
@@ -4661,6 +4668,18 @@ class LDRunner:
                     break
                 if kind == "post":
                     self._post_page(idx, obj, tag, iploc)
+                elif kind in ("dashboard", "delete_posts", "join_group"):
+                    p_, extra_ = obj
+                    self.set_act(idx, f"{kind} ({p_.get('name')})")
+                    ok, msg = ld_page_task(idx, p_, kind, extra_, lambda m: self.log(f"{tag} {m}"), self.is_stopped)
+                    ld_report_add({"ld": idx, "account": p_.get("name"), "ip": iploc,
+                                   "activity": {"dashboard": "Check Dashboard", "delete_posts": "Delete Posts",
+                                                "join_group": "Join Group"}[kind],
+                                   "status": "OK" if ok else "-", "error": "" if ok else msg, "posted": msg if ok else ""})
+                    try:
+                        self.app.after(0, self.app._ldp_pm_refresh)
+                    except Exception:
+                        pass
                 elif kind == "active":
                     self.set_act(idx, "Active")
                     ok = ld_active(idx, cfg.get("active") or {}, self.log, self.is_stopped)
@@ -4738,6 +4757,91 @@ class LDRunner:
         ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "OK" if done else "-",
                        "error": err, "posted": f"{done}|{len(todo)}", "files": len(files) - done})
         self.log(f"{tag} {pname}: reel {done}/{len(todo)}")
+
+
+def ld_page_task(idx, page, kind, extra, log=print, stop=None):
+    """Page Manager 'Run Page' kaam (LD par): Check Dashboard / Delete posts / Join group. Return (ok, msg)."""
+    import re as _re
+    stop = stop or (lambda: False)
+    pname = page.get("name", ""); purl = f"fb://page/{page['uid']}" if page.get("uid") else None
+    W, H = LD.screen_size(idx)
+    LD.adb(idx, f"shell am force-stop {LD.FB_PKG}"); LD.open_facebook(idx)
+    if not LD.fb_wait_home(idx, 70):
+        return False, "Facebook home not loaded"
+    if not LD.fb_switch_page(idx, pname, purl, log=log):
+        return False, f"Could not switch to {pname}"
+    if kind == "dashboard":
+        LD.open_url(idx, "fb://professional_dashboard"); time.sleep(8)
+        x = LD.ui_xml(idx)
+        if "Dashboard" not in x:
+            LD.open_facebook(idx); LD.fb_wait_home(idx, 30)
+            LD.tap_text(idx, desc="Professional dashboard") or LD.tap_text(idx, text="Professional dashboard"); time.sleep(8)
+            x = LD.ui_xml(idx)
+        texts = [t for t in _re.findall(r'(?:text|content-desc)="([^"]+)"', x) if t.strip()]
+        blob = " | ".join(texts)
+        res = {}
+        m = _re.search(r"([\d.,]+[KM]?)\s+followers", blob, _re.I)
+        if m:
+            res["followers"] = m.group(1)
+        for key, lab_ in (("reach", "Views|Reach"), ("engage", "Engagement|Interactions")):
+            mm = _re.search(r"(?:" + lab_ + r")\s*\|\s*([\d.,]+[KM]?)", blob, _re.I) or \
+                 _re.search(r"([\d.,]+[KM]?)\s*\|\s*(?:" + lab_ + r")", blob, _re.I)
+            if mm:
+                res[key] = mm.group(1)
+        LD.open_url(idx, "fb://professional_dashboard/monetization"); time.sleep(7)
+        mx = LD.ui_xml(idx).lower()
+        if "how do you want to earn" in mx or "where to start" in mx:
+            res["monet"] = "[Setup]"
+        for nm_, key_ in (("stars", "Star"), ("subscriptions", "Subscriptions"), ("content monetization", "Content Monetization"),
+                          ("in-stream", "In-stream ads")):
+            if nm_ in mx and ("onboarded" in mx or "eligible" in mx or "earning" in mx):
+                res["monet"] = key_
+        res["last_update"] = time.strftime("%Y-%m-%d")
+        lst = ld_pages()
+        for p in lst:
+            if p.get("id") == page.get("id"):
+                p.update(res)
+        ld_save_pages(lst)
+        return True, ", ".join(f"{k}={v}" for k, v in res.items() if k != "last_update") or "opened"
+    if kind == "join_group":
+        ok_n = 0
+        for g in [g.strip() for g in str(extra or "").replace("\n", ",").split(",") if g.strip()]:
+            if stop():
+                break
+            gid = _re.search(r"groups/([^/?#]+)", g)
+            url = f"fb://group/{gid.group(1) if gid else g}"
+            LD.open_url(idx, url); time.sleep(8)
+            if LD.tap_text(idx, text="Join group", log=log) or LD.tap_text(idx, text="Join", log=log):
+                ok_n += 1; time.sleep(4)
+                LD.tap_text(idx, text="Submit"); LD.tap_text(idx, text="Not now")
+            time.sleep(6)
+        return ok_n > 0, f"joined {ok_n}"
+    if kind == "delete_posts":
+        want = int(extra or 0); done = 0
+        if purl:
+            LD.open_url(idx, purl); time.sleep(8)
+        for _ in range(want * 3):
+            if stop() or done >= want:
+                break
+            x = LD.ui_xml(idx)
+            more = LD._nodes(x, desc="More options") or LD._nodes(x, desc="Actions for this post")
+            more = [n for n in more if n[1] > H * 0.25]
+            if not more:
+                LD.swipe(idx, W // 2, int(H * 0.8), W // 2, int(H * 0.35), 400); time.sleep(3); continue
+            LD.tap(idx, more[0][0], more[0][1]); time.sleep(3)
+            x = LD.ui_xml(idx)
+            d = LD._nodes(x, text="Move to trash") or LD._nodes(x, text="Delete post") or LD._nodes(x, text="Delete")
+            if not d:
+                LD.back(idx); time.sleep(2)
+                LD.swipe(idx, W // 2, int(H * 0.8), W // 2, int(H * 0.45), 400); time.sleep(3); continue
+            LD.tap(idx, d[0][0], d[0][1]); time.sleep(3)
+            x = LD.ui_xml(idx)
+            c = LD._nodes(x, text="Move", contains=False) or LD._nodes(x, text="Delete", contains=False) \
+                or LD._nodes(x, text="MOVE", contains=False) or LD._nodes(x, text="DELETE", contains=False)
+            if c:
+                LD.tap(idx, c[-1][0], c[-1][1]); done += 1; log(f"  deleted post {done}/{want}"); time.sleep(5)
+        return done > 0, f"deleted {done}/{want}"
+    return False, "unknown task"
 
 
 def ld_active(idx, a, log=print, stop=None):
@@ -16155,7 +16259,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         tabs = tk.Frame(right, bg=B["bg"]); tabs.pack(fill="x")
         self._ldp_tabs, self._ldp_tabbtn = {}, {}
         holder = tk.Frame(right, bg=B["panel"]); holder.pack(fill="both", expand=True)
-        for key, title in (("dev", "Devices"), ("act", "Active"), ("post", "Auto Post"), ("rep", "Report")):
+        for key, title in (("dev", "Devices"), ("act", "Active"), ("post", "Auto Post"), ("pm", "Page Manager"), ("rep", "Report")):
             fr = tk.Frame(holder, bg=B["panel"]); fr.place(relx=0, rely=0, relwidth=1, relheight=1)
             self._ldp_tabs[key] = fr
             b = tk.Label(tabs, text=f"   {title}   ", bg=B["bg"], fg=B["text"], font=("Segoe UI", 11, "bold"),
@@ -16167,6 +16271,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._ldp_build_active(self._ldp_tabs["act"], cfg)
         self._ldp_build_post(self._ldp_tabs["post"], cfg)
         self._ldp_build_report(self._ldp_tabs["rep"])
+        self._ldp_build_pm(self._ldp_tabs["pm"])
         self._ldp_tab("dev")
         self._ldp_runner = None
         self._ldp_sched_done = set()
@@ -16186,7 +16291,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._ldp_tab("dev")
 
     def _ldp_show_pages(self):
-        self._ldp_tab("post")
+        self._ldp_tab("pm"); self._ldp_pm_refresh()
 
     # ----- Devices tab -----
     def _ldp_build_devices(self, f, cfg):
@@ -16598,6 +16703,182 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         if not by:
             messagebox.showwarning("LDPlayer", T("Tick pages that have a Reels folder.", "Reels folder wale pages tick karein."))
             return
+        self._ldp_start(sorted(by.items()))
+
+    # ----- Page Manager (Bob ka laal 🚩 Pages window) -----
+    def _ldp_build_pm(self, f):
+        B = self._B; lab, btn = self._ldp_lab, self._ldp_btn
+        top = tk.Frame(f, bg=B["panel"]); top.pack(fill="x", padx=10, pady=(10, 4))
+        lab(top, "Group:").pack(side="left")
+        self._ldp_pm_grp = tk.StringVar(value="All")
+        self._ldp_pm_grpcb = ttk.Combobox(top, textvariable=self._ldp_pm_grp, width=16, state="readonly")
+        self._ldp_pm_grpcb.pack(side="left", padx=6)
+        self._ldp_pm_grpcb.bind("<<ComboboxSelected>>", lambda e: self._ldp_pm_refresh())
+        self._ldp_pm_q = tk.StringVar()
+        lab(top, "  Search:").pack(side="left")
+        en = tk.Entry(top, textvariable=self._ldp_pm_q, bg=B["panel2"], fg=B["text"], insertbackground="white", relief="flat", width=22)
+        en.pack(side="left", padx=6, ipady=3); en.bind("<KeyRelease>", lambda e: self._ldp_pm_refresh())
+        btn(top, "⟳ Refresh", self._ldp_pm_refresh).pack(side="left", padx=6)
+        self._ldp_pm_foot = lab(top, "", fg=B["muted"]); self._ldp_pm_foot.pack(side="right")
+        cols = [("no", "No."), ("ld", "LD"), ("pg", "Page Name"), ("uid", "ID"), ("fol", "Followers"), ("mon", "Monetization"),
+                ("rch", "Reach"), ("eng", "Engage"), ("pc", "Posts"), ("st", "Status"), ("upd", "Last Update"), ("grp", "Group")]
+        self._ldp_pm = LVTable(f, cols, checkbox=True, select=True, font_size=10, row_scale=1.9,
+                               widths={"no": 44, "ld": 46, "pg": 190, "uid": 150, "fol": 80, "mon": 150, "rch": 90, "eng": 70,
+                                       "pc": 60, "st": 80, "upd": 100, "grp": 110},
+                               fixed=tuple(k for k, _ in cols), on_menu=self._ldp_pm_menu,
+                               on_double=lambda row: self._ldp_pm_view([row[0]]))
+        self._ldp_pm.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self._ldp_pm_refresh()
+
+    def _ldp_pm_refresh(self):
+        pages = ld_pages()
+        grps = sorted({p.get("group") for p in pages if p.get("group")})
+        try:
+            self._ldp_pm_grpcb.config(values=["All"] + grps)
+        except Exception:
+            pass
+        g = self._ldp_pm_grp.get(); q = self._ldp_pm_q.get().strip().lower()
+        rows, n_iss, n_mon = [], 0, 0
+        for i, p in enumerate(sorted(pages, key=lambda x: (int(x.get("ld", 0)), x.get("name", ""))), 1):
+            if g not in ("", "All") and p.get("group") != g:
+                continue
+            if q and q not in (p.get("name", "") + " " + str(p.get("uid", "")) + " " + str(p.get("ld"))).lower():
+                continue
+            st = p.get("page_status") or p.get("status") or ""
+            mon = p.get("monet") or ""
+            iss = st and st.lower() not in ("good", "ok", "live")
+            n_iss += 1 if iss else 0; n_mon += 1 if mon and mon.strip() not in ("", "-") else 0
+            vals = [i, p.get("ld"), p.get("name", ""), p.get("uid", ""), p.get("followers", ""), mon, p.get("reach", ""),
+                    p.get("engage", ""), p.get("posts_count", ""), st, p.get("last_update", ""), p.get("group", "")]
+            rows.append((p["id"], vals, "issue" if iss else ("mon" if mon and "setup" not in mon.lower() else "ok")))
+        self._ldp_pm.set_rows(rows)
+        self._ldp_pm_foot.config(text=f"Total: {len(pages)}    Issues: {n_iss}    Monetize: {n_mon}")
+
+    def _ldp_pm_sel(self, k=None):
+        ids = set(self._ldp_pm.checked) | set(self._ldp_pm.selected)
+        if k:
+            ids.add(k)
+        return [p for p in ld_pages() if p.get("id") in ids]
+
+    def _ldp_pm_menu(self, row, e):
+        k = row[0]
+        if k not in self._ldp_pm.selected and k not in self._ldp_pm.checked:
+            self._ldp_pm._sel_set([k])
+        sel = self._ldp_pm_sel(k)
+        ids = {p["id"] for p in sel}
+        tbl = self._ldp_pm
+        m = tk.Menu(self, tearoff=0, font=("Segoe UI", 10))
+        m.add_command(label="📱  Open LDPlayer", command=lambda: [threading.Thread(target=LD.launch, args=(int(p["ld"]),), daemon=True).start()
+                                                                  for p in {int(x["ld"]): x for x in sel}.values()])
+        m.add_separator()
+        m.add_command(label="✔  Select", command=lambda: (tbl.checked.update(ids), tbl._draw()))
+        m.add_command(label="☐  Unselect", command=lambda: ([tbl.checked.discard(x) for x in ids], tbl._draw()))
+        def select_to():
+            keys = [r[0] for r in tbl.rows] if hasattr(tbl, "rows") else []
+            if k in keys and tbl.checked:
+                idxs = [keys.index(x) for x in tbl.checked if x in keys] + [keys.index(k)]
+                tbl.checked.update(keys[min(idxs):max(idxs) + 1]); tbl._draw()
+        m.add_command(label="⇣  Select to here", command=select_to)
+        mg = tk.Menu(m, tearoff=0)
+        for g in sorted({p.get("group") for p in ld_pages() if p.get("group")}):
+            mg.add_command(label=g, command=lambda g=g: (tbl.checked.update(p["id"] for p in ld_pages() if p.get("group") == g), tbl._draw()))
+        m.add_cascade(label="☑  Multiple select ▸ By group", menu=mg)
+        m.add_command(label="➕  Add to group…", command=lambda: self._ldp_pm_group(ids))
+        me = tk.Menu(m, tearoff=0)
+        me.add_command(label="Selected", command=lambda: self._ldp_pm_export(sel))
+        me.add_command(label="Full", command=lambda: self._ldp_pm_export(ld_pages()))
+        m.add_cascade(label="⤓  Export", menu=me)
+        m.add_command(label="⧉  Copy info", command=lambda: self._ldp_pm_copy(sel))
+        m.add_command(label="🌐  View Page (in LDPlayer)", command=lambda: self._ldp_pm_view(list(ids)))
+        mr = tk.Menu(m, tearoff=0)
+        mr.add_command(label="Page from list", command=lambda: self._ldp_pm_remove(ids))
+        mr.add_command(label="Page UID", command=lambda: self._ldp_pm_set(ids, uid=""))
+        mr.add_command(label="Monetize status", command=lambda: self._ldp_pm_set(ids, monet=""))
+        mr.add_command(label="Status", command=lambda: self._ldp_pm_set(ids, page_status="", status=""))
+        m.add_cascade(label="🗑  Remove", menu=mr)
+        mrun = tk.Menu(m, tearoff=0)
+        mrun.add_command(label="Check Dashboard", command=lambda: self._ldp_pm_run(sel, "dashboard"))
+        mrun.add_command(label="Delete All Posts…", command=lambda: self._ldp_pm_run(sel, "delete_posts"))
+        mrun.add_command(label="Join Group by ID / Link…", command=lambda: self._ldp_pm_run(sel, "join_group"))
+        mrun.add_command(label="Run post now", command=lambda: self._ldp_post_now(sel))
+        m.add_cascade(label="▶  Run Page", menu=mrun)
+        m.add_separator()
+        m.add_command(label="⏹  Close LDPlayer", command=lambda: [threading.Thread(target=LD.quit, args=(int(p["ld"]),), daemon=True).start()
+                                                                  for p in {int(x["ld"]): x for x in sel}.values()])
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+
+    def _ldp_pm_set(self, ids, **kw):
+        lst = ld_pages()
+        for p in lst:
+            if p.get("id") in ids:
+                p.update(kw)
+        ld_save_pages(lst); self._ldp_pm_refresh()
+
+    def _ldp_pm_group(self, ids):
+        from tkinter import simpledialog
+        g = simpledialog.askstring("Group", T("Group name:", "Group ka naam:"), parent=self)
+        if g is not None:
+            self._ldp_pm_set(ids, group=g.strip())
+
+    def _ldp_pm_remove(self, ids):
+        if not messagebox.askyesno("Page Manager", T(f"Remove {len(ids)} page(s) from the list? (Facebook is not touched)",
+                                                     f"{len(ids)} page list se hatayein? (Facebook ko kuch nahi hota)")):
+            return
+        ld_save_pages([p for p in ld_pages() if p.get("id") not in ids]); self._ldp_pm_refresh(); self._ldp_post_refresh()
+
+    def _ldp_pm_export(self, pages):
+        import csv
+        fp = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV", "*.csv")], initialfile="pages.csv")
+        if not fp:
+            return
+        keys = ["ld", "name", "uid", "followers", "monet", "reach", "engage", "posts_count", "page_status", "last_update", "group", "reel_dir"]
+        with open(fp, "w", newline="", encoding="utf-8-sig") as fh:
+            w = csv.writer(fh); w.writerow(keys)
+            for p in pages:
+                w.writerow([p.get(k, "") for k in keys])
+        self.log(f"[Pages] exported {len(pages)} → {fp}")
+
+    def _ldp_pm_copy(self, pages):
+        txt = "\n".join(f"{p.get('ld')}\t{p.get('name','')}\t{p.get('uid','')}\t{p.get('followers','')}\t{p.get('monet','')}" for p in pages)
+        self.clipboard_clear(); self.clipboard_append(txt)
+
+    def _ldp_pm_view(self, ids):
+        for p in [x for x in ld_pages() if x.get("id") in ids][:4]:
+            def go(p=p):
+                i = int(p["ld"]); LD.launch(i)
+                if ld_wait_boot(i, 180):
+                    time.sleep(5)
+                    LD.open_url(i, f"fb://page/{p['uid']}" if p.get("uid") else LD._page_url(p.get("name", "")))
+            threading.Thread(target=go, daemon=True).start()
+
+    def _ldp_pm_run(self, pages, what):
+        if not pages:
+            return
+        extra = None
+        if what == "delete_posts":
+            from tkinter import simpledialog
+            n = simpledialog.askinteger("Delete All Posts", T(
+                f"This DELETES posts on {len(pages)} page(s) on Facebook and cannot be undone.\nHow many latest posts per page to delete?",
+                f"Ye {len(pages)} page(s) ki posts Facebook se DELETE karega, wapas nahi aayengi.\nHar page ki kitni nayi posts delete karni hain?"),
+                parent=self, minvalue=1, maxvalue=500, initialvalue=10)
+            if not n:
+                return
+            if not messagebox.askyesno("Delete All Posts", T(f"Sure? {n} posts × {len(pages)} page(s).",
+                                                              f"Pakka? {n} posts × {len(pages)} page(s).")):
+                return
+            extra = n
+        elif what == "join_group":
+            from tkinter import simpledialog
+            extra = simpledialog.askstring("Join Group", T("Group IDs or links (comma separated):",
+                                                           "Group IDs ya links (comma se alag):"), parent=self)
+            if not extra:
+                return
+        by = {}
+        for p in pages:
+            by.setdefault(int(p["ld"]), []).append((what, (p, extra)))
         self._ldp_start(sorted(by.items()))
 
     # ----- Report tab (Bob ke Logs jaisa) -----
