@@ -142,3 +142,9 @@ Backup copy on PC: Downloads\Bob_backup_2026-12-14 (bob.config + bob_daily_snaps
   Bob typed "post title" + description; check what enables Share (title? keyboard focus? video processing?).
 - Rules for fix: on any stuck step STOP that page (no force-stop + retry next file), report clear error; never loop files.
 - Need uiautomator XML dumps of: editor screen (Next button), Reel Settings (Share now enabled vs disabled), profile switcher.
+Live log of that run:
+  LD1: IP ok -> "scanning for Millie Diaries" -> "switching to Millie Diaries" -> video 1: "Create reel screen not found"
+       -> video 2: FB force-stopped/reopened -> switcher: Switch now/Switch to/Switch Profile/Switch profile not found
+       -> "Could not switch" -> reel 0/3 -> LD closed.
+  LD2: "already on page: Vaxony" (WEAK check — may be wrong, must verify real active profile) -> tapped Next ->
+       tapped Share now (button disabled) -> stuck in "Facebook uploading" wait.
