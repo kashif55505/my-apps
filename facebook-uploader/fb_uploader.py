@@ -4073,11 +4073,6 @@ class LD:
                 LD.tap(index, n[0][0], n[0][1]); time.sleep(4); break
         x = LD.ui_xml(index)
         # pehle hi page par ho? (menu mein upar page ka naam)
-        top = LD._nodes(x, text=pn)
-        if top and top[0][1] < LD.screen_size(index)[1] * 0.35 and "Switch to " + pn not in x:
-            log(f"  already on page: {pn}")
-            LD.back(index); time.sleep(2)
-            return True
         # 2) profile switcher kholo (neeche teer / 'See all profiles' / 'Switch profile')
         opened = False
         for kw in (dict(desc="Switch profile"), dict(desc="See all profiles"), dict(text="See all profiles"),
@@ -4117,107 +4112,180 @@ class LD:
         return False
 
     @staticmethod
-    def fb_post_reel_bob(index, local_file, caption, log=print, page_name="", page_url=None, set_act=None):
-        """Bob ke exact kadam: FB home -> page switch -> video DKVIDEO album -> Create reel -> album chuno ->
-        Next -> caption (ADB Keyboard) -> Share now -> 'Your reel is published' ka intezaar.
-        Return: (ok, message)"""
+    def _node_list(xml):
+        """Har node: (text, desc, x, y, enabled)"""
+        import re
+        out = []
+        for m in re.finditer(r"<node[^>]*>", xml):
+            tag = m.group(0)
+            def a(n):
+                mm = re.search(n + r'="([^"]*)"', tag)
+                return mm.group(1) if mm else ""
+            b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', tag)
+            if not b:
+                continue
+            x1, y1, x2, y2 = map(int, b.groups())
+            out.append((a("text"), a("content-desc"), (x1 + x2) // 2, (y1 + y2) // 2, a("enabled") != "false"))
+        return out
+
+    @staticmethod
+    def fb_on_page(index, page_name, log=print):
+        """Pakka check: apni profile kholo (jo bhi abhi active hai) aur dekho upar page ka naam hai ya nahi."""
+        pn = (page_name or "").strip().lower()
+        if not pn:
+            return True
+        LD.open_url(index, "fb://profile"); time.sleep(7)
+        x = LD.ui_xml(index)
+        H = LD.screen_size(index)[1]
+        ok = any((t or d).strip().lower() == pn and y < H * 0.6 for t, d, _x, y, _e in LD._node_list(x))
+        LD.back(index); time.sleep(2)
+        log(f"  active profile is page '{page_name}': {'YES' if ok else 'NO'}")
+        return ok
+
+    @staticmethod
+    def fb_post_reel_bob(index, local_file, caption, log=print, page_name="", page_url=None, set_act=None, stop=None,
+                         title=None):
+        """Bob ke EXACT kadam (14-Dec dobara dekh kar): FB home -> page pakka -> video DKVIDEO album ->
+        Home 'Reels' tab -> 'Create reel' -> album DKVIDEO -> video -> neela teer 'Next' -> Reel Settings
+        (Share now neela hona chahiye) -> Title + Description -> Share now -> 'Your reel is published/uploaded'.
+        Koi bhi kadam atke to wahin ruk jao (retry/force-stop nahi). Return (ok, message)."""
         act = set_act or (lambda t: None)
+        stop = stop or (lambda: False)
         W, H = LD.screen_size(index)
+
+        def wait_for(pred, secs, step=2):
+            end = time.time() + secs
+            while time.time() < end and not stop():
+                x_ = LD.ui_xml(index)
+                if pred(x_):
+                    return x_
+                time.sleep(step)
+            return ""
+
+        def nodes(x_):
+            return LD._node_list(x_)
+
         try:
             act("Open Facebook")
-            LD.adb(index, f"shell am force-stop {LD.FB_PKG}")
             LD.open_facebook(index)
             act("Facebook home")
             if not LD.fb_wait_home(index, 70):
                 return False, "Facebook home not loaded (logged out / checkpoint?)"
             if page_name:
-                act(f"Switching to {page_name}")
-                if not LD.fb_switch_page(index, page_name, page_url, log=log):
-                    return False, f"Could not switch to page {page_name}"
+                act("Check profile")
+                if not LD.fb_on_page(index, page_name, log):
+                    act(f"Switching to {page_name}")
+                    LD.fb_switch_page(index, page_name, page_url, log=log)
+                    if not LD.fb_on_page(index, page_name, log):
+                        return False, f"Could not switch to page {page_name} (stopped, nothing posted)"
+                LD.open_facebook(index); LD.fb_wait_home(index, 40)
+            if stop():
+                return False, "stopped"
             act("Loading files")
             LD.push_reel_video(index, local_file)
-            # Create reel kholo: home '+'/Create -> Reel ; ya Reels tab -> Create
+            # Home -> 'Reels' sub-tab (Stories | Reels) -> 'Create reel'
             act("Check reel button")
-            opened = False
-            for _try in range(3):
-                x = LD.ui_xml(index)
-                if "Create reel" in x and ("Gallery" in x or "Select multiple" in x):
-                    opened = True; break
-                n = LD._nodes(x, desc="Create") or LD._nodes(x, text="Create")
-                if n:
-                    LD.tap(index, n[0][0], n[0][1]); time.sleep(3)
-                    x2 = LD.ui_xml(index)
-                    m = LD._nodes(x2, text="Reel", contains=False) or LD._nodes(x2, desc="Reel")
-                    if m:
-                        LD.tap(index, m[0][0], m[0][1]); time.sleep(5); continue
-                    LD.back(index); time.sleep(2)
-                if LD.tap_text(index, desc="Reels") or LD.tap_text(index, text="Reels"):
-                    time.sleep(4)
-                    LD.tap_text(index, text="Create") or LD.tap_text(index, desc="Create")
-                    time.sleep(5)
-            if not opened:
-                x = LD.ui_xml(index)
-                opened = "Create reel" in x
-            if not opened:
-                return False, "Create reel screen not found"
-            # Album: 'Gallery' dropdown -> DKVIDEO
-            act("Selecting folder")
             x = LD.ui_xml(index)
-            g = LD._nodes(x, text="Gallery", contains=False) or LD._nodes(x, text="Recents", contains=False) \
-                or LD._nodes(x, text="Camera Roll", contains=False)
+            mind = [y for t, d, _x, y, _e in nodes(x) if "What's on your mind" in t or "What's on your mind" in d]
+            y_min = mind[0] if mind else 0
+            tab = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() == "Reels" and y_min < y < H * 0.6]
+            if not tab:
+                LD.swipe(index, W // 2, int(H * 0.35), W // 2, int(H * 0.8), 300); time.sleep(3)
+                x = LD.ui_xml(index)
+                tab = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() == "Reels" and y < H * 0.6 and y > H * 0.12]
+            if not tab:
+                return False, "Home 'Reels' tab not found"
+            LD.tap(index, tab[0][0], tab[0][1]); time.sleep(3)
+            x = wait_for(lambda x_: "Create reel" in x_, 15)
+            cr = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() == "Create reel" or d.strip() == "Create reel"]
+            if not cr:
+                return False, "'Create reel' tile not found"
+            LD.tap(index, cr[0][0], cr[0][1]); time.sleep(4)
+            x = wait_for(lambda x_: "Select multiple" in x_ or "Gallery" in x_, 20)
+            if not x:
+                return False, "Create reel screen not opened"
+            act("Selecting folder")
+            g = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() in ("Gallery", "Recents", "Camera Roll", "All")]
             if g:
                 LD.tap(index, g[0][0], g[0][1]); time.sleep(3)
-                for _ in range(4):
-                    x = LD.ui_xml(index)
-                    a = LD._nodes(x, text=LD.REEL_ALBUM)
-                    if a:
-                        LD.tap(index, a[0][0], a[0][1]); time.sleep(3); break
-                    LD.swipe(index, W // 2, int(H * 0.75), W // 2, int(H * 0.35), 400); time.sleep(2)
+            found = False
+            for _ in range(4):
+                x = LD.ui_xml(index)
+                a = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() == LD.REEL_ALBUM]
+                if a:
+                    LD.tap(index, a[0][0], a[0][1]); time.sleep(3); found = True; break
+                LD.swipe(index, W // 2, int(H * 0.7), W // 2, int(H * 0.4), 300); time.sleep(2)
             x = LD.ui_xml(index)
-            sel = LD._nodes(x, text="Select multiple")
-            y0 = sel[0][1] if sel else int(H * 0.27)
-            LD.tap(index, int(W * 0.17), int(y0 + W * 0.20))     # pehla (akela) video
-            time.sleep(5)
-            act("Editor")
-            if not LD.wait_text(index, text="Next", timeout=25, log=log):
-                LD.tap(index, int(W * 0.92), int(H * 0.95))
+            if not found or LD.REEL_ALBUM not in x:
+                return False, f"Album {LD.REEL_ALBUM} not found in gallery"
+            sel = [y for t, d, xx, y, _e in nodes(x) if "Select multiple" in t]
+            y0 = sel[0] if sel else int(H * 0.27)
+            act("Select a video file")
+            LD.tap(index, int(W * 0.17), int(y0 + W * 0.20))
+            # Editor: Audio / Edit / Effects / Text / Stickers + neela teer 'Next'
+            x = wait_for(lambda x_: "Stickers" in x_ or "Effects" in x_, 30)
+            if not x:
+                return False, "Video editor did not open"
+            act("Next")
+            for _try in range(3):
+                nx = [(xx, y) for t, d, xx, y, _e in nodes(x) if d.strip() == "Next"]
+                lab = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() == "Next"]
+                if nx:
+                    LD.tap(index, nx[0][0], nx[0][1])
+                elif lab:
+                    LD.tap(index, lab[0][0], lab[0][1] - int(H * 0.035))    # label ke upar gol teer
+                else:
+                    LD.tap(index, int(W * 0.91), int(H * 0.93))
+                x2 = wait_for(lambda x_: "Reel Settings" in x_ or "Share now" in x_, 12)
+                if x2:
+                    x = x2; break
+                x = LD.ui_xml(index)
             else:
-                LD.tap_text(index, text="Next", log=log)
-            time.sleep(5)
+                return False, "'Next' did not open Reel Settings"
             act("Describe and hashtags")
-            if not (LD.wait_text(index, text="Reel Settings", timeout=25) or LD.wait_text(index, text="Share now", timeout=5)):
-                return False, "Reel Settings screen not found"
-            if caption:
+            time.sleep(2)
+            x = LD.ui_xml(index)
+            sh = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"]
+            if not sh:
+                return False, "'Share now' button not found"
+            ttl = (title if title is not None else os.path.splitext(os.path.basename(local_file))[0]).strip()[:90]
+            # Title (upar) + Description (neeche) — Bob dono likhta hai
+            for field, text in (("Add title", ttl), ("Describe your reel", caption or ttl)):
+                if not text or stop():
+                    continue
                 x = LD.ui_xml(index)
-                c = LD._nodes(x, text="Describe your reel") or LD._nodes(x, text="Describe") \
-                    or LD._nodes(x, rid="caption")
-                if c:
-                    LD.tap(index, c[0][0], c[0][1]); time.sleep(1.5)
-                    act("Entering caption")
-                    LD.type_unicode(index, caption); time.sleep(1.5)
-                    LD.adb(index, "shell input keyevent 111")      # keyboard band (ESC)
-                    time.sleep(1)
+                f = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.startswith(field) or d.startswith(field)]
+                if not f:
+                    log(f"  field not found: {field}")
+                    continue
+                LD.tap(index, f[0][0], f[0][1]); time.sleep(1.5)
+                LD.type_unicode(index, text); time.sleep(1.5)
+            LD.adb(index, "shell input keyevent 111"); time.sleep(1.5)     # keyboard band
+            x = LD.ui_xml(index)
+            sh = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"]
+            if not sh:
+                return False, "'Share now' button not found after caption"
             act("Share reel")
-            ok = LD.tap_text(index, text="Share now", log=log) or LD.tap_text(index, text="Share", log=log) \
-                or LD.tap_text(index, text="Publish", log=log)
-            if not ok:
-                return False, "Share now button not found"
-            # Upload ka intezaar: 'Uploading reel' -> 'Your reel is published'
-            act("Facebook uploading")
+            LD.tap(index, sh[0][0], sh[0][1])
+            left = wait_for(lambda x_: "Reel Settings" not in x_, 15)
+            if not left:
+                return False, "'Share now' did not work (button disabled?) — stopped, nothing posted"
+            act("Uploading reel")
             seen_up, end = False, time.time() + 300
-            while time.time() < end:
-                time.sleep(5)
-                x = LD.ui_xml(index)
-                lx = x.lower()
-                if "reel is published" in lx or "your reel is live" in lx or "reel was shared" in lx:
+            while time.time() < end and not stop():
+                time.sleep(4)
+                lx = LD.ui_xml(index).lower()
+                if "reel is published" in lx or "reel is uploaded" in lx or "your reel is live" in lx:
                     return True, "published"
-                if "couldn't upload" in lx or "upload failed" in lx or "couldn't post" in lx or "try again" in lx and "upload" in lx:
+                if "couldn't upload" in lx or "upload failed" in lx or "couldn't post" in lx:
                     return False, "Facebook upload failed"
-                if "uploading" in lx:
+                if "uploading reel" in lx:
                     seen_up = True
                 elif seen_up:
-                    return True, "uploaded (bar finished)"
-            return (True, "sent (not confirmed)") if seen_up else (False, "Upload not started")
+                    return True, "uploaded (upload bar finished)"
+            if stop():
+                return False, "stopped"
+            return (True, "sent (no confirm message seen)") if seen_up else (False, "Upload did not start")
         except Exception as e:
             return False, f"reel error: {e}"
         finally:
@@ -4771,14 +4839,13 @@ class LDRunner:
             cap = ld_caption_for(page, f)
             purl = (f"fb://page/{page['uid']}" if page.get("uid") else None)
             ok, msg = LD.fb_post_reel_bob(idx, f, cap, log=lambda m: self.log(f"{tag} {m}"), page_name=pname,
-                                          page_url=purl, set_act=lambda t: self.set_act(idx, f"{t} ({pname})"))
+                                          page_url=purl, set_act=lambda t: self.set_act(idx, f"{t} ({pname})"),
+                                          stop=self.is_stopped)
             self.log(f"{tag} {pname}: {os.path.basename(f)} → {'OK' if ok else 'ERROR'} — {msg}")
             if not ok:
                 err = msg
                 add_page_history(pname, f, "fail", msg)
-                if "switch" in msg.lower() or "home not loaded" in msg.lower():
-                    break
-                continue
+                break        # Danish: koi kadam atke to page wahin ruk jaye — agli video try nahi
             if ok:
                 done += 1
                 mark_uploaded(pname, h)
@@ -17168,6 +17235,15 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     def _ldp_stop(self):
         if self._ldp_runner:
             self._ldp_runner.stop.set()
+            ids = list(self._ldp_runner.running.keys())
+            def _close(ids=ids):
+                for i in ids:
+                    try:
+                        LD.adb(i, f"shell am force-stop {LD.FB_PKG}", timeout=10)
+                    except Exception:
+                        pass
+                    LD.quit(i)
+            threading.Thread(target=_close, daemon=True).start()
         self._ldp_queue = []
         self.log_q.put(T("[LDPlayer] Stopping…", "[LDPlayer] Ruk raha hai…"))
 
