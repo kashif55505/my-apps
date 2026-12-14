@@ -110,3 +110,7 @@ Backup copy on PC: Downloads\Bob_backup_2026-12-14 (bob.config + bob_daily_snaps
 - Still to add from Bob Pages menu: Share post, Join by Keywords, Reviews, Page settings.
 - Post-reel: open Dashboard + Monetize like Bob and fill Reach/Followers/Monetize in report.
 - LDPlayer runs must also show in the left-side Logs page (each LD run = its own batch in the dropdown, one line per page: LD no, page, IP, Reel Post, OK/Error, Posted x|y, Files) — today they only show in the LDPlayer Report tab.
+- LDPlayer Report tab = same as Logs page: checkbox, No., Timestamp, LD, Account/Page, IP Location, Activity, Status,
+  Error, Posted, Files, Monetize, Reach, Followers, Engage, Page Status (+ everything else Logs has: search, run
+  dropdown, delete, logs folder). Every ▶ run (Active run, page upload run, Run Page task) = its own separate log in the dropdown;
+  latest run selected by default.
