@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.70"
+VERSION = "1.71"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -1408,6 +1408,10 @@ class Engine:
             if pref in order:
                 order.remove(pref)
                 order.insert(0, pref)
+        avoid = src.get("_avoid_way")
+        if avoid in order:                          # is dafa doosre raste pehle
+            order.remove(avoid)
+            order.append(avoid)
         last = None
         for w in order:
             self.set_status(src, f"Fetching list via {names[w]}...")
@@ -1981,6 +1985,22 @@ class Engine:
             self.log("     Check the link belongs to this creator (and wasn't deleted). Newer videos were still downloaded.")
         if list_err:
             self.log(f"   ⚠ Video list stopped early: {list_err}")
+        if not futs and need > 0 and _round == 0 and (cached or rec is not None) and \
+                not self.stop_event.is_set() and (src.get("link_cache") or rec) and \
+                ((init and links and len(found) < len(links)) or
+                 time.time() - float(src.get("rescan_at") or 0) > 3 * 86400):
+            src["rescan_at"] = time.time()
+            # Saved/mili hui list ki sab videos ho chuki - list adhoori ho sakti hai: doosre raste se poori list
+            ex.shutdown(wait=True)
+            self.log("   🔄 All videos in this list are already downloaded — the list may be incomplete. "
+                     "Getting the full list another way...")
+            src["cache_full"] = False
+            src["_avoid_way"] = src.get("list_via")
+            self.store.save()
+            try:
+                return self.check_source(src, force=True, _round=1, cap_days=cap_days)
+            finally:
+                src.pop("_avoid_way", None)
         if not futs:
             ex.shutdown(wait=True)
             if scanned == 0 and not list_err:
