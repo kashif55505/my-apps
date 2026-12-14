@@ -4033,7 +4033,7 @@ class LD:
     @staticmethod
     def push_reel_video(index, local):
         """Video ko alag album (DKVIDEO) mein daalo — gallery mein sirf yehi aik video dikhe (Bob: BOBVIDEO)."""
-        alb = f"/sdcard/DCIM/{LD.REEL_ALBUM}"
+        alb = f"/sdcard/{LD.REEL_ALBUM}"
         LD.adb(index, f"shell rm -rf {alb}", timeout=30)
         LD.adb(index, f"shell mkdir -p {alb}")
         ext = os.path.splitext(local)[1].lower() or ".mp4"
@@ -4217,20 +4217,24 @@ class LD:
             # Home -> 'Reels' sub-tab (Stories | Reels) -> 'Create reel'
             act("Check reel button")
             x = LD.ui_xml(index)
+            direct = [(xx, y) for t, d, xx, y, _e in nodes(x) if (t.strip() == "Create reel" or d.strip() == "Create reel") and y < H * 0.6]
             mind = [y for t, d, _x, y, _e in nodes(x) if "What's on your mind" in t or "What's on your mind" in d]
             y_min = mind[0] if mind else 0
             def _is_reels(t, d):
                 t, d = t.strip().lower(), d.strip().lower()
                 return t == "reels" or d == "reels" or d.startswith("reels,") or d.startswith("reels tab")
             tab = [(xx, y) for t, d, xx, y, _e in nodes(x) if _is_reels(t, d) and max(y_min, H * 0.12) < y < H * 0.6]
-            if not tab:
+            if direct:
+                tab = []
+            elif not tab:
                 LD.swipe(index, W // 2, int(H * 0.35), W // 2, int(H * 0.8), 300); time.sleep(3)
                 x = LD.ui_xml(index)
                 tab = [(xx, y) for t, d, xx, y, _e in nodes(x) if _is_reels(t, d) and H * 0.12 < y < H * 0.6]
-            if not tab:
+            if not tab and not direct:
                 LD.save_dump(index, "home_no_reels_tab")
                 return False, "Home 'Reels' tab not found (screen saved in ld_dumps)"
-            LD.tap(index, tab[0][0], tab[0][1]); time.sleep(3)
+            if tab:
+                LD.tap(index, tab[0][0], tab[0][1]); time.sleep(3)
             x = wait_for(lambda x_: "Create reel" in x_, 15)
             cr = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() == "Create reel" or d.strip() == "Create reel"]
             if not cr:
@@ -4243,6 +4247,7 @@ class LD:
             g = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() in ("Gallery", "Recents", "Camera Roll", "All")]
             if g:
                 LD.tap(index, g[0][0], g[0][1]); time.sleep(3)
+            LD.save_dump(index, "album_list")
             found = False
             for _ in range(4):
                 x = LD.ui_xml(index)
@@ -4252,7 +4257,8 @@ class LD:
                 LD.swipe(index, W // 2, int(H * 0.7), W // 2, int(H * 0.4), 300); time.sleep(2)
             x = LD.ui_xml(index)
             if not found or LD.REEL_ALBUM not in x:
-                return False, f"Album {LD.REEL_ALBUM} not found in gallery"
+                LD.save_dump(index, "album_not_found")
+                return False, f"Album {LD.REEL_ALBUM} not found in gallery (screen saved)"
             sel = [y for t, d, xx, y, _e in nodes(x) if "Select multiple" in t]
             y0 = sel[0] if sel else int(H * 0.27)
             act("Select a video file")
@@ -4329,7 +4335,7 @@ class LD:
             except Exception:
                 pass
             try:
-                LD.adb(index, f"shell rm -rf /sdcard/DCIM/{LD.REEL_ALBUM}", timeout=20)
+                LD.adb(index, f"shell rm -rf /sdcard/{LD.REEL_ALBUM}", timeout=20)
             except Exception:
                 pass
 
