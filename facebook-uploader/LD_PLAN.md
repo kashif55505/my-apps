@@ -104,3 +104,8 @@ Enabled pages: 4 Olivia Ava, Wave Rage, ClayPop | 5 Mixorapops | 9 Lucía Corté
 32 Giulia Bella | 35 Rosi valen | 37 Kiara Montiel | 39 Lucasia | 42 Ema Jovanovic | 47 Ecazaedelam |
 82 Epic Moments Zone, Hollow Pine. (21,34,43,44,45,46 ticked but no page enabled.)
 Backup copy on PC: Downloads\Bob_backup_2026-12-14 (bob.config + bob_daily_snapshot.json)
+
+## Next update notes (Danish, 14-Dec 19:31)
+- Delete All Posts dialog: add an "ALL posts" choice (delete every post on the page, not only N latest).
+- Still to add from Bob Pages menu: Share post, Join by Keywords, Reviews, Page settings.
+- Post-reel: open Dashboard + Monetize like Bob and fill Reach/Followers/Monetize in report.
