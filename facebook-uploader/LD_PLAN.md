@@ -134,3 +134,11 @@ Backup copy on PC: Downloads\Bob_backup_2026-12-14 (bob.config + bob_daily_snaps
   status, update (last update), group, location_prediction (= Ctry), profile_pic_url (= PF: show picture/✔),
   followers (= Fri column in Bob), birthday (DOB), sex (Gender), audience_mode, device (manufacturer/model).
   Hide cookies / tokens / session keys / fingerprint. Import must copy all of these.
+
+## TEST 14-Dec 23:47 (v2.029) — FAILED, fix before any more real runs
+- LD1 Millie Diaries: video picked from DKVIDEO, editor opened, our code did NOT find "Next" (it is an icon/desc button,
+  fallback tap missed) -> stuck -> next file force-stopped FB -> "Could not switch to page" (Switch profile not found). 0|3.
+- LD2 Emma Ava: caption typed, but "Share now" stays GREY/disabled (also when tapped by hand) -> stuck on Reel Settings.
+  Bob typed "post title" + description; check what enables Share (title? keyboard focus? video processing?).
+- Rules for fix: on any stuck step STOP that page (no force-stop + retry next file), report clear error; never loop files.
+- Need uiautomator XML dumps of: editor screen (Next button), Reel Settings (Share now enabled vs disabled), profile switcher.
