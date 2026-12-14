@@ -129,3 +129,8 @@ Backup copy on PC: Downloads\Bob_backup_2026-12-14 (bob.config + bob_daily_snaps
   (or on the rows the user selected together with it) — applies to ALL LD tables (Devices, Auto Post, Page Manager, Accounts).
 - Devices > Emulator Setting panel: a bit bigger (not too much), move slightly left; checkboxes bigger with a clear
   WHITE tick on a visible box so on/off is obvious (same for all LD checkboxes).
+- Account Manager (green Accounts button) must show EVERYTHING Bob keeps per ID (.data/accounts/acc_N.config, key com.facebook.katana):
+  no, id (LD), ld_name, name, uid, mail, mail2, pass, 2fa, primary_email, primary_location, creation_date, ip_location,
+  status, update (last update), group, location_prediction (= Ctry), profile_pic_url (= PF: show picture/✔),
+  followers (= Fri column in Bob), birthday (DOB), sex (Gender), audience_mode, device (manufacturer/model).
+  Hide cookies / tokens / session keys / fingerprint. Import must copy all of these.
