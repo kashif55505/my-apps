@@ -5261,8 +5261,10 @@ def _lda_info(idx, v, log, stop, tag):
     LD.save_dump(idx, "active_about")
     blob = " | ".join((t or d) for t, d, *_ in _lda_nodes(idx))
     res = {}
-    if name:
-        res["name"] = name
+    if name and not (ld_accounts().get(str(idx), {}).get("name") or "").strip():
+        res["name"] = name      # naam sirf tab jab pehle se na ho (15-Dec: galat naam likh gaya tha)
+    elif name:
+        log(f"  profile name on FB: {name}")
     m = _re.search(r"([A-Z][a-z]+ \d{1,2}, \d{4})\s*\|\s*Birthday", blob) or _re.search(r"Birthday\s*\|\s*([A-Z][a-z]+ \d{1,2}, \d{4})", blob)
     if m:
         res["dob"] = m.group(1)
