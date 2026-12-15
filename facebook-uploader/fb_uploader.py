@@ -10510,11 +10510,19 @@ class AccountPanel:
         wrap = ttk.LabelFrame(parent, text=T("ACCOUNTS", "ACCOUNTS"))
         wrap.pack(side="right", fill="both", expand=True, padx=6, pady=6)
 
+        # START / STOP apni ALAG line par (narrow panel me bhi hamesha nazar aayein) — Danish
+        self._runrow = ttk.Frame(wrap); self._runrow.pack(fill="x", padx=6, pady=(4, 0))
+
         head = ttk.Frame(wrap); head.pack(fill="x", padx=6, pady=4)
-        self.lbl_total = ttk.Label(head, text="Total 0  |  Selected 0")
-        self.lbl_total.pack(side="left", padx=6)
-        ttk.Button(head, text="Select all", command=self._select_all).pack(side="left", padx=2)
-        ttk.Button(head, text="Unselect all", command=self._unselect_all).pack(side="left", padx=2)
+        self.lbl_total = ttk.Label(head, text="Total 0  |  Selected 0", font=("Segoe UI", 8))
+        self.lbl_total.pack(side="left", padx=4)
+        _bf = ("Segoe UI", 8)
+        tk.Button(head, text="✓ All", command=self._select_all, font=_bf, padx=4, pady=1,
+                  relief="flat", bg="#2a3346", fg="#e9edf3", activebackground="#3a4660",
+                  cursor="hand2").pack(side="left", padx=2)
+        tk.Button(head, text="✗ None", command=self._unselect_all, font=_bf, padx=4, pady=1,
+                  relief="flat", bg="#2a3346", fg="#e9edf3", activebackground="#3a4660",
+                  cursor="hand2").pack(side="left", padx=2)
         if show_pages:
             # Bob jaisa: ID par click karte hi us ke pages ki list (dropdown)
             self.pl_lbl = ttk.Label(head, text=T("Page List", "Page List"), font=("Segoe UI", 11, "bold"))
@@ -10546,9 +10554,14 @@ class AccountPanel:
             em.add_command(label="Export UID", command=lambda: self.app._export_accounts("uid"))
             mb["menu"] = em; mb.pack(side="right", padx=2)
         if on_start:
-            ttk.Button(head, text=start_label, command=self._start).pack(side="right", padx=4)
+            rr = self._runrow
+            tk.Button(rr, text="▶ " + start_label, command=self._start, bg="#18a058", fg="white",
+                      activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 11, "bold"),
+                      padx=16, pady=3, cursor="hand2").pack(side="left", padx=(0, 4))
             if show_startstop:
-                ttk.Button(head, text="STOP", command=self.app._stop_all).pack(side="right", padx=2)
+                tk.Button(rr, text="■ STOP", command=self.app._stop_all, bg="#c0392b", fg="white",
+                          activebackground="#e74c3c", relief="flat", font=("Segoe UI", 11, "bold"),
+                          padx=16, pady=3, cursor="hand2").pack(side="left", padx=2)
 
         k = ui_px(app) * 0.8
         if detail:
