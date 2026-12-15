@@ -16314,8 +16314,11 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 try:
                     if go_fb:       # Facebook kholo — login khud NAHI (pehle se login ho to logged in khulegi)
                         bot.page.goto(url or FB_HOME, wait_until="domcontentloaded")
-                    elif "facebook.com" in (bot.page.url or "") or "ip" in (bot.page.url or ""):
-                        bot.page.goto("about:blank")      # khaali tab — aap jo chahein kholein
+                    else:      # Danish: 'about:blank' nahi — normal khaali (New Tab) browser
+                        try:
+                            bot.page.goto("chrome://newtab/")
+                        except Exception:
+                            bot.page.goto("https://www.google.com/")
                 except Exception:
                     pass
                 log(T(f"[{acc['name']}] Browser open — the app will NOT log in by itself. Log in yourself if needed; "
