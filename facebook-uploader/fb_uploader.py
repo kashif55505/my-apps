@@ -12120,8 +12120,12 @@ def apply_dark_theme(root, style):
     style.configure("Treeview.Heading", background=P["panel2"], foreground=P["muted"],
                     font=("Segoe UI", 10, "bold"), relief="flat", padding=6)
     style.map("Treeview.Heading", background=[("active", P["panel2"])])
-    style.configure("Vertical.TScrollbar", background=P["panel2"], troughcolor=P["bg"], arrowcolor=P["muted"],
-                    bordercolor=P["bg"])
+    # Scrollbars ko WHITE/visible rakho (pehle dark-on-dark the, nazar nahi aate the) — Danish
+    for _sb in ("Vertical.TScrollbar", "Horizontal.TScrollbar"):
+        style.configure(_sb, background="#9aa3b5", troughcolor=P["panel"], arrowcolor="#e9edf3",
+                        bordercolor=P["panel"], relief="flat", width=14)
+        style.map(_sb, background=[("active", "#ccd6e8"), ("pressed", "#ffffff")],
+                  arrowcolor=[("active", "#ffffff")])
     style.configure("TNotebook", background=P["bg"], bordercolor=P["border"])
     style.configure("TNotebook.Tab", background=P["panel"], foreground=P["muted"], padding=(14, 6))
     style.map("TNotebook.Tab", background=[("selected", P["panel2"])], foreground=[("selected", P["text"])])
@@ -12157,32 +12161,52 @@ class ProUIMixin:
             _dpi = 1.0
         side = tk.Frame(self, bg=P["side"], width=int(178 * ui_zoom() * _dpi))
         side.pack(side="left", fill="y"); side.pack_propagate(False)
-        brand = tk.Frame(side, bg=P["side"]); brand.pack(fill="x", padx=16, pady=(16, 10))
-        tk.Label(brand, text="DK", bg=P["accent2"], fg="white", font=("Segoe UI", 15, "bold"),
+        brand = tk.Frame(side, bg=P["side"]); brand.pack(fill="x", padx=14, pady=(13, 8))
+        tk.Label(brand, text="DK", bg=P["accent2"], fg="white", font=("Segoe UI", 13, "bold"),
                  width=3).pack(side="left")
-        bt = tk.Frame(brand, bg=P["side"]); bt.pack(side="left", padx=10)
+        bt = tk.Frame(brand, bg=P["side"]); bt.pack(side="left", padx=9)
         tk.Label(bt, text="DK Facebook Uploader", bg=P["side"], fg=P["text"],
-                 font=("Segoe UI", 12, "bold")).pack(anchor="w")
+                 font=("Segoe UI", 11, "bold")).pack(anchor="w")
         tk.Label(bt, text=f"FACEBOOK SUITE  ·  v{APP_VERSION}", bg=P["side"], fg=P["accent"],
-                 font=("Segoe UI", 9, "bold")).pack(anchor="w")
+                 font=("Segoe UI", 8, "bold")).pack(anchor="w")
+
+        # foot pehle neeche pack karo; nav scroll-area baaki jagah le lega
+        foot = tk.Frame(side, bg=P["side"]); foot.pack(side="bottom", fill="x", padx=14, pady=10)
+        self._side_foot = tk.Label(foot, text="", bg=P["side"], fg=P["muted"], font=("Segoe UI", 9, "bold"),
+                                   justify="left", anchor="w")
+        self._side_foot.pack(fill="x")
+
+        # NAV ab SCROLLABLE hai (chhoti screen/zoom par System/Settings tak scroll ho sake), visible scrollbar
+        navwrap = tk.Frame(side, bg=P["side"]); navwrap.pack(side="top", fill="both", expand=True)
+        navcv = tk.Canvas(navwrap, bg=P["side"], highlightthickness=0, bd=0)
+        navsb = ttk.Scrollbar(navwrap, orient="vertical", command=navcv.yview)
+        navcv.configure(yscrollcommand=navsb.set)
+        navsb.pack(side="right", fill="y")
+        navcv.pack(side="left", fill="both", expand=True)
+        navin = tk.Frame(navcv, bg=P["side"])
+        navwin = navcv.create_window((0, 0), window=navin, anchor="nw")
+        navin.bind("<Configure>", lambda e: navcv.configure(scrollregion=navcv.bbox("all")))
+        navcv.bind("<Configure>", lambda e: navcv.itemconfigure(navwin, width=e.width))
+        def _navwheel(e):
+            try: navcv.yview_scroll(int(-e.delta / 120), "units")
+            except Exception: pass
+        navcv.bind("<Enter>", lambda e: navcv.bind_all("<MouseWheel>", _navwheel))
+        navcv.bind("<Leave>", lambda e: navcv.unbind_all("<MouseWheel>"))
+
         self._nav_items = {}
         for sec, items in NAV:
             if sec == "LDPLAYER" and not ld_available():
                 continue                     # halke PC par (LDPlayer nahi) yeh hissa nazar hi nahi aata
-            tk.Label(side, text=sec, bg=P["side"], fg=P["muted"], font=("Segoe UI", 10, "bold")).pack(
-                anchor="w", padx=18, pady=(16, 5))
+            tk.Label(navin, text=sec, bg=P["side"], fg=P["muted"], font=("Segoe UI", 9, "bold")).pack(
+                anchor="w", padx=16, pady=(10, 3))
             for key, label, icon in items:
-                it = tk.Label(side, text=f"  {icon}   {label}", anchor="w", bg=P["side"], fg="#c9d6ea",
-                              font=("Segoe UI", 12, "bold"), padx=12, pady=9, cursor="hand2")
-                it.pack(fill="x", padx=10, pady=2)
+                it = tk.Label(navin, text=f"  {icon}   {label}", anchor="w", bg=P["side"], fg="#c9d6ea",
+                              font=("Segoe UI", 10, "bold"), padx=10, pady=6, cursor="hand2")
+                it.pack(fill="x", padx=10, pady=1)
                 it.bind("<Button-1>", lambda e, k=key: self._show(k))
                 it.bind("<Enter>", lambda e, w=it, k=key: w.config(bg="#343841") if self._cur_page != k else None)
                 it.bind("<Leave>", lambda e, w=it, k=key: w.config(bg=P["side"]) if self._cur_page != k else None)
                 self._nav_items[key] = it
-        foot = tk.Frame(side, bg=P["side"]); foot.pack(side="bottom", fill="x", padx=14, pady=12)
-        self._side_foot = tk.Label(foot, text="", bg=P["side"], fg=P["muted"], font=("Segoe UI", 9, "bold"),
-                                   justify="left", anchor="w")
-        self._side_foot.pack(fill="x")
         self.right = tk.Frame(self, bg=P["bg"]); self.right.pack(side="left", fill="both", expand=True)
         hdr = tk.Frame(self.right, bg=P["bg"])      # upar ka bada title hata diya (Danish) — jagah neeche ke liye
         tk.Frame(self.right, bg=P["bg"], height=6).pack(fill="x")
@@ -16380,7 +16404,16 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 bot.start(acc)
                 try:
                     if go_fb:       # Facebook kholo — login khud NAHI (pehle se login ho to logged in khulegi)
-                        bot.page.goto(url or FB_HOME, wait_until="domcontentloaded")
+                        # about:blank par na chhoro: pehle 'commit' (foran facebook.com load shuru), fail ho to retry
+                        tgt = url or FB_HOME
+                        try:
+                            bot.page.goto(tgt, wait_until="commit", timeout=60000)
+                        except Exception:
+                            try:
+                                bot.page.goto(tgt, timeout=60000)
+                            except Exception as e:
+                                log(T(f"[{acc['name']}] Couldn't open Facebook automatically ({e}) — type facebook.com in the address bar.",
+                                      f"[{acc['name']}] Facebook khud khul nahi paya ({e}) — address bar mein facebook.com likh dein."))
                     else:      # Danish: 'about:blank' nahi — normal khaali (New Tab) browser
                         try:
                             bot.page.goto("chrome://newtab/")
