@@ -19086,11 +19086,13 @@ downloads and replaces itself, then restarts. No manual download needed.
                      width=14, state="readonly").pack(side="left", padx=6)
         ttk.Label(lr0, text=T("(applies after restart)", "(tabdeeli restart ke baad)"),
                   foreground="#8ea0bd").pack(side="left")
-        ttk.Label(lr0, text=T("   Text size:", "   Text size:")).pack(side="left")
+        # Text size apni alag line par (warna Language ke daayein cut ho jata tha) — Danish
+        lr1 = ttk.Frame(lang); lr1.pack(fill="x", padx=10, pady=(0, 6))
+        ttk.Label(lr1, text=T("Text size:", "Text size:")).pack(side="left")
         self.set_zoom = tk.StringVar(value=f"{int(round(ui_zoom() * 100))}%")
-        zc = ttk.Combobox(lr0, textvariable=self.set_zoom, width=6, state="readonly",
+        zc = ttk.Combobox(lr1, textvariable=self.set_zoom, width=6, state="readonly",
                           values=("100%", "125%", "150%", "175%", "200%", "225%"))
-        zc.pack(side="left", padx=4)
+        zc.pack(side="left", padx=6)
         def _zoom_now(e=None):
             try:
                 save_settings({"ui_zoom": int(self.set_zoom.get().rstrip("%")) / 100.0})
