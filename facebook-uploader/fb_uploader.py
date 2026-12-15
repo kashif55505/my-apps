@@ -5470,6 +5470,17 @@ def _lda_info(idx, v, log, stop, tag):
                 and not _re.search(r"\d|katana|profile|edit|switcher", lab, _re.I):
             name = lab; break
     blob0 = " | ".join((d or t) for t, d, *_ in nodes)
+    pf_ = {}
+    # PF: profile picture lagi hai? ('Add profile picture' / 'Add a profile picture' = nahi)
+    if any(w in blob0.lower() for w in ("add profile picture", "add a profile picture")):
+        pf_["pf"] = ""
+    elif "Profile picture" in blob0:
+        pf_["pf"] = "yes"
+    mf = _re.search(r"([\d.,]+\s*(?:K|M| thousand| million)?)\s*(?:friends|followers)", blob0, _re.I)
+    if mf:
+        pf_["followers"] = mf.group(1).strip()
+    if pf_:
+        ld_update_acc(idx, **pf_)
     m0 = _re.search(r"Location, ([^|]+)", blob0)
     loc0 = m0.group(1).strip() if m0 else ""
     _lda_tap_any(idx, "See your About info", "About", "See your about info"); time.sleep(6)
@@ -5492,9 +5503,10 @@ def _lda_info(idx, v, log, stop, tag):
         res["profile_loc"] = m.group(1).strip()
     elif loc0:
         res["profile_loc"] = loc0
-    if res:
-        ld_update_acc(idx, **res)
-    return ", ".join(f"{k}={v_}" for k, v_ in res.items()) or "nothing found (screen saved)"
+    res.update({k: v_ for k, v_ in pf_.items()})
+    res["last_update"] = time.strftime("%Y-%m-%d")
+    ld_update_acc(idx, **res)
+    return ", ".join(f"{k}={v_}" for k, v_ in res.items() if k != "last_update") or "nothing found (screen saved)"
 
 
 def _lda_primary(idx, v, log, stop, tag):
@@ -5968,6 +5980,9 @@ def ld_active(idx, a, log=print, stop=None):
                 jobs.append(_old5)
             if a.get("feed", [0])[0]:          # Bob jaisa idhar-udhar ghoomna (Menu, Marketplace, Groups, Profile...)
                 jobs.append(_new("explore", lambda i_, v_, l_, s_, t_: _lda_explore(i_, l_, s_, t_)))
+            for key_ in ("info", "primary"):      # har run me ID ki detail dobara check/update (Danish 15-Dec)
+                if not (a.get(key_) or [False])[0]:
+                    a = dict(a); a[key_] = [True]
             for key, fn in (("comment", _lda_comment), ("msg", _lda_messages), ("info", _lda_info), ("primary", _lda_primary),
                             ("pro", _lda_pro), ("story", _lda_story), ("photo", _lda_photo), ("checkin", _lda_checkin),
                             ("gjoin", _lda_gjoin), ("gactive", _lda_gactive), ("gpost", _lda_gpost)):
