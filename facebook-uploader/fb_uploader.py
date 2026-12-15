@@ -5544,7 +5544,12 @@ def _lda_story(idx, v, log, stop, tag):
         if not it:
             LD.save_dump(idx, "active_story_gallery"); break
         LD.tap(idx, *it); time.sleep(6)
-        if _lda_tap_any(idx, "Share", "Share to story", "Share now"):
+        ok_ = False
+        for _w in range(4):            # story editor load hone me waqt lagta hai
+            if _lda_tap_any(idx, "Share", "Share to story", "Share now"):
+                ok_ = True; break
+            time.sleep(4)
+        if ok_:
             done += 1; time.sleep(8)
         else:
             LD.save_dump(idx, "active_story_share"); break
