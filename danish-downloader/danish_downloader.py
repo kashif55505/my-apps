@@ -1990,18 +1990,24 @@ class App(ctk.CTk):
         """Notepad link files -> creators (folder = file ka naam, upar khaali line tak ki links ho chuki)."""
         def work():
             self.log(f"📄 Importing {len(files)} link file(s) into {root} ...")
-            ok = 0
+            ok, upd, bad = 0, 0, []
             for f in files:
                 try:
                     r = self.engine.import_link_file(f, root)
                     ok += 1
+                    upd += 0 if r["new"] else 1
                     self.log(f"   ✓ {r['name']}  (@{r['handle']}) — {r['total']} links: {r['done']} already downloaded, "
                              f"{r['left']} left" + ("" if r["existed"] else "  [new folder made]") +
                              ("" if r["new"] else "  [creator updated]"))
                 except Exception as e:
                     self.log(f"   ✗ {os.path.basename(f)}: {e}")
+                    bad.append((os.path.basename(f), str(e)[:80]))
             self.log(f"■ Import done: {ok}/{len(files)} file(s). Select them and press Fill Selected to start.")
-            self.after(0, self.refresh)
+            msg = f"Imported {ok} of {len(files)} file(s)." + (f" ({upd} were already in the list and were updated.)"
+                                                              if upd else "")
+            if bad:
+                msg += "\n\nNot imported:\n" + "\n".join(f"• {n}: {why}" for n, why in bad[:15])
+            self.after(0, lambda: (self.refresh(), messagebox.showinfo("Import Links", msg, parent=self)))
         threading.Thread(target=work, daemon=True).start()
 
     def edit_src(self):

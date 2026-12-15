@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.75"
+VERSION = "1.76"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -2061,7 +2061,7 @@ class Engine:
         items, gap_after = [], None                 # gap_after = khaali line se pehle kitni links thin
         pending_gap = False
         for ln in lines:
-            m = re.search(r"https?://(?:www\.|m\.|vm\.)?tiktok\.com/[^\s\"'<>]+", ln)
+            m = re.search(r"(?:https?://)?(?:www\.|m\.|vm\.|vt\.)?tiktok\.com/[^\s\"'<>]+", ln, re.I)
             if not m:
                 if not ln.strip() and items:
                     pending_gap = True
@@ -2070,6 +2070,8 @@ class Engine:
                 gap_after = len(items)              # aakhri khaali jagah hi hadd hai
                 pending_gap = False
             url = m.group(0).split("?")[0].rstrip("/.,")
+            if not url.lower().startswith("http"):
+                url = "https://" + url
             vid = id_from_url(url) or url
             if vid not in {i[0] for i in items[-3:]}:
                 items.append((vid, url))
@@ -2091,8 +2093,9 @@ class Engine:
         creator = f"https://www.tiktok.com/@{handle}"
         import danish_cloud
         key = danish_cloud._key(creator)
-        src = next((x for x in self.store.sources if danish_cloud._key(x.get("url")) == key
-                    or os.path.normcase(os.path.normpath(x.get("folder") or "")) == os.path.normcase(folder)), None)
+        # Har file = alag page: sirf usi FOLDER wala creator update ho (same creator ke do pages bhi chal sakte)
+        src = next((x for x in self.store.sources
+                    if os.path.normcase(os.path.normpath(x.get("folder") or "")) == os.path.normcase(folder)), None)
         new = src is None
         if new:
             src = self.store.add_source(url=creator, folder=folder)
