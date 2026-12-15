@@ -10520,20 +10520,24 @@ class AccountPanel:
         self._runrow = ttk.Frame(wrap); self._runrow.pack(fill="x", padx=6, pady=(4, 0))
 
         head = ttk.Frame(wrap); head.pack(fill="x", padx=6, pady=4)
-        self.lbl_total = ttk.Label(head, text="Total 0  |  Selected 0", font=("Segoe UI", 11))
-        self.lbl_total.pack(side="left", padx=4)
-        _bf = ("Segoe UI", 11)      # Total/All/None ~30% bada (Danish)
-        tk.Button(head, text="✓ All", command=self._select_all, font=_bf, padx=4, pady=1,
-                  relief="flat", bg="#2a3346", fg="#e9edf3", activebackground="#3a4660",
-                  cursor="hand2").pack(side="left", padx=2)
-        tk.Button(head, text="✗ None", command=self._unselect_all, font=_bf, padx=4, pady=1,
-                  relief="flat", bg="#2a3346", fg="#e9edf3", activebackground="#3a4660",
-                  cursor="hand2").pack(side="left", padx=2)
+        _bf = ("Segoe UI", 11)      # Total/All/None (Danish)
         if detail:
-            # Save thoda UPAR (top row, dayein) — Danish
+            # IDs <-> Pages swap (Danish): ⚑ Pages ab UPAR wali line par (jahan pehle IDs count tha), Save dayein
+            tk.Button(head, text="⚑ " + T("Pages", "Pages"), command=self.app._page_manager, bg="#d41a1a",
+                      fg="white", activebackground="#ef3030", relief="flat", font=("Segoe UI", 9, "bold"),
+                      padx=10, pady=2, cursor="hand2").pack(side="left", padx=(0, 6))
             tk.Button(head, text="💾 " + T("Save", "Save"), command=self.app._save_account, bg="#18a058",
                       fg="white", activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 9, "bold"),
                       padx=10, pady=2, cursor="hand2").pack(side="right", padx=4)
+        else:
+            self.lbl_total = ttk.Label(head, text="Total 0  |  Selected 0", font=_bf)
+            self.lbl_total.pack(side="left", padx=4)
+            tk.Button(head, text="✓ All", command=self._select_all, font=_bf, padx=4, pady=1,
+                      relief="flat", bg="#2a3346", fg="#e9edf3", activebackground="#3a4660",
+                      cursor="hand2").pack(side="left", padx=2)
+            tk.Button(head, text="✗ None", command=self._unselect_all, font=_bf, padx=4, pady=1,
+                      relief="flat", bg="#2a3346", fg="#e9edf3", activebackground="#3a4660",
+                      cursor="hand2").pack(side="left", padx=2)
         if show_pages:
             # Bob jaisa: ID par click karte hi us ke pages ki list (dropdown)
             self.pl_lbl = ttk.Label(head, text=T("Page List", "Page List"), font=("Segoe UI", 11, "bold"))
@@ -10551,11 +10555,16 @@ class AccountPanel:
         if show_delete:
             ttk.Button(head2, text="Delete selected", command=self.app._delete_checked).pack(side="left", padx=2)
         if detail:
-            # Order (Danish): Pages (IDs ke bilkul saath) -> Search -> Group ... Export END me
-            # Pages ka icon Bob jaisa FLAG (⚑)
-            tk.Button(head2, text="⚑ " + T("Pages", "Pages"), command=self.app._page_manager, bg="#d41a1a",
-                      fg="white", activebackground="#ef3030", relief="flat", font=("Segoe UI", 9, "bold"),
-                      padx=10, pady=2, cursor="hand2").pack(side="left", padx=(0, 6))
+            # IDs <-> Pages swap (Danish): IDs (Total/All/None) ab is doosri line par (jahan pehle Pages tha),
+            # phir Search -> Group ... Export END me
+            self.lbl_total = ttk.Label(head2, text="Total 0  |  Selected 0", font=_bf)
+            self.lbl_total.pack(side="left", padx=(0, 6))
+            tk.Button(head2, text="✓ All", command=self._select_all, font=_bf, padx=4, pady=1,
+                      relief="flat", bg="#2a3346", fg="#e9edf3", activebackground="#3a4660",
+                      cursor="hand2").pack(side="left", padx=2)
+            tk.Button(head2, text="✗ None", command=self._unselect_all, font=_bf, padx=4, pady=1,
+                      relief="flat", bg="#2a3346", fg="#e9edf3", activebackground="#3a4660",
+                      cursor="hand2").pack(side="left", padx=(2, 10))
             ttk.Label(head2, text=T("Search:", "Search:")).pack(side="left")
             se = ttk.Entry(head2, textvariable=self.filter_text, width=14); se.pack(side="left", padx=2)
             se.bind("<KeyRelease>", lambda e: self.refresh())
