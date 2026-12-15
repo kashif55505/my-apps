@@ -6901,6 +6901,7 @@ class Automation:
         captcha_tries = 0
         other_way_tries = 0
         told_user = False
+        approval_told = False
         last_state = ""
         relogins = 0
         last_fill = time.time()
@@ -7110,10 +7111,41 @@ class Automation:
                     last_fill = time.time()
                     time.sleep(4); continue
 
+            # 4a-2) "Check your other device / approve this login / we sent a notification / tap the number"
+            #       -> yahan REFRESH/RELOGIN BILKUL MAT KARO. 2FA (TOTP) hai to code upar khud lag jata hai;
+            #       warna doosre device/Facebook account se MANUALLY approve karna hota hai — is liye yahan
+            #       ruk kar intezaar karo. Refresh kiya to approval kho jati hai (yehi masla tha).
+            if any(k in txt for k in ("check your notifications", "another device", "approve from",
+                                      "approve this login", "waiting for approval", "go to your facebook app",
+                                      "check your other device", "we sent a notification", "approve on another",
+                                      "sent a notification to", "open your facebook app", "we sent you a notification",
+                                      "tap the number", "enter the number", "number shown", "approve it on")):
+                last_fill = time.time()          # 4b ko refresh karne se roko
+                if not approval_told:
+                    approval_told = True
+                    try:
+                        self.page.bring_to_front()
+                    except Exception:
+                        pass
+                    self.log(T(f"[{acc['name']}] Approval needed on another device — approve it there "
+                               f"(I will NOT refresh; I keep waiting).",
+                               f"[{acc['name']}] Doosre device par approval chahiye — wahan approve kar dein "
+                               f"(main refresh NAHI karunga, intezaar karta rahunga)."))
+                time.sleep(3); continue
+
+            # 4a-3) FB saaf keh de ki password galat / account nahi mila -> 1 dafa baad ruk jao
+            #       (wrong password -> Forgot password chahiye), slow mat ho, baar baar na bharo.
+            if relogins >= 1 and any(k in txt for k in (
+                    "the password you entered is incorrect", "password you've entered is incorrect",
+                    "the login information you entered is incorrect", "login information you entered is incorrect",
+                    "couldn't find your account", "could not find your account", "no account found")):
+                self.log(T(f"[{acc['name']}] Wrong password / account not matched — stopping (use Forgot password).",
+                           f"[{acc['name']}] Password galat / account match nahi hua — ruk gaya (Forgot password chahiye)."))
+                return False
+
             # 4b) Captcha ke baad FB aksar wapas login form dikhata hai ("login information incorrect")
-            #     -> email/password dobara bharo (2 dafa tak). Cooldown bada rakha (25s) taake
-            #     baar baar login attempts na jaayein (Facebook shak na kare).
-            if relogins < 3 and time.time() - last_fill > 25 and not any(
+            #     -> email/password dobara bharo. Cooldown 10s (speed), approval screen par upar ruk chuke.
+            if relogins < 3 and time.time() - last_fill > 10 and not any(
                     k in url for k in ("two_step", "two_factor", "checkpoint")):
                 try:
                     e_in, p_in = self._find_login_inputs()
@@ -7124,7 +7156,7 @@ class Automation:
                         self.log(T(f"[{acc['name']}] Login form shown again — clearing browser cache/cookies and retrying fresh ({relogins}/3)...",
                                    f"[{acc['name']}] Login form dobara aaya — browser cache/cookies saaf kar ke fresh dobara ({relogins}/3)..."))
                         if relogins > 1:
-                            time.sleep(random.uniform(15, 30))      # thora ruk kar (Facebook ka shak kam)
+                            time.sleep(random.uniform(5, 10))       # thora ruk kar (jaldi, par hammering nahi)
                         self._clear_browser_data()
                         try:
                             self._goto(FB_HOME, wait_until="domcontentloaded")
