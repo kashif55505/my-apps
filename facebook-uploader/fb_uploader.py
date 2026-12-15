@@ -10580,9 +10580,12 @@ class AccountPanel:
                       activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 11, "bold"),
                       padx=16, pady=3, cursor="hand2").pack(side="left", padx=(0, 4))
             if show_startstop:
-                tk.Button(rr, text="■ STOP", command=self.app._stop_all, bg="#c0392b", fg="white",
-                          activebackground="#e74c3c", relief="flat", font=("Segoe UI", 11, "bold"),
-                          padx=16, pady=3, cursor="hand2").pack(side="left", padx=2)
+                tk.Button(rr, text="■ STOP", command=lambda: (self._timer_stop(), self.app._stop_all()),
+                          bg="#c0392b", fg="white", activebackground="#e74c3c", relief="flat",
+                          font=("Segoe UI", 11, "bold"), padx=16, pady=3, cursor="hand2").pack(side="left", padx=2)
+            # ⏱ running time (Danish) — START dabate hi chale, STOP par ruke
+            self._timer_lbl = tk.Label(rr, text="", bg=PAL["bg"], fg="#8dffa8", font=("Segoe UI", 11, "bold"))
+            self._timer_lbl.pack(side="left", padx=10)
 
         k = ui_px(app) * 0.8
         if detail:
@@ -11094,7 +11097,39 @@ class AccountPanel:
         if not chosen:
             messagebox.showwarning(T("Wait", "Ruko"), T("Select IDs with ✔ in the table.", "Table mein ✔ se IDs chunein."))
             return
+        self._timer_start()
         self.on_start(chosen)
+
+    # ---- ⏱ running timer (START/STOP ke saath) — Danish ----
+    def _timer_start(self):
+        self._timer_t0 = time.time(); self._timer_run = True; self._timer_tick()
+
+    def _timer_tick(self):
+        if not getattr(self, "_timer_run", False):
+            return
+        el = int(time.time() - getattr(self, "_timer_t0", time.time()))
+        try:
+            self._timer_lbl.config(fg="#8dffa8",
+                text=T(f"⏱ running  {el // 3600:02d}:{el % 3600 // 60:02d}:{el % 60:02d}",
+                       f"⏱ chal raha  {el // 3600:02d}:{el % 3600 // 60:02d}:{el % 60:02d}"))
+        except Exception:
+            return
+        try:
+            self.app.after(1000, self._timer_tick)
+        except Exception:
+            pass
+
+    def _timer_stop(self):
+        if not getattr(self, "_timer_run", False):
+            return
+        self._timer_run = False
+        el = int(time.time() - getattr(self, "_timer_t0", time.time()))
+        try:
+            self._timer_lbl.config(fg="#ffb37a",
+                text=T(f"⏱ stopped  {el // 3600:02d}:{el % 3600 // 60:02d}:{el % 60:02d}",
+                       f"⏱ ruk gaya  {el // 3600:02d}:{el % 3600 // 60:02d}:{el % 60:02d}"))
+        except Exception:
+            pass
 
 
 # ============================================================
@@ -15180,10 +15215,13 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         tk.Button(lb, text="▶ LOGIN", command=self._login_selected, bg="#1667d9", fg="white",
                   activebackground="#2d7de0", relief="flat", font=("Segoe UI", 10, "bold"),
                   padx=12, pady=3, cursor="hand2").pack(side="left")
-        tk.Button(lb, text="■ STOP", command=self._stop_all, bg="#8b1e2a", fg="white",
-                  activebackground="#b5303f", relief="flat", font=("Segoe UI", 10, "bold"),
+        tk.Button(lb, text="■ STOP", command=lambda: (self._acc_timer_stop(), self._stop_all()), bg="#8b1e2a",
+                  fg="white", activebackground="#b5303f", relief="flat", font=("Segoe UI", 10, "bold"),
                   padx=12, pady=3, cursor="hand2").pack(side="left", padx=5)
         ttk.Checkbutton(lb, text=T("New IDs", "New IDs"), variable=self.login_newid).pack(side="left", padx=10)
+        # ⏱ running time (Danish) — LOGIN dabate hi chale, STOP par ruke
+        self._acc_timer_lbl = tk.Label(lb, text="", bg=PAL["bg"], fg="#8dffa8", font=("Segoe UI", 10, "bold"))
+        self._acc_timer_lbl.pack(side="left", padx=10)
 
         form = ttk.LabelFrame(left, text=T("Add / edit ID", "ID add / edit karein"))
         self.a_form = form
@@ -15306,7 +15344,39 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             n = max(1, int(self.login_threads.get().strip() or "5"))
         except ValueError:
             n = 5
+        self._acc_timer_start()
         self._start_login_job(accs, n, bool(self.login_detect.get()))
+
+    # ---- ⏱ Accounts running timer (LOGIN/STOP ke saath) — Danish ----
+    def _acc_timer_start(self):
+        self._acc_timer_t0 = time.time(); self._acc_timer_run = True; self._acc_timer_tick()
+
+    def _acc_timer_tick(self):
+        if not getattr(self, "_acc_timer_run", False):
+            return
+        el = int(time.time() - getattr(self, "_acc_timer_t0", time.time()))
+        try:
+            self._acc_timer_lbl.config(fg="#8dffa8",
+                text=T(f"⏱ running  {el // 3600:02d}:{el % 3600 // 60:02d}:{el % 60:02d}",
+                       f"⏱ chal raha  {el // 3600:02d}:{el % 3600 // 60:02d}:{el % 60:02d}"))
+        except Exception:
+            return
+        try:
+            self.after(1000, self._acc_timer_tick)
+        except Exception:
+            pass
+
+    def _acc_timer_stop(self):
+        if not getattr(self, "_acc_timer_run", False):
+            return
+        self._acc_timer_run = False
+        el = int(time.time() - getattr(self, "_acc_timer_t0", time.time()))
+        try:
+            self._acc_timer_lbl.config(fg="#ffb37a",
+                text=T(f"⏱ stopped  {el // 3600:02d}:{el % 3600 // 60:02d}:{el % 60:02d}",
+                       f"⏱ ruk gaya  {el // 3600:02d}:{el % 3600 // 60:02d}:{el % 60:02d}"))
+        except Exception:
+            pass
 
     def _start_login_job(self, accs, threads=5, detect=True):
         self.stop_flag.clear()
@@ -15462,6 +15532,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             time.sleep(2)
         log(T("=== LOGIN finished ===", "=== LOGIN khatam ==="))
         self.after(0, self._refresh_all_panels)
+        self.after(0, self._acc_timer_stop)      # timer rok do (Danish)
 
     def _run_login_one(self, acc, detect):
         log = lambda m: self.log_q.put(m)
@@ -17379,10 +17450,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 d[pg] = n; msg += T(f"  {pg}: {n} video(s).", f"  {pg}: {n} video.")
             st["page_videos"] = d
         save_settings(st)
-        self.log_q.put(msg)
+        self.log_q.put(msg)      # sirf log, popup nahi (Danish)
         if pg:
             self._page_pick(self.post_panel, pg)
-        messagebox.showinfo("Posting", msg)
 
     def _start_post_batch(self, accounts, only_pages=None, parent_batch=None, kind=None, per_page=None,
                           quiet=False, prefix=None):
@@ -17740,7 +17810,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
     def _save_active_settings(self):
         save_active_settings(self._collect_active_settings())
-        messagebox.showinfo(T("Done", "Done"), T("Active settings saved.", "Active settings save ho gayin."))
+        self.log_q.put(T("Active settings saved.", "Active settings save ho gayin."))      # popup nahi (Danish)
 
     def _start_active_batch(self, accounts):
         s = self._collect_active_settings(); save_active_settings(s)
@@ -19954,7 +20024,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                        "autostart": autostart})
         apply_language()
         self._apply_autostart(autostart)
-        messagebox.showinfo(T("Done", "Done"), T(f"Settings saved (browser: {br}).", f"Settings save (browser: {br})."))
+        self.log_q.put(T(f"Settings saved (browser: {br}).", f"Settings save (browser: {br})."))      # popup nahi (Danish)
 
     # ---------- helpers ----------
     def _spin_row(self, parent, label, default, lo, hi):
@@ -20415,6 +20485,12 @@ downloads and replaces itself, then restarts. No manual download needed.
                 self.stop_flag.wait(random.uniform(6, 20))
             time.sleep(2)
         log(T("=== ACTIVE pool finished ===", "=== ACTIVE pool khatam ==="))
+        try:
+            p = getattr(self, "interact_panel", None)
+            if p is not None:
+                self.after(0, p._timer_stop)
+        except Exception:
+            pass
 
     def _run_post_ld(self, account, files, kind, cfg, index, log):
         panel = getattr(self, "post_panel", None)
