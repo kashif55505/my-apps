@@ -5311,6 +5311,8 @@ def _lda_messages(idx, v, log, stop, tag):
             else:
                 LD.back(idx); time.sleep(3)
             continue
+        if "end-to-end encrypted" in tx:
+            _lda_tap_any(idx, "OK"); time.sleep(2); continue
         if "install messenger" in tx or t_install(tx):
             return "Messenger chats not available on this LD (install screen) — skipped"
         break
@@ -5325,6 +5327,8 @@ def _lda_messages(idx, v, log, stop, tag):
         if stop():
             break
         LD.tap(idx, x, y); time.sleep(_r.uniform(4, 7)); opened += 1
+        if "end-to-end encrypted" in " ".join(t for t, *_ in _lda_nodes(idx)):
+            _lda_tap_any(idx, "OK"); time.sleep(2)
         LD.swipe(idx, 270, int(H * 0.4), 270, int(H * 0.6), 500); time.sleep(_r.uniform(2, 4))   # purane msg dekhna
         if reply and _lda_tap_any(idx, "Type a message…", "Type a message...", "Type a message", "Message", "Aa"):
             time.sleep(1.5); _lda_type(idx, text); time.sleep(1.5)
@@ -5379,19 +5383,24 @@ def _lda_info(idx, v, log, stop, tag):
 
 
 def _lda_primary(idx, v, log, stop, tag):
-    have = (ld_accounts().get(str(idx), {}).get("primary_loc") or "").strip()
-    if have:          # Bob se aa chuki (Accounts Center FB app ke andar URL se nahi khulta)
-        return f"{have} (saved)"
-    LD.open_url(idx, "https://accountscenter.facebook.com/account_status"); time.sleep(10)
-    LD.save_dump(idx, "active_primary_location")
-    blob = " | ".join((t or d) for t, d, *_ in _lda_nodes(idx))
+    """Bob: FB ke andar 'Your Primary Location' page (deep link) -> 'Your primary location is near: Houston, Texas 77007'."""
     import re as _re
-    m = _re.search(r"Primary location\s*\|\s*([^|]+)", blob)
-    if m:
-        ld_update_acc(idx, primary_loc=m.group(1).strip())
-        return m.group(1).strip()
-    return "not found (screen saved)"
-
+    found = ""
+    for url in ("fb://facewebmodal/f?href=https://m.facebook.com/primary_location/info",
+                "fb://facewebmodal/f?href=https%3A%2F%2Fwww.facebook.com%2Fprimary_location%2Finfo",
+                "https://m.facebook.com/primary_location/info"):
+        LD.open_url(idx, url); time.sleep(8)
+        blob = " | ".join((t or d) for t, d, *_ in _lda_nodes(idx))
+        m = _re.search(r"primary location is near:?\s*\|?\s*([^|]+)", blob, _re.I)
+        if m:
+            found = m.group(1).strip(); break
+    LD.back(idx); time.sleep(2)
+    if found:
+        ld_update_acc(idx, primary_loc=found)
+        return found
+    LD.save_dump(idx, "active_primary_location")
+    have = (ld_accounts().get(str(idx), {}).get("primary_loc") or "").strip()
+    return f"{have} (saved)" if have else "not found (screen saved)"
 
 def _lda_pro(idx, v, log, stop, tag):
     LD.open_url(idx, "fb://profile"); time.sleep(7)
