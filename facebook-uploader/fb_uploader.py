@@ -13553,6 +13553,11 @@ def fetch_tiktok(src, log=print, stop=None):
     Tarteeb: pehle sab se NAYI (upar wali) jo abhi nahi lagi, phir purani wahin se jahan ruke the.
     Koi video do dafa nahi. Har video ka naam = TikTok caption, saath .txt (caption + max 4 hashtags).
     'last_link' diya ho to us video tak (aur us se upar ki) sab 'ho chuki' maan li jati hain."""
+    # upload-only source (videos pehle se folder mein pade hain) — download KABHI nahi, sirf upload. Danish
+    if src.get("upload_only") or not str(src.get("url", "")).strip().lower().startswith("http"):
+        log(T(f"[Source] {src.get('page','')}: upload-only (videos already in folder) — skipping download.",
+              f"[Source] {src.get('page','')}: sirf upload (videos folder mein pehle se) — download skip."))
+        return
     try:
         import yt_dlp
     except Exception:
@@ -13927,6 +13932,8 @@ class SourcesMixin:
         ttk.Button(r, text="...", width=3, command=self._src_pick_root).pack(side="left")
         ttk.Button(r, text=T("Match folders to pages", "Folders pages se milao"), style="Accent.TButton",
                    command=self._src_match).pack(side="left", padx=4)
+        ttk.Button(r, text=T("➕ Add from link files (bulk)", "➕ Link files se add (bulk)"), style="Green.TButton",
+                   command=self._src_import_files).pack(side="left", padx=4)
         self.src_map = ttk.Treeview(top, columns=("page", "id", "folder", "files"), show="headings", height=8, style="Acc.Treeview")
         for c, t_, w in (("page", "Page", 260), ("id", "ID (No · Name)", 200), ("folder", "Folder (auto)", 460),
                          ("files", "Videos", 80)):
@@ -14230,6 +14237,76 @@ class SourcesMixin:
         if d:
             mp = load_settings().get("page_folders", {}); mp[page] = d
             save_settings({"page_folders": mp}); self._src_refresh()
+
+    def _src_import_files(self):
+        """BULK: link wali .txt files select karo (file ka naam = page = folder = title).
+        Har file se: pehla link = pehli video, khaali line (gap) se pehle aakhri link = aakhri video.
+        Page khud match, folder (usi naam ka, videos pehle se) khud link, aur SIRF upload (download nahi)."""
+        files = filedialog.askopenfilenames(
+            title=T("Select link files (.txt) — file name = page name", "Link files (.txt) chuno — file ka naam = page ka naam"),
+            filetypes=[("Links", "*.txt *.csv"), ("All files", "*.*")])
+        if not files:
+            return
+        root = (self.src_root.get().strip() or media_root())
+        if root:
+            save_settings({"media_root": root})
+        lst = sources_list()
+        mp = dict(load_settings().get("page_folders", {}) or {})
+        done = made = skipped = 0
+        for fp in files:
+            try:
+                page = clean_page_label(os.path.splitext(os.path.basename(fp))[0])
+                if not page:
+                    skipped += 1; continue
+                raw = open(fp, encoding="utf-8", errors="ignore").read().splitlines()
+                # pehli KHAALI line (50/51 ke darmiyan gap) tak ke links lo
+                links = []
+                for ln in raw:
+                    s_ = ln.strip()
+                    if s_ == "":
+                        if links:
+                            break          # gap aa gaya — yahin tak ki videos "lagi hui" hain
+                        continue
+                    if s_.lower().startswith("http"):
+                        links.append(s_)
+                if not links:
+                    skipped += 1
+                    self.log_q.put(T(f"[Source] {os.path.basename(fp)}: no links found — skipped.",
+                                     f"[Source] {os.path.basename(fp)}: koi link nahi mila — skip."))
+                    continue
+                first_link, last_link = links[0], links[-1]
+                # folder: main root ke andar isi naam ka folder (videos pehle se), warna page_media_folder/khud bana
+                fo = ""
+                if root and os.path.isdir(os.path.join(root, page)):
+                    fo = os.path.join(root, page)
+                if not fo:
+                    fo = page_media_folder(page) or ensure_page_folder(page)
+                if fo:
+                    mp[page] = fo
+                # content_sources row (upload-only): page+folder+first/last link; url khaali => download nahi
+                row = next((s for s in lst if s.get("page") == page and s.get("upload_only")), None)
+                if row is None:
+                    row = {"page": page, "url": "", "max": len(links), "max_tags": 4,
+                           "upload_only": True, "added_ts": time.time()}
+                    lst.append(row); made += 1
+                row["first_link"] = first_link
+                row["last_link"] = last_link
+                row["links_file"] = fp
+                row["count_in_file"] = len(links)
+                done += 1
+            except Exception as e:
+                skipped += 1
+                self.log_q.put(f"[Source] {os.path.basename(fp)}: {e}")
+        save_settings({"page_folders": mp})
+        sources_save(lst)
+        self._src_refresh()
+        self.log_q.put(T(
+            f"[Source] Imported {done} file(s) — page + folder + first/last link set (UPLOAD ONLY, no download). New rows: {made}, skipped: {skipped}.",
+            f"[Source] {done} file import — page + folder + first/last link set (SIRF UPLOAD, download nahi). Nayi rows: {made}, skip: {skipped}."))
+        if done:
+            messagebox.showinfo("Content Sources", T(
+                f"Done: {done} page(s) ready to upload from their folders.\nFirst & last video links set from each file. No downloading (videos already in folders).",
+                f"Ho gaya: {done} page upload ke liye tayyar (apne folders se).\nHar file se pehli/aakhri video ka link set. Download nahi (videos pehle se folders mein)."))
 
     def _src_add(self):
         page, url = self.src_page.get().strip(), self.src_url.get().strip()
