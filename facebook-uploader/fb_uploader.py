@@ -14410,7 +14410,9 @@ class SourcesMixin:
     def _src_pick_root(self):
         d = filedialog.askdirectory()
         if d:
-            self.src_root.set(d); save_settings({"media_root": d}); self._src_refresh()
+            # folder select karte hi pages<->folders KHUD match (Danish) — alag button dabane ki zaroorat nahi
+            self.src_root.set(d); save_settings({"media_root": d})
+            self._src_match()
 
     def _src_match(self):
         save_settings({"media_root": self.src_root.get().strip()})
