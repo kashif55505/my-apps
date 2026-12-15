@@ -12714,20 +12714,150 @@ class ProUIMixin:
         self._lv_build(lv, popup=False)
         self.lg_act = tk.Text(nb, font=("Consolas", 10), relief="flat")
         nb.add(self.lg_act, text="  Activity Log  ")
+        # ID Logs — pages se ALAG: har ID ki Active/Login history (OK / All done / Error + wajah),
+        # saare khaane bhar kar — browser se ho ya LDPlayer se. Row par click = poori wajah. Danish
+        idf = ttk.Frame(nb)
+        nb.add(idf, text="  ID Logs  ")
+        self._build_id_logs_tab(idf)
         self._lv_mtime = 0
+        self._idlog_mtime = 0
 
         def _tick():
             try:
                 m = os.path.getmtime(_plog_path()) if os.path.exists(_plog_path()) else 0
+                vis = any(v.get("popup") for v in self._lv_views) or getattr(self, "_cur_page", "") == "Logs"
                 if m != self._lv_mtime:
                     self._lv_mtime = m
-                    vis = any(v.get("popup") for v in self._lv_views) or getattr(self, "_cur_page", "") == "Logs"
                     if vis:
                         self._logs_refresh()
+                im = os.path.getmtime(ID_HISTORY_FILE) if os.path.exists(ID_HISTORY_FILE) else 0
+                if im != self._idlog_mtime and getattr(self, "_cur_page", "") == "Logs":
+                    self._idlog_mtime = im
+                    self._idlogs_refresh()
             except Exception:
                 pass
             self.after(4000, _tick)
         self.after(4000, _tick)
+
+    def _build_id_logs_tab(self, parent):
+        bar = ttk.Frame(parent); bar.pack(fill="x", padx=6, pady=4)
+        ttk.Label(bar, text=T("Run:", "Run:")).pack(side="left")
+        self._idlog_run = tk.StringVar(value=T("Latest run", "Latest run"))
+        self._idlog_cb = ttk.Combobox(bar, textvariable=self._idlog_run, state="readonly", width=26)
+        self._idlog_cb.pack(side="left", padx=4)
+        self._idlog_cb.bind("<<ComboboxSelected>>", lambda e: self._idlogs_refresh())
+        ttk.Button(bar, text="⟳", width=3, command=self._idlogs_refresh).pack(side="left", padx=2)
+        self._idlog_count = ttk.Label(bar, text=""); self._idlog_count.pack(side="left", padx=8)
+        ttk.Button(bar, text=T("Open full ID History (login again, open browser)", "Poori ID History kholo"),
+                   command=self._show_id_history).pack(side="right", padx=2)
+        cols = [("no", "No.", 46), ("t", "Time", 150), ("id", "ID", 170), ("src", "Via", 70),
+                ("ev", "Result", 90), ("issue", "Reason / Error", 280), ("uid", "UID", 140),
+                ("ip", "IP Location", 130), ("pl", "Primary Loc", 130), ("st", "Status", 100),
+                ("vpn", "VPN", 80), ("gr", "Group", 90), ("co", "Country", 90), ("dob", "DOB", 90), ("ge", "Gender", 70)]
+        wrap = ttk.Frame(parent); wrap.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        self._idlog_tree = ttk.Treeview(wrap, columns=[c for c, _, _ in cols], show="headings",
+                                        style="Acc.Treeview", selectmode="browse")
+        for c, h, w in cols:
+            self._idlog_tree.heading(c, text=h, anchor="w")
+            self._idlog_tree.column(c, width=w, anchor="w", stretch=(c in ("issue", "uid")))
+        self._idlog_tree.tag_configure("fail", foreground="#ff6b6b")
+        self._idlog_tree.tag_configure("ok", foreground="#3ee07a")
+        self._idlog_tree.tag_configure("done", foreground="#5bd1ff")
+        sb = ttk.Scrollbar(wrap, orient="vertical", command=self._idlog_tree.yview)
+        self._idlog_tree.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y"); self._idlog_tree.pack(side="left", fill="both", expand=True)
+        self._idlog_tree.bind("<<TreeviewSelect>>", self._idlog_show_reason)
+        self._idlog_detail = tk.Text(parent, height=3, font=("Consolas", 10), relief="flat",
+                                     bg="#1f2126", fg="#e8edf7", wrap="word")
+        self._idlog_detail.pack(fill="x", padx=6, pady=(0, 6))
+        self._idlog_detail.insert("1.0", T("Click a row to see the full reason / error for that ID.",
+                                           "Kisi row par click karo — us ID ki poori wajah / error yahan."))
+        self._idlog_detail.config(state="disabled")
+        self._idlog_rowmap = {}
+        self._idlogs_refresh()
+
+    def _idlogs_refresh(self):
+        tree = getattr(self, "_idlog_tree", None)
+        if tree is None:
+            return
+        import datetime as _dt
+
+        def t12(t):
+            try:
+                return _dt.datetime.strptime(str(t)[:19], "%Y-%m-%d %H:%M:%S").strftime("%Y-%m-%d  %I:%M %p")
+            except Exception:
+                return str(t)
+        accs = {a["id"]: a for a in load_accounts()}
+        data = all_id_history()
+        runs = {}
+        for lst in data.values():
+            for r in lst:
+                if r.get("run"):
+                    runs[r["run"]] = r.get("run_label") or r["run"]
+        order = sorted(runs, reverse=True)
+        LATEST = T("Latest run", "Latest run"); ALLR = T("All runs", "Saare runs")
+        vals = [LATEST, ALLR] + [runs[k] for k in order]
+        try:
+            self._idlog_cb["values"] = vals
+        except Exception:
+            pass
+        pick = self._idlog_run.get()
+        if pick == LATEST:
+            want = order[0] if order else "*"
+        elif pick == ALLR:
+            want = "*"
+        else:
+            want = next((k for k in order if runs[k] == pick), "*")
+        recs = []
+        for k, lst in data.items():
+            for r in lst:
+                if want == "*" or r.get("run", "") == want:
+                    recs.append((str(r.get("time", "")), k, accs.get(k, {}), r))
+        recs.sort(key=lambda x: x[0], reverse=True)
+        tree.delete(*tree.get_children())
+        self._idlog_rowmap = {}
+        ok = 0
+        for i, (t, k, a, r) in enumerate(recs, 1):
+            g = lambda key, akey=None: r.get(key) or a.get(akey or key, "") or ""
+            who = r.get("name") or ("" if a.get("_noname") else a.get("name", "")) or r.get("email") or a.get("email") or k
+            ev = r.get("result") or str(r.get("event", ""))
+            via = "LDPlayer" if str((a.get("ld_index") or "")).strip().isdigit() else "Browser"
+            ii = a.get("ip_info") or {}
+            ipt = r.get("ip") or ", ".join(x for x in (ii.get("city", ""), ii.get("countryCode", "")) if x)
+            evl = ev.lower()
+            tag = "fail" if any(w in evl for w in ("error", "fail", "suspend", "checkpoint")) else (
+                "done" if "done" in evl else "ok")
+            if tag != "fail":
+                ok += 1
+            iid = tree.insert("", "end", values=(i, t12(t), who, via, ev, r.get("issue", ""), g("uid"),
+                              ipt or "-", g("primary_loc"), g("status"), r.get("vpn", ""), g("group"),
+                              g("country"), g("dob"), g("gender")), tags=(tag,))
+            self._idlog_rowmap[iid] = {"id": k, "who": who, "ev": ev, "issue": r.get("issue", ""), "via": via, "time": t12(t)}
+        try:
+            self._idlog_count.config(text=T(f"{len(recs)} ID(s)  ·  ✔ {ok}  ✖ {len(recs) - ok}",
+                                            f"{len(recs)} IDs  ·  ✔ {ok}  ✖ {len(recs) - ok}"))
+        except Exception:
+            pass
+
+    def _idlog_show_reason(self, _e=None):
+        tree = getattr(self, "_idlog_tree", None)
+        if tree is None:
+            return
+        sel = tree.selection()
+        if not sel:
+            return
+        info = self._idlog_rowmap.get(sel[0], {})
+        msg = T(f"ID: {info.get('who','')}\nVia: {info.get('via','')}   Time: {info.get('time','')}\n"
+                f"Result: {info.get('ev','')}\nReason / Error: {info.get('issue','') or '—'}",
+                f"ID: {info.get('who','')}\nVia: {info.get('via','')}   Waqt: {info.get('time','')}\n"
+                f"Natija: {info.get('ev','')}\nWajah / Error: {info.get('issue','') or '—'}")
+        try:
+            self._idlog_detail.config(state="normal")
+            self._idlog_detail.delete("1.0", "end")
+            self._idlog_detail.insert("1.0", msg)
+            self._idlog_detail.config(state="disabled")
+        except Exception:
+            pass
 
     # ---- Logs Viewer (Bob jaisa): run dropdown, checkbox, delete, export, folder, pop-out ----
     _LV_COLS = (("no", "No.", 5), ("acc", "ID", 4), ("t", "Timestamp", 19), ("page", "Account/Page", 20),
@@ -20311,8 +20441,10 @@ downloads and replaces itself, then restarts. No manual download needed.
                 if panel: panel.set_status(account["id"], "LD")
                 LD.launch(int(ld)); time.sleep(3)
                 LD.fb_active(int(ld), settings, log=log)
+                add_id_history(account["id"], "All done")      # LDPlayer Active bhi ID Logs mein aaye (Danish)
             except Exception as e:
                 log(f"[{account['name']}] LD active error: {e}")
+                add_id_history(account["id"], "Error", f"LDPlayer: {str(e)[:140]}")
             return
         if not ensure_runtime(log=log):
             return
