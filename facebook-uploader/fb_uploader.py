@@ -10529,6 +10529,11 @@ class AccountPanel:
         tk.Button(head, text="✗ None", command=self._unselect_all, font=_bf, padx=4, pady=1,
                   relief="flat", bg="#2a3346", fg="#e9edf3", activebackground="#3a4660",
                   cursor="hand2").pack(side="left", padx=2)
+        if detail:
+            # Save thoda UPAR (top row, dayein) — Danish
+            tk.Button(head, text="💾 " + T("Save", "Save"), command=self.app._save_account, bg="#18a058",
+                      fg="white", activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 9, "bold"),
+                      padx=10, pady=2, cursor="hand2").pack(side="right", padx=4)
         if show_pages:
             # Bob jaisa: ID par click karte hi us ke pages ki list (dropdown)
             self.pl_lbl = ttk.Label(head, text=T("Page List", "Page List"), font=("Segoe UI", 11, "bold"))
@@ -10546,19 +10551,10 @@ class AccountPanel:
         if show_delete:
             ttk.Button(head2, text="Delete selected", command=self.app._delete_checked).pack(side="left", padx=2)
         if detail:
-            tk.Button(head2, text="👤⟳", command=self.app._account_manager, bg="#18a058", fg="white",
-                      activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 12, "bold"), padx=8,
-                      cursor="hand2").pack(side="left", padx=4)
-            # Save (top-right) — form/ID ki tabdeeliyan save (Danish)
-            tk.Button(head2, text="💾 " + T("Save", "Save"), command=self.app._save_account, bg="#18a058",
-                      fg="white", activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 9, "bold"),
-                      padx=10, pady=2, cursor="hand2").pack(side="right", padx=4)
-            # Pages ab IDs (table) ke saath, upar dayein — bilkul red (Danish)
+            # Order (Danish): Pages (IDs ke bilkul saath) -> Search -> Group ... Export END me
             tk.Button(head2, text="📄 " + T("Pages", "Pages"), command=self.app._page_manager, bg="#d41a1a",
                       fg="white", activebackground="#ef3030", relief="flat", font=("Segoe UI", 9, "bold"),
-                      padx=10, pady=2, cursor="hand2").pack(side="right", padx=4)
-        if detail:
-            # Order (Danish): Search pehle, phir Group
+                      padx=10, pady=2, cursor="hand2").pack(side="left", padx=(0, 6))
             ttk.Label(head2, text=T("Search:", "Search:")).pack(side="left")
             se = ttk.Entry(head2, textvariable=self.filter_text, width=14); se.pack(side="left", padx=2)
             se.bind("<KeyRelease>", lambda e: self.refresh())
@@ -10566,6 +10562,7 @@ class AccountPanel:
             self.group_cb = ttk.Combobox(head2, textvariable=self.filter_group, width=10, state="readonly")
             self.group_cb.pack(side="left", padx=2)
             self.group_cb.bind("<<ComboboxSelected>>", lambda e: self.refresh())
+            # Export sabse END me (sabse daayein) — pehle pack karo taake rightmost rahe (Danish)
             mb = ttk.Menubutton(head2, text=T("Export ▾", "Export ▾"))
             em = tk.Menu(mb, tearoff=0)
             em.add_command(label=T("Export FULL (Excel/CSV) — ticked or all", "Export FULL (Excel/CSV)"),
@@ -10573,6 +10570,10 @@ class AccountPanel:
             em.add_command(label="Export TXT  (email|pass|2fa|uid|name)", command=lambda: self.app._export_accounts("txt"))
             em.add_command(label="Export UID", command=lambda: self.app._export_accounts("uid"))
             mb["menu"] = em; mb.pack(side="right", padx=2)
+            # Account Manager Export ke baayein
+            tk.Button(head2, text="👤⟳", command=self.app._account_manager, bg="#18a058", fg="white",
+                      activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 10, "bold"), padx=6,
+                      cursor="hand2").pack(side="right", padx=4)
         if on_start:
             rr = self._runrow
             tk.Button(rr, text="▶ " + start_label, command=self._start, bg="#18a058", fg="white",
