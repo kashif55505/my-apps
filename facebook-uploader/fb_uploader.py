@@ -1696,10 +1696,11 @@ def profiles_auto_assign(acc_ids=None, per_profile=1):
     return n
 
 
+# Column order (Danish): Email, Pass, 2FA, Status, Pages, IP location, Country, phir baaki
 ACCOUNT_FIELDS = [("no", "No", 50), ("profile", "PRO", 60), ("name", "Name", 150), ("uid", "UID", 150),
                   ("email", "Email", 230), ("password", "Pass", 120), ("twofa", "2FA", 210),
-                  ("status", "Status", 130), ("primary_loc", "Primary location", 150), ("ip", "IP location", 170),
-                  ("country", "Country", 110), ("pages", "Pages (ticked)", 170), ("created", "Creation date", 120),
+                  ("status", "Status", 130), ("pages", "Pages (ticked)", 170), ("ip", "IP location", 170),
+                  ("country", "Country", 110), ("primary_loc", "Primary location", 150), ("created", "Creation date", 120),
                   ("last_update", "Last update", 140), ("group", "Group", 110), ("dob", "DOB", 100), ("gender", "Gender", 80)]
 
 
@@ -1710,7 +1711,12 @@ def account_row(a, i):
     pg = a.get("pages") or []
     on = [p["name"] for p in pg if p.get("enabled")]
     pages = f"{len(on)}/{len(pg)}" + (f" ✔ {on[0]}" if on else "") if pg else (a.get("page_name") or "-")
-    vals = {"no": i, "ip": ip or "-", "pages": pages, "profile": prof_disp(a.get("profile"))}
+    # Country: sirf 2-letter code (US), poora naam (United States) nahi (Danish)
+    cc = (a.get("country") or "").strip()
+    if len(cc) > 3:
+        cc = next((c for c, n in COUNTRIES if n.lower() == cc.lower()), cc[:2].upper())
+    vals = {"no": i, "ip": ip or "-", "pages": pages, "profile": prof_disp(a.get("profile")),
+            "country": cc.upper()}
     if a.get("_noname"):
         vals["name"] = ""                      # asli naam login par aayega
     return [vals.get(k, a.get(k, "")) for k, _, _ in ACCOUNT_FIELDS]
@@ -12334,6 +12340,9 @@ class ProUIMixin:
             c.grid(row=0, column=i, sticky="nsew", padx=6)
             row.grid_columnconfigure(i, weight=1)
             self._dash_vals[k] = v
+        # Quick setup (Danish ne Accounts se yahan shift karwaya): Open at once, Browsers, Block IP,
+        # .txt import (Format/Auto-detect/Own PRO/ADD NOW) aur PRO profiles — "Your next move" ke saath
+        self._build_quick_setup(f)
         low = tk.Frame(f, bg=P["bg"]); low.pack(fill="both", expand=True, padx=20, pady=4)
         nm = tk.Frame(low, bg=P["panel"], highlightbackground=P["border"], highlightthickness=1)
         nm.pack(side="left", fill="both", expand=True, padx=(0, 8))
@@ -14978,6 +14987,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             fr = ttk.Frame(self.container)
             fr.place(relx=0, rely=0, relwidth=1, relheight=1)
             self.pages[name] = fr
+        # login controls ke vars pehle bana do — inme se kuch ab Dashboard par bhi hain (Danish)
+        self.login_threads = tk.StringVar(value="5")
+        self.login_detect = tk.IntVar(value=1)      # Detect pages hamesha on
+        self.login_newid = tk.IntVar(value=0)
         self._build_dashboard_page()
         self._build_accounts_page()
         self._build_proxy_page()
@@ -15109,32 +15122,60 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 b.config(bg="#2b2e35", fg="#cfe0ff")
 
     # ---------- Accounts page ----------
+    def _build_quick_setup(self, parent):
+        """Dashboard par (Accounts se shift — Danish): Open at once, Block IP, Browsers toggle,
+        aur .txt import (Format / Auto-detect / Own PRO / Choose .txt & ADD NOW) + PRO profiles."""
+        box = ttk.LabelFrame(parent, text=T("Quick setup — import & login options", "Quick setup — import & login options"))
+        box.pack(fill="x", padx=14, pady=(0, 8))
+        r0 = ttk.Frame(box); r0.pack(fill="x", padx=8, pady=6)
+        ttk.Label(r0, text=T("Open at once:", "Aik waqt khulein:")).pack(side="left")
+        ttk.Combobox(r0, textvariable=self.login_threads, values=("1", "2", "3", "5", "10", "15", "20"),
+                     width=5, state="readonly").pack(side="left", padx=4)
+        self._build_ipf_controls(r0)
+        self._build_show_browser_controls(r0)
+        fr1 = ttk.Frame(box); fr1.pack(fill="x", padx=8, pady=6)
+        ttk.Label(fr1, text=T("Format:", "Format:")).pack(side="left")
+        saved_fmt = [x for x in load_settings().get("import_fmt", ["Email", "Pass", "2FA"]) if x in IMPORT_SLOTS_UI][:3]
+        if len(saved_fmt) < 3:
+            saved_fmt = ["Email", "Pass", "2FA"]
+        self.imp_fmt = []
+        for k_ in range(3):
+            v_ = tk.StringVar(value=saved_fmt[k_])
+            cb_ = ttk.Combobox(fr1, textvariable=v_, values=IMPORT_SLOTS_UI, width=7, state="readonly")
+            cb_.pack(side="left", padx=2); _no_wheel(cb_)
+            self.imp_fmt.append(v_)
+        self.imp_auto = tk.IntVar(value=1 if load_settings().get("import_auto", True) else 0)
+        ttk.Checkbutton(fr1, text=T("Auto-detect format", "Format khud pehchano"), variable=self.imp_auto).pack(side="left", padx=6)
+        self.imp_profiles = tk.IntVar(value=1)
+        ttk.Checkbutton(fr1, text=T("Own PRO per ID", "Har ID ka apna PRO"), variable=self.imp_profiles).pack(side="left", padx=6)
+        self.imp_group = tk.StringVar()
+        fr3 = ttk.Frame(box); fr3.pack(fill="x", padx=8, pady=(6, 8))
+        tk.Button(fr3, text="📄 " + T("Choose .txt & ADD NOW", ".txt chuno aur ADD NOW"), bg="#1667d9", fg="white",
+                  relief="flat", font=("Segoe UI", 10, "bold"), padx=12, pady=4, cursor="hand2",
+                  command=self._import_accounts_file).pack(side="left")
+        ttk.Label(fr3, text=T("    PRO profiles:", "    PRO profiles:")).pack(side="left")
+        self.prof_n = tk.StringVar(value="10")
+        tk.Spinbox(fr3, from_=1, to=500, textvariable=self.prof_n, width=5).pack(side="left", padx=3)
+        ttk.Button(fr3, text=T("Create profiles", "Profiles banao"), command=self._create_profiles).pack(side="left", padx=3)
+
     def _build_accounts_page(self):
         f = self.pages["Accounts"]
         left = self._scroll_area(f, width=490)          # laal line tak (Danish) — table ko zyada jagah
         lg = ttk.LabelFrame(left, text=T("LOGIN SELECTED IDs", "LOGIN SELECTED IDs"))
         lg.pack(fill="x", pady=(0, 6))
-        lr = ttk.Frame(lg); lr.pack(fill="x", padx=8, pady=3)
-        ttk.Label(lr, text=T("Open at once:", "Aik waqt khulein:")).pack(side="left")
-        self.login_threads = tk.StringVar(value="5")
-        ttk.Combobox(lr, textvariable=self.login_threads, values=("1", "2", "3", "5", "10", "15", "20"),
-                     width=5).pack(side="left", padx=4)
-        # Detect pages HAMESHA on (Danish) — checkbox hata diya, login par pages khud detect honge
-        self.login_detect = tk.IntVar(value=1)
-        self.login_newid = tk.IntVar(value=0)
-        ttk.Checkbutton(lr, text=T("New IDs", "New IDs"), variable=self.login_newid).pack(side="left", padx=6)
-        lb = ttk.Frame(lg); lb.pack(fill="x", padx=8, pady=(8, 4))
-        # Order (Danish): LOGIN selected IDs -> Pages (IDs ke saath attach) -> STOP
-        tk.Button(lb, text="▶ " + T("LOGIN selected IDs", "LOGIN selected IDs"), command=self._login_selected, bg="#1667d9",
-                  fg="white", relief="flat", font=("Segoe UI", 10, "bold"), padx=6, pady=4, cursor="hand2").pack(side="left")
-        tk.Button(lb, text="📄 Pages", command=self._page_manager, bg="#18a058", fg="white", relief="flat",
-                  font=("Segoe UI", 10, "bold"), padx=6, pady=4, cursor="hand2").pack(side="left", padx=5)
-        tk.Button(lb, text="■ STOP", command=self._stop_all, bg="#8b1e2a", fg="white", relief="flat",
-                  font=("Segoe UI", 10, "bold"), padx=6, pady=4, cursor="hand2").pack(side="left")
-        lb2 = ttk.Frame(lg); lb2.pack(fill="x", padx=8, pady=(4, 8))
-        self._build_ipf_controls(lb2)
-        ttk.Label(lb2, text="   ").pack(side="left")
-        self._build_show_browser_controls(lb2)
+        # chhote buttons (Active panel jaise): LOGIN green / Pages red / STOP maroon. Open-at-once,
+        # Block IP, Browsers aur .txt import ab Dashboard ki "Quick setup" mein hain (Danish)
+        lb = ttk.Frame(lg); lb.pack(fill="x", padx=8, pady=6)
+        tk.Button(lb, text="▶ LOGIN", command=self._login_selected, bg="#18a058", fg="white",
+                  activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 10, "bold"),
+                  padx=12, pady=3, cursor="hand2").pack(side="left")
+        tk.Button(lb, text="📄 Pages", command=self._page_manager, bg="#c0392b", fg="white",
+                  activebackground="#e74c3c", relief="flat", font=("Segoe UI", 10, "bold"),
+                  padx=12, pady=3, cursor="hand2").pack(side="left", padx=5)
+        tk.Button(lb, text="■ STOP", command=self._stop_all, bg="#8b1e2a", fg="white",
+                  activebackground="#b5303f", relief="flat", font=("Segoe UI", 10, "bold"),
+                  padx=12, pady=3, cursor="hand2").pack(side="left")
+        ttk.Checkbutton(lb, text=T("New IDs", "New IDs"), variable=self.login_newid).pack(side="left", padx=10)
 
         form = ttk.LabelFrame(left, text=T("Add / edit ID", "ID add / edit karein"))
         self.a_form = form
@@ -15179,38 +15220,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         ttk.Button(btns, text=T("ID History", "ID History"), command=self._show_id_history).pack(side="left", padx=3)
         ttk.Button(btns, text=T("IP check", "IP check"), command=self._check_ip_selected).pack(side="left", padx=3)
 
-        # ---- ADD ACCOUNTS (Bob Prime jaisa: format khud chuno) ----
-        imf = ttk.LabelFrame(left, text=T("ADD ACCOUNTS (.txt import — choose the column order)",
-                                          "ADD ACCOUNTS (.txt import — columns ki tarteeb chuno)"))
-        imf.pack(fill="x", pady=8, before=form)
-        fr1 = ttk.Frame(imf); fr1.pack(fill="x", padx=8, pady=6)
-        ttk.Label(fr1, text=T("Format:", "Format:")).pack(side="left")
-        saved_fmt = [x for x in load_settings().get("import_fmt", ["Email", "Pass", "2FA"]) if x in IMPORT_SLOTS_UI][:3]
-        if len(saved_fmt) < 3:
-            saved_fmt = ["Email", "Pass", "2FA"]
-        self.imp_fmt = []
-        for k_ in range(3):
-            v_ = tk.StringVar(value=saved_fmt[k_])
-            cb_ = ttk.Combobox(fr1, textvariable=v_, values=IMPORT_SLOTS_UI, width=7, state="readonly")
-            cb_.pack(side="left", padx=2); _no_wheel(cb_)
-            self.imp_fmt.append(v_)
-        fr2 = ttk.Frame(imf); fr2.pack(fill="x", padx=8, pady=6)
-        self.imp_auto = tk.IntVar(value=1 if load_settings().get("import_auto", True) else 0)
-        ttk.Checkbutton(fr2, text=T("Auto-detect format", "Format khud pehchano"), variable=self.imp_auto).pack(side="left")
-        self.imp_profiles = tk.IntVar(value=1)
-        ttk.Checkbutton(fr2, text=T("Own PRO per ID", "Har ID ka apna PRO"),
-                        variable=self.imp_profiles).pack(side="left", padx=6)
-        fr3 = ttk.Frame(imf); fr3.pack(fill="x", padx=8, pady=8)
-        self.imp_group = tk.StringVar()          # Group box hata diya (Danish) — groups ab Active & Groups mein
-        tk.Button(fr3, text="📄  " + T("Choose .txt & ADD NOW", ".txt chuno aur ADD NOW"), bg="#1667d9", fg="white",
-                  relief="flat", font=("Segoe UI", 12, "bold"), padx=16, pady=5, cursor="hand2",
-                  command=self._import_accounts_file).pack(side="left")
-        fr4 = ttk.Frame(imf); fr4.pack(fill="x", padx=8, pady=6)
-        ttk.Label(fr4, text=T("PRO profiles:", "PRO profiles:")).pack(side="left")
-        self.prof_n = tk.StringVar(value="10")
-        tk.Spinbox(fr4, from_=1, to=500, textvariable=self.prof_n, width=5).pack(side="left", padx=3)
-        ttk.Button(fr4, text=T("Create profiles", "Profiles banao"), command=self._create_profiles).pack(side="left")
-
+        # ADD ACCOUNTS (.txt import) + PRO profiles ab Dashboard ki "Quick setup" mein hain (Danish)
         self.acc_table = AccountPanel(f, self, on_start=None, show_delete=True, on_pick=self._load_account_into_form,
                                       detail=True)
         self._refresh_profiles_cb()
