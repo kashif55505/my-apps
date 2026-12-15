@@ -15226,9 +15226,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         ttk.Button(btns, text=T("IP check", "IP check"), command=self._check_ip_selected).pack(side="left", padx=3)
 
         # ADD ACCOUNTS (.txt import) + PRO profiles ab Dashboard ki "Quick setup" mein hain (Danish)
-        # Delete selected button hata diya (Danish) — delete right-click se ho jayega
+        # Delete selected + Page List dropdown hata diye (Danish) — delete right-click se;
+        # Page List Accounts par bekaar tha (Configure Post sirf Posting page par hai)
         self.acc_table = AccountPanel(f, self, on_start=None, show_delete=False, on_pick=self._load_account_into_form,
-                                      detail=True)
+                                      detail=True, show_pages=False)
         self._refresh_profiles_cb()
 
     def _scroll_area(self, parent, width=470, full=False):
