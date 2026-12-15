@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.80"
+VERSION = "1.81"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -1569,6 +1569,11 @@ class Engine:
                 slow["_v"] = "browser-mode"
                 variants.append(slow)                      # TikTok mana kare to browser-mode
             site = "tiktok" if "tiktok" in entry["url"].lower() else "other"
+            ycl = getattr(self, "_yt_client", None)
+            if ycl and "youtu" in entry["url"].lower():   # jo YouTube client pichhli dafa chala, wahi pehle
+                yv = dict(fast)
+                yv.update({"_yt": ycl, "_v": "yt-" + ycl, "extractor_args": {"youtube": {"player_client": [ycl]}}})
+                variants.insert(0, yv)
             best = getattr(self, "_best_v", {}).get(site)   # jo tareeqa pichhli dafa chala, wahi pehle (waqt bachao)
             st = getattr(self, "_vstat", {}).get(site, {})
             if site == "tiktok" and st:
@@ -1614,6 +1619,14 @@ class Engine:
                 except DownloadCancelled:
                     raise
                 except Exception as e:
+                    if "not a bot" in str(e) and "youtu" in entry["url"].lower() and not vopts.get("_yt"):
+                        # YouTube ne bot samjha: YouTube ke doosre "client" try karo (TV, mobile, Safari)
+                        for cl in ("tv", "mweb", "web_safari", "tv_simply"):
+                            yv = dict(fast)
+                            yv.update({"_yt": cl, "_v": "yt-" + cl,
+                                       "extractor_args": {"youtube": {"player_client": [cl]}}})
+                            variants.append(yv)
+                        continue
                     if ("Log in for access" in str(e) or "not be comfortable" in str(e)) and \
                             not vopts.get("_login") and os.path.exists(self.TT_COOKIES):
                         lg = dict(fast)                      # 18+/sensitive post: TikTok Login wali cookies se
@@ -1728,7 +1741,10 @@ class Engine:
             spd = mb / dl_secs if dl_secs > 0 else 0
             try:
                 info_part = f"info {info_secs:.0f}s + " if not info.get("_browser") else "via Chrome, "
-                if vopts.get("_v") and vopts["_v"] != "login" and not info.get("_browser"):
+                if vopts.get("_yt"):
+                    self._yt_client = vopts["_yt"]
+                    info_part = f"YouTube {vopts['_yt']}, "
+                if vopts.get("_v") and vopts["_v"] != "login" and not vopts.get("_yt") and not info.get("_browser"):
                     self._best_v = getattr(self, "_best_v", {})
                     self._best_v[site] = vopts["_v"]
                     vs = getattr(self, "_vstat", {}).setdefault(site, {})
