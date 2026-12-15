@@ -16467,6 +16467,12 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                                     if not saved:
                                         update_account(acc["id"], uid=uid)
                                     set_profile_owner(session_dir_for(acc["id"]), acc, uid)
+                                    # login cookies FORAN backup — window force-close ho to bhi
+                                    # session na tootay, agli baar dobara login na mange (Danish)
+                                    try:
+                                        save_login_cookies(bot.context, acc)
+                                    except Exception:
+                                        pass
                                     self.after(0, lambda: self._set_status_all(acc["id"], "Live"))
                                     log(T(f"[{acc['name']}] Logged in (manual) — session saved.",
                                           f"[{acc['name']}] Login ho gaya (manual) — session save."))
