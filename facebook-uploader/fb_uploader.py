@@ -5144,8 +5144,9 @@ def _lda_first_media(idx):
 
 def ld_fb_logged_out(idx):
     tx = " | ".join((t or d) for t, d, *_ in _lda_nodes(idx)).lower()
-    return ("mobile number or email" in tx or "log in" in tx and "password" in tx
-            or "log into another account" in tx or "use another profile" in tx), tx
+    return ("mobile number or email" in tx or ("log in" in tx and "password" in tx)
+            or "log into another account" in tx or "use another profile" in tx
+            or "i already have a profile" in tx or "join facebook" in tx), tx
 
 
 def ld_fb_login(idx, log=print):
@@ -5162,7 +5163,8 @@ def ld_fb_login(idx, log=print):
     LD.save_dump(idx, "login_screen")
     # 'Log into another account' / saved profile screen
     if "mobile number or email" not in tx:
-        _lda_tap_any(idx, "Log into another account", "Use another profile", "Log in to another account"); time.sleep(4)
+        _lda_tap_any(idx, "I already have a profile", "Log into another account", "Use another profile",
+                     "Log in to another account"); time.sleep(5)
     if _lda_tap_any(idx, "Mobile number or email", "Phone number or email", "Email or phone"):
         time.sleep(1); LD.adb(idx, "shell input keyevent KEYCODE_MOVE_END"); LD.type_unicode(idx, em); time.sleep(1.5)
     if _lda_tap_any(idx, "Password"):
@@ -5207,7 +5209,13 @@ def _lda_profile_kind(idx):
     ds = " | ".join((d or t) for t, d, *_ in nodes).lower()
     LD.save_dump(idx, "profile_kind")
     kind = ""
-    if any(w in ds for w in ("professional dashboard", "reel creator", "ads center", "advertise", "creator dashboard")) and "followers" in ds:
+    me = (ld_accounts().get(str(idx), {}).get("name") or "").strip().lower()
+    tabs = " | ".join(d for t, d, *_ in nodes if ", tab " in d).lower()
+    if ld_fb_logged_out(idx)[0]:
+        LD.back(idx); time.sleep(1); return "logged out"
+    if (me and any((t or "").strip().lower().startswith(me) for t, *_ in nodes)) or "friends, tab" in tabs:
+        kind = "personal"          # apna naam (professional mode me bhi 'followers' hota hai)
+    elif any(w in ds for w in ("professional dashboard", "reel creator", "ads center", "advertise", "creator dashboard")) and "followers" in ds:
         kind = "page"
     elif re.search(r"\b[\d,.]+k? friends\b", ds) or " friends |" in ds:
         kind = "personal"
