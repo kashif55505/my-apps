@@ -5718,19 +5718,31 @@ def _lda_gjoin_suggested(idx, n, log, stop):
     acc = ld_accounts().get(str(idx), {})
     seen = set(acc.get("groups_seen") or [])
     postable = list(acc.get("post_groups") or [])
-    LD.open_url(idx, "fb://groups"); time.sleep(8)
-    _lda_tap_any(idx, "Discover", "Suggested for you", "For you"); time.sleep(6)
+    # Groups -> Discover (Menu se); na mile to Home feed ke 'Group · Join' wale suggested posts
+    _lda_home(idx)
+    if (LD.tap_text(idx, desc="Menu, tab") or LD.tap_text(idx, desc="Menu")):
+        time.sleep(4)
+        if _lda_tap_any(idx, "Groups"):
+            time.sleep(6); _lda_tap_any(idx, "Discover", "Suggested for you", "For you"); time.sleep(6)
+        else:
+            _lda_home(idx)
     LD.save_dump(idx, "active_gjoin_discover")
     joined = 0; can_post = 0; tries = 0
     while joined < n and tries < n * 6 and not stop():
         tries += 1
         nodes = _lda_nodes(idx)
         # suggestion list me 'Join' button; uske upar wala text = group ka naam
-        joins = [(x, y) for t, d, x, y, _e in nodes if (t.strip() == "Join" or d.strip().startswith("Join")) and y > H * 0.15]
+        joins = [(x, y) for t, d, x, y, _e in nodes if (t.strip() in ("Join", "Join group") or d.strip() in ("Join", "Join group"))
+                 and y > H * 0.15]
         cand = None
         for jx, jy in joins:
-            names = [t for t, d, x, y, _e in nodes if t and abs(y - jy) < H * 0.12 and y <= jy and len(t) > 3
-                     and t.strip() not in ("Join", "Joined", "Public group", "Private group") and "member" not in t.lower()]
+            # naam = usi line par (feed: 'Bass Fishing · Join') ya join button ke upar card me
+            names = [t for t, d, x, y, _e in nodes if t and len(t) > 3 and abs(y - jy) < H * 0.02 and x < jx
+                     and t.strip() not in ("Join", "Joined")]
+            if not names:
+                names = [t for t, d, x, y, _e in nodes if t and abs(y - jy) < H * 0.12 and y < jy and len(t) > 3
+                         and t.strip() not in ("Join", "Joined", "Public group", "Private group", "Create story")
+                         and "member" not in t.lower() and "story" not in t.lower()]
             nm = names[0].strip() if names else f"{jx},{jy}"
             if nm not in seen:
                 cand = (nm, jx, jy); break
