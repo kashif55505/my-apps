@@ -17253,37 +17253,38 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     # ---------- Post page ----------
     def _build_post_page(self):
         f = self.pages["Post"]
-        side = tk.Frame(f, bg=PAL["panel"], width=190); side.pack(side="left", fill="y"); side.pack_propagate(False)
-        tk.Label(side, text="POST", bg=PAL["panel"], fg="white", font=("Segoe UI", 15, "bold")).pack(anchor="w", padx=14, pady=(14, 10))
+        side = tk.Frame(f, bg=PAL["panel"], width=150); side.pack(side="left", fill="y"); side.pack_propagate(False)
+        tk.Label(side, text="POST", bg=PAL["panel"], fg="white", font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=12, pady=(12, 8))
         self.post_kind = tk.StringVar(value="reel")
         self._side_btns = {}
         for key, label in [("reel", "Post Reels"), ("video", "Post Video"), ("photo", "Post Photo")]:
             b = tk.Button(side, text=label, anchor="w", relief="flat", bd=0,
-                          font=("Segoe UI", 13, "bold"), padx=14, pady=10,
+                          font=("Segoe UI", 11, "bold"), padx=10, pady=6,   # chhota (Danish)
                           command=lambda k=key: self._select_post_kind(k))
-            b.pack(fill="x", padx=8, pady=3)
+            b.pack(fill="x", padx=8, pady=2)
             self._side_btns[key] = b
         self._select_post_kind("reel")
 
         cfg = ttk.LabelFrame(f, text=T("CONFIGURE POST", "CONFIGURE POST")); cfg.pack(side="left", fill="y", padx=8, pady=8)
-        BIG = ("Segoe UI", 13, "bold"); MID = ("Segoe UI", 12)
-        brow = ttk.Frame(cfg); brow.pack(fill="x", padx=8, pady=(18, 14))
+        # Configure Post chhota (Danish) — font 13->11, paddings kam, taake table ko zyada jagah mile
+        BIG = ("Segoe UI", 11, "bold"); MID = ("Segoe UI", 10)
+        brow = ttk.Frame(cfg); brow.pack(fill="x", padx=8, pady=(10, 8))
         ttk.Label(brow, text=T("Show browsers while working:", "Kaam ke waqt browser dikhayein:"), font=BIG).pack(side="left")
         self._build_show_browser_controls(brow)
 
         def big_spin(label, var, lo, hi, note=""):
-            row = ttk.Frame(cfg); row.pack(fill="x", padx=8, pady=14)
-            ttk.Label(row, text=label, width=28, font=BIG).pack(side="left")
+            row = ttk.Frame(cfg); row.pack(fill="x", padx=8, pady=7)
+            ttk.Label(row, text=label, width=26, font=BIG).pack(side="left")
             sp = tk.Spinbox(row, from_=lo, to=hi, textvariable=var, width=6, font=BIG, justify="center")
-            sp.pack(side="left", padx=6, ipady=2); _no_wheel(sp)
+            sp.pack(side="left", padx=6, ipady=1); _no_wheel(sp)
             if note:
-                ttk.Label(row, text=note, style="Muted.TLabel", font=("Segoe UI", 10)).pack(side="left", padx=4)
+                ttk.Label(row, text=note, style="Muted.TLabel", font=("Segoe UI", 9)).pack(side="left", padx=4)
         self.p_threads = tk.StringVar(value=str(load_settings().get("post_threads", 5)))
         big_spin(T("Number of running:", "Number of running:"), self.p_threads, 1, 100,
                  T("browsers at the same time", "ek waqt mein kitne browser"))
         self.p_per_page = tk.StringVar(value="3")       # default: har page par 3 (page ki apni ginti na ho to)
-        pgr = ttk.Frame(cfg); pgr.pack(fill="x", padx=8, pady=(4, 14))
-        self.pp_lbl = ttk.Label(pgr, text="Page reels: —", width=28, font=BIG)
+        pgr = ttk.Frame(cfg); pgr.pack(fill="x", padx=8, pady=(4, 7))
+        self.pp_lbl = ttk.Label(pgr, text="Page reels: —", width=26, font=BIG)
         self.pp_lbl.pack(side="left")
         self.pp_var = tk.StringVar(value="")
         self.pp_sp = tk.Spinbox(pgr, from_=0, to=100, textvariable=self.pp_var, width=6, font=BIG, justify="center",
@@ -17294,8 +17295,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         _iv_saved = load_settings().get("post_interval") or [40, 90, "sec"]
         self.p_interval = DurationRange(cfg, T("Interval between 2 posts:", "Do posts ke beech waqfa:"),
                                         _iv_saved[0], _iv_saved[1], _iv_saved[2] if len(_iv_saved) > 2 else "sec",
-                                        width=28, font=BIG, pady=14)
-        ttk.Separator(cfg).pack(fill="x", padx=8, pady=16)
+                                        width=26, font=BIG, pady=7)
+        ttk.Separator(cfg).pack(fill="x", padx=8, pady=8)
         self.p_story_after = tk.IntVar(value=1 if load_settings().get("post_story_after") else 0)
         self.p_scroll_between = tk.IntVar(value=0)
         self.p_allow_dup = tk.IntVar(value=0)
@@ -17306,7 +17307,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                          (self.p_delete_after, T("Delete posted video from device", "Post hui video PC se delete karein"))):
             tk.Checkbutton(cfg, text=txt, variable=var, font=MID, bg=PAL["bg"], fg="#e8edf7", selectcolor=PAL["panel2"],
                            activebackground=PAL["bg"], activeforeground="white", anchor="w", bd=0, highlightthickness=0
-                           ).pack(anchor="w", padx=8, pady=12)
+                           ).pack(anchor="w", padx=8, pady=5)
         # rotation hata diya (Danish) — andar se sirf 1 round
         self.p_rotation_on = tk.IntVar(value=0)
         self.p_rotation = tk.StringVar(value="1")
@@ -17315,17 +17316,17 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             def seconds(self):
                 return 0
         self.p_rot_gap = _Zero()
-        ttk.Separator(cfg).pack(fill="x", padx=8, pady=16)
-        brow2 = ttk.Frame(cfg); brow2.pack(fill="x", padx=8, pady=12)
-        tk.Button(brow2, text="💾  " + T("Save settings", "Save settings"), command=self._post_save_settings, bg="#18a058",
-                  fg="white", activebackground="#128047", activeforeground="white", relief="flat", font=BIG, padx=16,
-                  pady=6, cursor="hand2").pack(side="left", padx=(0, 8))
-        tk.Button(brow2, text="📊  " + T("Logs", "Logs"), command=self._lv_popout, bg="#2d7de0", fg="white",
-                  activebackground="#1f5fb0", activeforeground="white", relief="flat", font=BIG, padx=16, pady=6,
-                  cursor="hand2").pack(side="left", padx=(0, 8))
-        tk.Button(brow2, text="🕘  " + T("Page history", "Page history"), command=self._show_page_history, bg="#3a4258",
+        ttk.Separator(cfg).pack(fill="x", padx=8, pady=8)
+        brow2 = ttk.Frame(cfg); brow2.pack(fill="x", padx=8, pady=8)
+        tk.Button(brow2, text="💾 " + T("Save settings", "Save settings"), command=self._post_save_settings, bg="#18a058",
+                  fg="white", activebackground="#128047", activeforeground="white", relief="flat", font=BIG, padx=10,
+                  pady=4, cursor="hand2").pack(side="left", padx=(0, 6))
+        tk.Button(brow2, text="📊 " + T("Logs", "Logs"), command=self._lv_popout, bg="#2d7de0", fg="white",
+                  activebackground="#1f5fb0", activeforeground="white", relief="flat", font=BIG, padx=10, pady=4,
+                  cursor="hand2").pack(side="left", padx=(0, 6))
+        tk.Button(brow2, text="🕘 " + T("Page history", "Page history"), command=self._show_page_history, bg="#3a4258",
                   fg="white", activebackground="#3a3f48", activeforeground="white", relief="flat", font=BIG,
-                  padx=16, pady=6, cursor="hand2").pack(side="left")
+                  padx=10, pady=4, cursor="hand2").pack(side="left")
 
         self.post_panel = AccountPanel(f, self, on_start=self._start_post_batch, start_label="START", persist_key="post")
 
