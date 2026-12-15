@@ -217,3 +217,6 @@ Activity names Bob: Watching reel, Watching video, Watching story, Facebook home
 10:27 Notification: kisi notification ke '...' -> sheet (Show more / Show less / Delete / Turn off) -> 'Show more' -> toast 'You'll see more notifications like this'. 'View notification [n]' = n notifications kholna.
 10:27 Add friend ke baad us bande ki profile bhi kholi (Lydia Agutu — 'Cancel request' dikhta).
 Popups jo Bob sambhalta: 'You're in sleep mode' -> OK; 'Add a profile picture' -> X; Marketplace 'Age confirmation' -> back; Messenger PIN -> SKIP/YES ya back; 'Let's build some momentum' -> back.
+Popups jo Bob sambhalta: 'You're in sleep mode' -> OK; 'Add a profile picture' -> X; Marketplace 'Age confirmation' -> back; Messenger PIN -> SKIP/YES ya back; 'Let's build some momentum' -> back.
+10:29 'Watching video': feed ke 'Reels' section / video post par tap -> full-screen vertical video viewer ('Add a comment...' neeche), har 5-10 sec swipe up. Prompt 'Are you interested in this reel? Interested / Not interested' bhi aata.
+10:29 LD6 feed me post par Like (fish post blue thumb). Bob 10+ min se chal raha, sab LD active.
