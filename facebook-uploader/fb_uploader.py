@@ -7022,6 +7022,15 @@ class Automation:
                 captcha_tries += 1
                 self.log(T(f"[{acc['name']}] Captcha — solving with 2Captcha...", f"[{acc['name']}] Captcha — 2Captcha se hal..."))
                 if self._solve_captcha():
+                    # captcha pass ho gaya — ab form SUBMIT karo (Log in / Continue / Next),
+                    # page reload/relogin MAT karo warna Facebook ko baar baar login attempts dikhte hain
+                    time.sleep(1.5)
+                    try:
+                        if not self._click_button(["Log in", "Log In", "Login", "Continue", "Next", "Submit"]):
+                            self._click_css("button[name='login']")
+                    except Exception:
+                        pass
+                    last_fill = time.time()      # abhi relogin/reload na ho
                     time.sleep(3); continue
 
             # 2) Code box -> TOTP
@@ -7088,9 +7097,23 @@ class Automation:
                                        "Continue", "OK", "Not now", "Don't save"]):
                     time.sleep(3); continue
 
+            # 4a) "Is this you trying to log in? / recognise this login" -> Yes, it's me (login approve)
+            #     Captcha ke baad FB aksar ye screen deta hai; yahan reload nahi, approve karna hai.
+            if any(k in txt for k in ("trying to log in", "trying to log into", "is this you logging in",
+                                      "recognise this login", "recognize this login", "was this you",
+                                      "do you recognise", "do you recognize", "approve this login",
+                                      "confirm it's you", "confirm its you")):
+                if self._click_button(["Yes, it's me", "Yes, It's Me", "Yes it's me", "Yes, this is me",
+                                       "This is me", "This was me", "It's me", "Approve", "Yes"]):
+                    self.log(T(f"[{acc['name']}] Login approved ('Yes, it's me').",
+                               f"[{acc['name']}] Login approve kiya ('Yes, it's me')."))
+                    last_fill = time.time()
+                    time.sleep(4); continue
+
             # 4b) Captcha ke baad FB aksar wapas login form dikhata hai ("login information incorrect")
-            #     -> email/password dobara bharo (2 dafa tak)
-            if relogins < 3 and time.time() - last_fill > 10 and not any(
+            #     -> email/password dobara bharo (2 dafa tak). Cooldown bada rakha (25s) taake
+            #     baar baar login attempts na jaayein (Facebook shak na kare).
+            if relogins < 3 and time.time() - last_fill > 25 and not any(
                     k in url for k in ("two_step", "two_factor", "checkpoint")):
                 try:
                     e_in, p_in = self._find_login_inputs()
