@@ -1,5 +1,5 @@
 {
-  "version": "1.71",
+  "version": "1.72",
   "files": [
     "danish_cloud.py",
     "ed25519_min.py",
@@ -9,14 +9,14 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Fixed 'No videos left' when the saved list was incomplete (e.g. BrainRot World): the app now fetches the full list another way and continues.",
+  "notes": "New '\ud83d\udcc4 Import Links' button: pick your Notepad link files + main folder; each file becomes a creator (folder = file name, Start/Last link and all links set automatically; links above the empty line count as downloaded).",
   "sizes": {
-    "danish_cloud.py": 9792,
+    "danish_cloud.py": 9807,
     "ed25519_min.py": 2429,
     "danish_license.py": 9727,
     "danish.ico": 30094,
     "danish_ai.py": 9281,
-    "danish_core.py": 102354,
-    "danish_downloader.py": 113721
+    "danish_core.py": 105440,
+    "danish_downloader.py": 115592
   }
 }

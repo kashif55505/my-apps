@@ -1166,6 +1166,8 @@ class App(ctk.CTk):
         tools = ctk.CTkFrame(self, fg_color="transparent")
         tools.pack(fill="x", padx=18, pady=(14, 6))
         btn(tools, "+  Add Creator", self.add_src, color=GREEN, hover=GREEN_H, width=140).pack(side="left")
+        btn(tools, "📄  Import Links", self.import_files, color=GREEN, hover=GREEN_H, width=140).pack(side="left",
+                                                                                                    padx=(6, 0))
         btn(tools, "✎  Edit", self.edit_src, width=90).pack(side="left", padx=6)
         btn(tools, "🗑  Delete", self.del_src, color=SEC, hover=SEC_H, width=100).pack(side="left")
         btn(tools, "📂  Open Folder", self.open_folder, color=SEC, hover=SEC_H, width=140).pack(side="left", padx=6)
@@ -1906,6 +1908,36 @@ class App(ctk.CTk):
     # ------------------------------------------------------------ actions
     def add_src(self):
         SourceDialog(self)
+
+    def import_files(self):
+        """Notepad link files -> creators (folder = file ka naam, upar khaali line tak ki links ho chuki)."""
+        files = filedialog.askopenfilenames(parent=self, title="Choose link files (.txt) — file name = page/folder name",
+                                            filetypes=[("Text files", "*.txt"), ("All files", "*.*")])
+        if not files:
+            return
+        st = self.store.settings
+        root = filedialog.askdirectory(parent=self, title="Main folder where the page folders are (or will be made)",
+                                       initialdir=st.get("import_root") or os.path.dirname(files[0]))
+        if not root:
+            return
+        st["import_root"] = root
+        self.store.save()
+
+        def work():
+            self.log(f"📄 Importing {len(files)} link file(s) into {root} ...")
+            ok = 0
+            for f in files:
+                try:
+                    r = self.engine.import_link_file(f, root)
+                    ok += 1
+                    self.log(f"   ✓ {r['name']}  (@{r['handle']}) — {r['total']} links: {r['done']} already downloaded, "
+                             f"{r['left']} left" + ("" if r["existed"] else "  [new folder made]") +
+                             ("" if r["new"] else "  [creator updated]"))
+                except Exception as e:
+                    self.log(f"   ✗ {os.path.basename(f)}: {e}")
+            self.log(f"■ Import done: {ok}/{len(files)} file(s). Select them and press Fill Selected to start.")
+            self.after(0, self.refresh)
+        threading.Thread(target=work, daemon=True).start()
 
     def edit_src(self):
         s = self.selected()

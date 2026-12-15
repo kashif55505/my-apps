@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.71"
+VERSION = "1.72"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -2043,6 +2043,66 @@ class Engine:
         return ok
 
     # ---- pehle se padi videos ke naam AI se badalna
+    def import_link_file(self, path, root):
+        """Notepad file (naam = page/folder): upar ki links (khaali line tak) ho chuki, neeche wali baqi.
+        Creator khud ban jata hai: folder, creator link, Start/Last link, aur poori link list."""
+        try:
+            raw = open(path, encoding="utf-8-sig", errors="ignore").read()
+        except OSError as e:
+            raise RuntimeError(f"cannot read file: {e}")
+        lines = raw.splitlines()
+        items, gap_after = [], None                 # gap_after = khaali line se pehle kitni links thin
+        pending_gap = False
+        for ln in lines:
+            m = re.search(r"https?://(?:www\.|m\.|vm\.)?tiktok\.com/[^\s\"'<>]+", ln)
+            if not m:
+                if not ln.strip() and items:
+                    pending_gap = True
+                continue
+            if pending_gap:
+                gap_after = len(items)              # aakhri khaali jagah hi hadd hai
+                pending_gap = False
+            url = m.group(0).split("?")[0].rstrip("/.,")
+            vid = id_from_url(url) or url
+            if vid not in {i[0] for i in items[-3:]}:
+                items.append((vid, url))
+        if not items:
+            raise RuntimeError("no TikTok links found in the file")
+        handle = None
+        for _, u in items:
+            hm = re.search(r"tiktok\.com/@([^/?#]+)", u)
+            if hm and not hm.group(1).startswith("MS4w"):
+                handle = hm.group(1)
+                break
+        if not handle:
+            raise RuntimeError("could not find the creator @name in the links")
+        name = re.sub(r'[<>:"/\\|?*]', "", os.path.splitext(os.path.basename(path))[0]).strip() or handle
+        folder = os.path.join(root, name)
+        existed = os.path.isdir(folder)
+        os.makedirs(folder, exist_ok=True)
+        done_n = gap_after if gap_after is not None else 0
+        creator = f"https://www.tiktok.com/@{handle}"
+        import danish_cloud
+        key = danish_cloud._key(creator)
+        src = next((x for x in self.store.sources if danish_cloud._key(x.get("url")) == key
+                    or os.path.normcase(os.path.normpath(x.get("folder") or "")) == os.path.normcase(folder)), None)
+        new = src is None
+        if new:
+            src = self.store.add_source(url=creator, folder=folder)
+        with self.store.lock:
+            src["url"], src["folder"] = creator, folder
+            src["start_link"] = items[0][1]
+            src["end_link"] = items[done_n - 1][1] if done_n else ""
+            src["sample_link"] = items[0][1]
+            src["initialized"] = True
+            src["link_cache"] = [[v, u] for v, u in items]
+            src["cache_full"] = True
+            src["rescan_at"] = time.time()          # file ki list poori maan lo; 3 din baad TikTok se bhi milao
+        self.store.mark_done(src, *[v for v, _ in items[:done_n]])
+        self.store.save()
+        return {"name": name, "folder": folder, "existed": existed, "new": new, "handle": handle,
+                "total": len(items), "done": done_n, "left": len(items) - done_n}
+
     def rename_folder(self, src):
         folder = src["folder"]
         name = os.path.basename(os.path.normpath(folder))
