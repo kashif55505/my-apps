@@ -5257,7 +5257,8 @@ def _lda_home(idx, tries=4):
         tx_ = " | ".join(texts).lower()
         if "you're in sleep mode" in tx_ or "you\u2019re in sleep mode" in tx_:      # Bob: OK
             _lda_tap_any(idx, "OK"); time.sleep(2); continue
-        if "add a profile picture" in tx_ or "let's build some momentum" in tx_ or "age confirmation needed" in tx_:
+        if any(w in tx_ for w in ("add a profile picture", "let's build some momentum", "age confirmation needed",
+                                  "your meta account is here", "review account", "are you interested in this reel")):
             LD.back(idx); time.sleep(2); continue
         if any(t in texts for t in ("Not now", "NOT NOW")) and i == 0:
             _lda_tap_any(idx, "Not now", "NOT NOW"); time.sleep(2); continue
