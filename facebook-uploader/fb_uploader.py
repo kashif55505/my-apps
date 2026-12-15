@@ -5810,7 +5810,7 @@ def ld_active(idx, a, log=print, stop=None):
             end = time.time() + m * 60
             while time.time() < end and not stop():
                 LD.swipe(idx, W // 2, int(H * 0.78), W // 2, int(H * 0.30), _r.randint(250, 600))
-                time.sleep(_r.uniform(3, 7))
+                time.sleep(_r.uniform(2.5, 5))   # Bob: har swipe 3-5 sec
                 if n_react and _r.random() < 0.25 and not _lda_unsafe(idx) and LD.tap_text(idx, desc="Like"):
                     n_react -= 1; log(f"{tag} like")
             pause()
@@ -5821,7 +5821,7 @@ def ld_active(idx, a, log=print, stop=None):
             if st_ and not LD.tap(idx, *st_[0]):
                 end = time.time() + mins(a["stories"]) * 60
                 while time.time() < end and not stop():
-                    time.sleep(_r.uniform(4, 8)); LD.tap(idx, int(W * 0.9), H // 2)
+                    time.sleep(_r.uniform(3, 6)); LD.tap(idx, int(W * 0.9), H // 2)
                 LD.back(idx)
             pause()
         def _old3():
@@ -5840,7 +5840,7 @@ def ld_active(idx, a, log=print, stop=None):
             if LD.tap_text(idx, desc="Reels") or LD.tap_text(idx, text="Reels"):
                 end = time.time() + mins(a["reels"]) * 60
                 while time.time() < end and not stop():
-                    time.sleep(_r.uniform(6, 15)); LD.swipe(idx, W // 2, int(H * 0.8), W // 2, int(H * 0.2), 300)
+                    time.sleep(_r.choice([_r.uniform(4, 8), _r.uniform(4, 8), _r.uniform(12, 20)])); LD.swipe(idx, W // 2, int(H * 0.8), W // 2, int(H * 0.2), 300)
                 LD.back(idx)
             pause()
         def _old5():
