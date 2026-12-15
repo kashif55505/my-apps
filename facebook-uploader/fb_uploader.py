@@ -10577,8 +10577,8 @@ class AccountPanel:
                       cursor="hand2").pack(side="right", padx=4)
         if on_start:
             rr = self._runrow
-            tk.Button(rr, text="▶ " + start_label, command=self._start, bg="#18a058", fg="white",
-                      activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 11, "bold"),
+            tk.Button(rr, text="▶ " + start_label, command=self._start, bg="#1667d9", fg="white",
+                      activebackground="#2d7de0", relief="flat", font=("Segoe UI", 11, "bold"),
                       padx=16, pady=3, cursor="hand2").pack(side="left", padx=(0, 4))
             if show_startstop:
                 tk.Button(rr, text="■ STOP", command=lambda: (self._timer_stop(), self.app._stop_all()),
