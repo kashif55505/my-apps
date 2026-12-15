@@ -5212,7 +5212,7 @@ def ld_fb_login(idx, log=print):
             _lda_tap_any(idx, "Save", "OK"); time.sleep(4); continue
         if "not now" in tx and ("turn on" in tx or "contacts" in tx or "notifications" in tx):
             _lda_tap_any(idx, "Not now", "Skip"); time.sleep(3); continue
-        if not ld_fb_logged_out(idx)[0]:
+        if not ld_fb_logged_out(idx)[0] and not _ld_edit_fields(idx):
             log("  login OK"); ld_update_acc(idx, status="Live"); return True
         time.sleep(4)
     LD.save_dump(idx, "login_failed")
@@ -5286,7 +5286,7 @@ def _lda_home(idx, tries=4):
             _lda_tap_any(idx, "OK"); time.sleep(2); continue
         if any(w in tx_ for w in ("add a profile picture", "let's build some momentum", "age confirmation needed",
                                   "your meta account is here", "review account", "are you interested in this reel",
-                                  "needs advanced protection", "create passkey")):
+                                  "needs advanced protection", "create passkey", "welcome to facebook dating")):
             LD.back(idx); time.sleep(2); continue
         if any(t in texts for t in ("Not now", "NOT NOW")) and i == 0:
             _lda_tap_any(idx, "Not now", "NOT NOW"); time.sleep(2); continue
