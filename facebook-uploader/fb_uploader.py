@@ -15125,12 +15125,12 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.login_newid = tk.IntVar(value=0)
         ttk.Checkbutton(lr, text=T("New IDs", "New IDs"), variable=self.login_newid).pack(side="left", padx=6)
         lb = ttk.Frame(lg); lb.pack(fill="x", padx=8, pady=(8, 4))
-        tk.Button(lb, text="▶  " + T("LOGIN selected IDs", "LOGIN selected IDs"), command=self._login_selected, bg="#1667d9",
-                  fg="white", relief="flat", font=("Segoe UI", 12, "bold"), padx=8, pady=5, cursor="hand2").pack(side="left")
-        tk.Button(lb, text="■  STOP", command=self._stop_all, bg="#8b1e2a", fg="white", relief="flat",
-                  font=("Segoe UI", 12, "bold"), padx=8, pady=5, cursor="hand2").pack(side="left", padx=6)
-        tk.Button(lb, text="📄  Pages", command=self._page_manager, bg="#18a058", fg="white", relief="flat",
-                  font=("Segoe UI", 12, "bold"), padx=8, pady=5, cursor="hand2").pack(side="left")
+        tk.Button(lb, text="▶ " + T("LOGIN selected IDs", "LOGIN selected IDs"), command=self._login_selected, bg="#1667d9",
+                  fg="white", relief="flat", font=("Segoe UI", 10, "bold"), padx=6, pady=4, cursor="hand2").pack(side="left")
+        tk.Button(lb, text="■ STOP", command=self._stop_all, bg="#8b1e2a", fg="white", relief="flat",
+                  font=("Segoe UI", 10, "bold"), padx=6, pady=4, cursor="hand2").pack(side="left", padx=5)
+        tk.Button(lb, text="📄 Pages", command=self._page_manager, bg="#18a058", fg="white", relief="flat",
+                  font=("Segoe UI", 10, "bold"), padx=6, pady=4, cursor="hand2").pack(side="left")
         lb2 = ttk.Frame(lg); lb2.pack(fill="x", padx=8, pady=(4, 8))
         self._build_ipf_controls(lb2)
         ttk.Label(lb2, text="   ").pack(side="left")
@@ -15220,7 +15220,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             _dpi = self.winfo_fpixels("1i") / 96.0
         except Exception:
             _dpi = 1.0
-        width = int(width * ui_zoom() * _dpi / 1.25)
+        # width SIRF Text size (ui_zoom) se — pehle ui_zoom*_dpi double-count tha, 80% par panel
+        # bahut patla ho kar sab cut ho jata tha (STOP/Browsers/Pages/2FA). Ab single scale + chaura. Danish
+        width = int(width * ui_zoom())
         """Left side ko scroll wala banao (chhoti screen par sab nazar aaye)."""
         outer = ttk.Frame(parent)
         if full:
