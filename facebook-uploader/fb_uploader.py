@@ -6902,6 +6902,7 @@ class Automation:
         other_way_tries = 0
         told_user = False
         approval_told = False
+        idle_since = 0
         last_state = ""
         relogins = 0
         last_fill = time.time()
@@ -7177,18 +7178,29 @@ class Automation:
                 except Exception:
                     pass
 
-            # 5) kuch samajh nahi aaya -> user ko batao (ek dafa), lekin chalte raho
+            # 5) kuch samajh nahi aaya -> user ko ek dafa batao, aur bekaar idle MAT raho.
+            #    Agar yahi (unknown) screen na badle: ~20s baad ek reload (login form wapas laane ko),
+            #    aur ~75s tak bhi na badle to ruk kar return (close & retry / manually karein).
             state = url.split("?")[0][-60:]
-            if not told_user and time.time() - t0 > 25:
+            if state != last_state or not idle_since:
+                idle_since = time.time()          # screen badla -> ghadi reset
+            if not told_user and time.time() - t0 > 20:
                 told_user = True
                 try:
                     self.page.bring_to_front()
                 except Exception:
                     pass
-                self.log(T(f"[{acc['name']}] Waiting on Facebook check — if you see something I can't do, finish it in the browser "
-                           f"(I keep watching and continue by myself).",
-                           f"[{acc['name']}] Facebook check par ruke hain — jo main na kar sakun browser mein kar dein "
-                           f"(main dekh raha hoon, khud aage barhunga)."))
+                self.log(T(f"[{acc['name']}] Stuck on a Facebook screen — trying a reload (if nothing happens I'll stop).",
+                           f"[{acc['name']}] Facebook ki ek screen par atke — reload kar raha hoon (kuch na hua to ruk jaunga)."))
+                try:
+                    self.page.reload(wait_until="domcontentloaded")   # bekaar khade na rahein
+                except Exception:
+                    pass
+                idle_since = time.time()
+            if time.time() - idle_since > 75:
+                self.log(T(f"[{acc['name']}] Stuck on the same screen (no email/password step) — stopping. Close & retry, or do it manually.",
+                           f"[{acc['name']}] Ek hi screen par atka (email/password step nahi aaya) — ruk gaya. Browser band kar ke dobara, ya manually karein."))
+                return False
             last_state = state
             time.sleep(2)
         return bool(self._fb_uid())
