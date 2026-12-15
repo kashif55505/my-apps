@@ -5380,6 +5380,7 @@ def _lda_photo(idx, v, log, stop, tag, checkin=False):
         _lda_tap_any(idx, "Next", "Done"); time.sleep(4)
     LD.save_dump(idx, "active_photo_after_pick")
     # caption: AI se (photo ka naam IMG_... hai, wo nahi likhna) — Danish 15-Dec
+    city_ = ""
     try:
         acc_ = ld_accounts().get(str(idx), {})
         city_ = (acc_.get("ip_loc") or acc_.get("primary_loc") or "").split(",")[0].strip()
@@ -5398,12 +5399,21 @@ def _lda_photo(idx, v, log, stop, tag, checkin=False):
         if _lda_tap_any(idx, "Location. 3 of 6", "Location", "Check in", "Check-in"):
             time.sleep(6)
             H_ = LD.screen_size(idx)[1]
-            skip = ("search", "location", "back", "close", "cancel", "done", "current location")
+            skip = ("search", "location", "back", "close", "cancel", "done", "current location", "suggestion",
+                    "check-ins", "more actions", " mi", " ft", "recent", "nearby")
             nodes = [(t, x, y) for t, d, x, y, _e in _lda_nodes(idx)
-                     if t and H_ * 0.22 < y < H_ * 0.9 and not any(w in t.lower() for w in skip)]
+                     if t and H_ * 0.22 < y < H_ * 0.9 and len(t) > 3 and not any(w in t.lower() for w in skip)]
+            # pehle IP wali city (jaise 'Houston, Texas'), warna pehli jagah
+            cty = (city_ or "").lower()
+            pref = [n for n in nodes if cty and n[0].lower().startswith(cty) and "," in n[0]]
+            nodes = pref + [n for n in nodes if n not in pref]
             if nodes:
-                LD.tap(idx, nodes[0][1], nodes[0][2]); time.sleep(4); got_loc = True
-                log(f"  check-in: {nodes[0][0][:40]}")
+                LD.tap(idx, nodes[0][1], nodes[0][2]); time.sleep(5)
+                if any(t == "Add location" for t, *_ in _lda_nodes(idx)):   # abhi bhi list par = jagah nahi lagi
+                    LD.save_dump(idx, "active_checkin_list"); LD.back(idx); time.sleep(3)
+                else:
+                    got_loc = True
+                    log(f"  check-in: {nodes[0][0][:40]}")
             else:
                 LD.save_dump(idx, "active_checkin_list"); LD.back(idx); time.sleep(2)
     # Next (upar ya neeche) -> Post settings -> SHARE
