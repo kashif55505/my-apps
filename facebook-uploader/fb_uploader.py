@@ -5517,7 +5517,8 @@ def ld_active(idx, a, log=print, stop=None):
         def _old2():
             LD.open_facebook(idx); time.sleep(6); _lda_home(idx)   # purana draft/screen band
             log(f"{tag} stories")
-            if LD.tap_text(idx, desc="story"):
+            st_ = [(x, y) for t, d, x, y, _e in _lda_nodes(idx) if "'s story" in d]   # kisi aur ki story (Create story nahi)
+            if st_ and not LD.tap(idx, *st_[0]):
                 end = time.time() + mins(a["stories"]) * 60
                 while time.time() < end and not stop():
                     time.sleep(_r.uniform(4, 8)); LD.tap(idx, int(W * 0.9), H // 2)
@@ -5526,8 +5527,12 @@ def ld_active(idx, a, log=print, stop=None):
         def _old3():
             LD.open_facebook(idx); time.sleep(6); _lda_home(idx)   # purana draft/screen band
             log(f"{tag} videos")
-            if LD.tap_text(idx, desc="Video") or LD.tap_text(idx, desc="Watch"):
-                time.sleep(4); scroll_for(mins(a["videos"])); LD.back(idx)
+            # 'Video' desc 'Select photos or videos…' se mil jata tha (composer khul jata) — seedha Watch kholo
+            LD.open_url(idx, "fb://watch"); time.sleep(6)
+            if any(t == "New post" for t, *_ in _lda_nodes(idx)):
+                _lda_home(idx)
+            else:
+                scroll_for(mins(a["videos"])); LD.back(idx)
             pause()
         def _old4():
             LD.open_facebook(idx); time.sleep(6); _lda_home(idx)   # purana draft/screen band
