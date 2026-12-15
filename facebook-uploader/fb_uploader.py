@@ -10579,10 +10579,13 @@ class AccountPanel:
         self._pw.add(tf, weight=3)
         try:
             _st = ttk.Style()
-            _st.configure("Acc.Treeview", rowheight=int(30 * max(1.0, k)), font=("Segoe UI", 11))
+            # rowheight pixels mein hai — tk scaling ise chhota nahi karta, is liye Text size (ui_zoom)
+            # ke hisaab se KHUD scale karo (warna 80% par font chhoti par rows waisi hi lambi reh jati thin). Danish
+            _z = ui_zoom()
+            _st.configure("Acc.Treeview", rowheight=int(30 * max(0.6, _z)), font=("Segoe UI", 11))
             _st.configure("Acc.Treeview.Heading", font=("Segoe UI", 11, "bold"), padding=(4, 6))
             _st.map("Acc.Treeview", background=[("selected", "#1f8a3a")], foreground=[("selected", "white")])
-            _st.configure("AccBig.Treeview", rowheight=int(36 * max(1.0, k)), font=("Segoe UI", 13))
+            _st.configure("AccBig.Treeview", rowheight=int(36 * max(0.6, _z)), font=("Segoe UI", 13))
             _st.configure("AccBig.Treeview.Heading", font=("Segoe UI", 13, "bold"), padding=(4, 7))
             _st.map("AccBig.Treeview", background=[("selected", "#1f8a3a")], foreground=[("selected", "white")])
         except Exception:
