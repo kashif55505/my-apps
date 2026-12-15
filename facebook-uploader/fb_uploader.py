@@ -15119,17 +15119,17 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.login_threads = tk.StringVar(value="5")
         ttk.Combobox(lr, textvariable=self.login_threads, values=("1", "2", "3", "5", "10", "15", "20"),
                      width=5).pack(side="left", padx=4)
+        # Detect pages HAMESHA on (Danish) — checkbox hata diya, login par pages khud detect honge
         self.login_detect = tk.IntVar(value=1)
-        ttk.Checkbutton(lr, text=T("Detect pages", "Pages dhoondo"),
-                        variable=self.login_detect).pack(side="left", padx=6)
         self.login_newid = tk.IntVar(value=0)
         ttk.Checkbutton(lr, text=T("New IDs", "New IDs"), variable=self.login_newid).pack(side="left", padx=6)
         lb = ttk.Frame(lg); lb.pack(fill="x", padx=8, pady=(8, 4))
+        # Order (Danish): LOGIN selected IDs -> Pages (IDs ke saath attach) -> STOP
         tk.Button(lb, text="▶ " + T("LOGIN selected IDs", "LOGIN selected IDs"), command=self._login_selected, bg="#1667d9",
                   fg="white", relief="flat", font=("Segoe UI", 10, "bold"), padx=6, pady=4, cursor="hand2").pack(side="left")
-        tk.Button(lb, text="■ STOP", command=self._stop_all, bg="#8b1e2a", fg="white", relief="flat",
-                  font=("Segoe UI", 10, "bold"), padx=6, pady=4, cursor="hand2").pack(side="left", padx=5)
         tk.Button(lb, text="📄 Pages", command=self._page_manager, bg="#18a058", fg="white", relief="flat",
+                  font=("Segoe UI", 10, "bold"), padx=6, pady=4, cursor="hand2").pack(side="left", padx=5)
+        tk.Button(lb, text="■ STOP", command=self._stop_all, bg="#8b1e2a", fg="white", relief="flat",
                   font=("Segoe UI", 10, "bold"), padx=6, pady=4, cursor="hand2").pack(side="left")
         lb2 = ttk.Frame(lg); lb2.pack(fill="x", padx=8, pady=(4, 8))
         self._build_ipf_controls(lb2)
