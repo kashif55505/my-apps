@@ -4901,7 +4901,8 @@ class LDRunner:
             if cfg.get("check_ip"):
                 ipinfo = ld_ip_country(idx)
                 if ipinfo:
-                    ld_update_acc(idx, ip_loc=f"{ipinfo['city']}, {ipinfo['cc']}".strip(", "), ip=ipinfo.get("ip", ""))
+                    ld_update_acc(idx, ip_loc=f"{ipinfo['city']}, {ipinfo['cc']}".strip(", "), ip=ipinfo.get("ip", ""),
+                                  country=ipinfo.get("cc", ""), last_update=time.strftime("%Y-%m-%d"))
                     self.log(f"{tag} IP: {ipinfo.get('ip')} {ipinfo.get('city')}, {ipinfo.get('cc')}")
                     # har LD ka IP alag hona chahiye — same IP ho to warning (Danish 15-Dec)
                     _ips = LD_RUN_IPS.setdefault(ipinfo.get("ip"), [])
