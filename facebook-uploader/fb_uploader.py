@@ -5475,6 +5475,14 @@ def _lda_photo(idx, v, log, stop, tag, checkin=False):
     if checkin:
         if _lda_tap_any(idx, "Location. 3 of 6", "Location", "Check in", "Check-in"):
             time.sleep(6)
+            # Bob: search box me 'Houston, US' (IP city, country) likh kar list se jagah chunna
+            try:
+                acc2 = ld_accounts().get(str(idx), {})
+                q_ = (acc2.get("ip_loc") or "").strip() or city_
+                if q_ and _lda_tap_any(idx, "Search", "Search for a location", "Where are you?"):
+                    time.sleep(1.5); LD.type_unicode(idx, q_); time.sleep(5)
+            except Exception:
+                pass
             H_ = LD.screen_size(idx)[1]
             skip = ("search", "location", "back", "close", "cancel", "done", "current location", "suggestion",
                     "check-ins", "more actions", " mi", " ft", "recent", "nearby")
@@ -5484,6 +5492,9 @@ def _lda_photo(idx, v, log, stop, tag, checkin=False):
             cty = (city_ or "").lower()
             pref = [n for n in nodes if cty and n[0].lower().startswith(cty) and "," in n[0]]
             nodes = pref + [n for n in nodes if n not in pref]
+            if len(nodes) > 1:
+                import random as _rr
+                top = nodes[:4]; _rr.shuffle(top); nodes = top + nodes[4:]
             if nodes:
                 LD.tap(idx, nodes[0][1], nodes[0][2]); time.sleep(5)
                 if any(t == "Add location" for t, *_ in _lda_nodes(idx)):   # abhi bhi list par = jagah nahi lagi
