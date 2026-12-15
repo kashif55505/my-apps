@@ -10553,6 +10553,10 @@ class AccountPanel:
             tk.Button(head2, text="💾 " + T("Save", "Save"), command=self.app._save_account, bg="#18a058",
                       fg="white", activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 9, "bold"),
                       padx=10, pady=2, cursor="hand2").pack(side="right", padx=4)
+            # Pages ab IDs (table) ke saath, upar dayein — bilkul red (Danish)
+            tk.Button(head2, text="📄 " + T("Pages", "Pages"), command=self.app._page_manager, bg="#d41a1a",
+                      fg="white", activebackground="#ef3030", relief="flat", font=("Segoe UI", 9, "bold"),
+                      padx=10, pady=2, cursor="hand2").pack(side="right", padx=4)
         if detail:
             # Order (Danish): Search pehle, phir Group
             ttk.Label(head2, text=T("Search:", "Search:")).pack(side="left")
@@ -15171,15 +15175,13 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         # chhote buttons (Active panel jaise): LOGIN green / Pages red / STOP maroon. Open-at-once,
         # Block IP, Browsers aur .txt import ab Dashboard ki "Quick setup" mein hain (Danish)
         lb = ttk.Frame(lg); lb.pack(fill="x", padx=8, pady=6)
-        tk.Button(lb, text="▶ LOGIN", command=self._login_selected, bg="#18a058", fg="white",
-                  activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 10, "bold"),
+        # LOGIN blue (Danish), STOP maroon; Pages ab IDs table ke header mein
+        tk.Button(lb, text="▶ LOGIN", command=self._login_selected, bg="#1667d9", fg="white",
+                  activebackground="#2d7de0", relief="flat", font=("Segoe UI", 10, "bold"),
                   padx=12, pady=3, cursor="hand2").pack(side="left")
-        tk.Button(lb, text="📄 Pages", command=self._page_manager, bg="#c0392b", fg="white",
-                  activebackground="#e74c3c", relief="flat", font=("Segoe UI", 10, "bold"),
-                  padx=12, pady=3, cursor="hand2").pack(side="left", padx=5)
         tk.Button(lb, text="■ STOP", command=self._stop_all, bg="#8b1e2a", fg="white",
                   activebackground="#b5303f", relief="flat", font=("Segoe UI", 10, "bold"),
-                  padx=12, pady=3, cursor="hand2").pack(side="left")
+                  padx=12, pady=3, cursor="hand2").pack(side="left", padx=5)
         ttk.Checkbutton(lb, text=T("New IDs", "New IDs"), variable=self.login_newid).pack(side="left", padx=10)
 
         form = ttk.LabelFrame(left, text=T("Add / edit ID", "ID add / edit karein"))
