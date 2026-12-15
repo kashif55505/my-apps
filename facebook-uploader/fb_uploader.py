@@ -5597,6 +5597,7 @@ def _lda_photo(idx, v, log, stop, tag, checkin=False):
             break
         time.sleep(5)
     _lda_make_public(idx, log)
+    _lda_share_to_story(idx, log)
     for lab in ("SHARE", "Share", "POST", "Post", "Share now", "Publish"):
         if _lda_tap_any(idx, lab):
             time.sleep(10)
@@ -5616,6 +5617,27 @@ def _caption_from_name(path):
             or sum(c.isdigit() for c in nm) > len(nm) * 0.4 or len(nm) < 4:
         return ""
     return nm[:200]
+
+
+def _lda_share_to_story(idx, log=print):
+    """Danish 15-Dec: post ke saath 'Share to Story' HAMESHA on (Post settings screen par)."""
+    import re as _re
+    x = LD.ui_xml(idx)
+    for m in _re.finditer(r"<node[^>]*>", x):
+        tag = m.group(0)
+        if 'Share to Story' in tag or 'Share to story' in tag:
+            b = _re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', tag)
+            on = 'checked="true"' in tag or ', On' in tag or 'is on' in tag.lower()
+            if b and not on:
+                x1, y1, x2, y2 = map(int, b.groups())
+                LD.tap(idx, (x1 + x2) // 2, (y1 + y2) // 2); time.sleep(3)
+                # story audience sheet aaye to Public
+                if _lda_tap_any(idx, "Public"):
+                    time.sleep(1); _lda_tap_any(idx, "Done", "Save") or LD.back(idx); time.sleep(2)
+                log("  share to story: ON")
+                return True
+            return on
+    return False
 
 
 def _lda_make_public(idx, log=print):
@@ -5691,7 +5713,7 @@ def _lda_gjoin_suggested(idx, n, log, stop):
         seen.add(nm)
         LD.tap(idx, jx, jy); time.sleep(5)
         txt = " | ".join((t or d) for t, d, *_ in _lda_nodes(idx)).lower()
-        if "answer questions" in txt or "membership questions" in txt or "group rules" in txt and "agree" in txt:
+        if "answer questions" in txt or "membership questions" in txt or "participant questions" in txt or "group rules" in txt and "agree" in txt:
             log(f"  {nm}: asks questions/rules — skipped")
             _lda_tap_any(idx, "Cancel", "Close", "Not now") or LD.back(idx); time.sleep(3); continue
         if "pending" in txt or "request sent" in txt:
