@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.84"
+VERSION = "1.85"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -87,7 +87,8 @@ DEFAULT_SETTINGS = {
 }
 
 PRIORITY_DAYS = 3          # kai folders ek saath: pehle har ek mein itne din
-PRIORITY_LEVELS = (3, 7)   # phir itne din; aakhir mein poora stock
+PRIORITY_LEVELS = (3, 7)
+NEW_CHECK_EVERY = 20 * 3600   # saved links wale creator: nayi videos din mein ek dafa dekho (Auto/Check All)   # phir itne din; aakhir mein poora stock
 
 DEFAULT_SOURCE = {
     "url": "",
@@ -1801,7 +1802,8 @@ class Engine:
         cache = src.get("link_cache") or []
         known = {c[0] for c in cache}
         new, streak, n = [], 0, 0
-        self.log(f"   📋 Using saved list of {len(cache)} videos — checking only for NEW uploads...")
+        if not getattr(self, "_skip_new_now", False):
+            self.log(f"   📋 Using saved list of {len(cache)} videos — checking only for NEW uploads...")
         try:
             for e in live:
                 n += 1
@@ -1861,18 +1863,30 @@ class Engine:
         self.set_status(src, "Fetching video list...")
         url = normalize_source_url(src["url"])
         has_cache = bool(src.get("cache_full") and src.get("link_cache"))
+        recent = time.time() - float(src.get("new_checked_at") or 0) < NEW_CHECK_EVERY
+        skip_new = has_cache and (getattr(self, "_links_only", False) or recent) and _round == 0
         self._quick_check = has_cache
-        try:
-            it = self._iter_with_fallback(src, url)
-        except Exception as e:
-            if has_cache:                         # TikTok ne roka: chup chaap saved links se download
-                self.log(f"   ⚠ TikTok refused the new-video check ({str(e)[:80]}) — using saved links.")
-                it = iter(())
-            else:
-                it = None
-            err0 = e
-        else:
+        self._skip_new_now = skip_new
+        if skip_new:
+            # Links pehle se hain: TikTok/YouTube se poochay bina seedha download (tez)
+            why = "Fill Selected" if getattr(self, "_links_only", False) else "checked less than a day ago"
+            self.log(f"   ⚡ Using saved links — new-upload check skipped ({why}).")
+            it = iter(())
             err0 = None
+        else:
+            try:
+                it = self._iter_with_fallback(src, url)
+                src["new_checked_at"] = time.time()
+                err0 = None
+            except Exception as e:
+                if has_cache:                     # TikTok ne roka: chup chaap saved links se download
+                    self.log(f"   ⚠ TikTok refused the new-video check ({str(e)[:80]}) — using saved links.")
+                    it = iter(())
+                else:
+                    it = None
+                err0 = e
+        if skip_new:
+            self._quick_check = False
         if not has_cache or err0 is not None:
             self._quick_check = False
         if it is None:
@@ -2256,6 +2270,7 @@ class Engine:
         self.current_job = {"ids": ids, "force": force, "links": links, "links_folder": links_folder, "rename": rename}
         self.stop_event.clear()
         self._tt_hits, self._tt_until = 0, 0
+        self._links_only = bool(ids and force)        # Fill Selected: saved links se foran, nayi videos baad mein
         self.on_change()
         try:
             if links:
