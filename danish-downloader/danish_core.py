@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.73"
+VERSION = "1.74"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -388,11 +388,13 @@ class Store:
         s = {k: (v if not isinstance(v, (list, dict)) else type(v)()) for k, v in DEFAULT_SOURCE.items()}
         s.update(kw)
         s["id"] = uuid.uuid4().hex[:10]
+        s["added_at"] = time.time()                 # is waqt ke baad ka delete hi isay hataye
         with self.lock:
-            if s.get("url") and self.settings.get("_deleted"):
+            if s.get("url"):
                 import danish_cloud
                 k = danish_cloud._key(s["url"])
-                self.settings["_deleted"] = [x for x in self.settings["_deleted"] if x != k]
+                self.settings["_deleted"] = [x for x in self.settings.get("_deleted", []) if x != k]
+                self.settings.get("_deleted_at", {}).pop(k, None)
             self.sources.append(s)
             self.save()
         return s
@@ -406,6 +408,7 @@ class Store:
                 k = danish_cloud._key(s0["url"])
                 if k not in d:
                     d.append(k)
+                self.settings.setdefault("_deleted_at", {})[k] = time.time()
             self.data["sources"] = [s for s in self.sources if s["id"] != sid]
             self.save()
 

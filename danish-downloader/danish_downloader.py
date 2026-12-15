@@ -1054,7 +1054,7 @@ class AccountDialog(ctk.CTkToplevel):
         st = app.store.settings
         with app.store.lock:
             for k in list(st.keys()):
-                if k not in cloud.LOCAL_ONLY or k in ("cloud", "_deleted", "links_folder", "resume_job"):
+                if k not in cloud.LOCAL_ONLY or k in ("cloud", "_deleted", "_deleted_at", "links_folder", "resume_job"):
                     st.pop(k, None)
             for k, v in core.DEFAULT_SETTINGS.items():
                 st.setdefault(k, v)

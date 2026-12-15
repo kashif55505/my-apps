@@ -21,7 +21,7 @@ FIREBASE_PROJECT = "danish-downloder"
 # Ye settings har PC ki apni hain - cloud mein nahi jaati
 LOCAL_ONLY = {"cloud", "license_key", "lic_ok_until", "owner_token", "owner_machine", "chrome_profile",
               "cookies_file", "cookies_browser", "tiktok_logged_in", "app_size", "text_size", "resume_job",
-              "shortcut_v3", "shortcut_sig", "links_folder", "auto_off_v142", "_deleted", "last_list_via", "last_list_at", "import_root", "import_files_dir"}
+              "shortcut_v3", "shortcut_sig", "links_folder", "auto_off_v142", "_deleted", "_deleted_at", "last_list_via", "last_list_at", "import_root", "import_files_dir"}
 
 ERRORS = {
     "EMAIL_EXISTS": "This email already has an account — use Sign In.",
@@ -141,7 +141,8 @@ def snapshot(store):
         st = {k: v for k, v in store.settings.items() if k not in LOCAL_ONLY}
         srcs = [{k: v for k, v in x.items() if k not in ("link_cache", "cache_full", "rescan_at")} for x in store.sources]
         return json.loads(json.dumps({"settings": st, "sources": srcs,
-                                      "deleted": store.settings.get("_deleted", [])}))
+                                      "deleted": store.settings.get("_deleted", []),
+                                      "deleted_at": store.settings.get("_deleted_at", {})}))
 
 
 def merge(store, remote, take_settings=False, root=None):
@@ -151,8 +152,20 @@ def merge(store, remote, take_settings=False, root=None):
     added = 0
     with store.lock:
         st = store.settings
-        deleted = {d for d in st.get("_deleted", [])} | set(remote.get("deleted") or [])
-        st["_deleted"] = sorted(deleted)[-2000:]
+        # Delete kab hua: purani list (bina waqt) = 0. Creator dobara add ho (added_at baad mein) to woh rahe.
+        when = {}
+        for d in list(st.get("_deleted", [])) + list(remote.get("deleted") or []):
+            when.setdefault(d, 0.0)
+        for src_map in (st.get("_deleted_at") or {}, remote.get("deleted_at") or {}):
+            for d, t in src_map.items():
+                when[d] = max(when.get(d, 0.0), float(t or 0))
+        st["_deleted_at"] = {d: t for d, t in when.items() if t}
+        st["_deleted"] = sorted(when)[-2000:]
+
+        def gone(x):
+            k = _key(x.get("url"))
+            return k in when and when[k] >= float(x.get("added_at") or 0)
+        deleted = set(when)
         if take_settings:
             for k, v in (remote.get("settings") or {}).items():
                 if k not in LOCAL_ONLY:
@@ -160,9 +173,9 @@ def merge(store, remote, take_settings=False, root=None):
         local = {_key(s.get("url")): s for s in store.sources}
         for rs in remote.get("sources") or []:
             k = _key(rs.get("url"))
-            if not k or k in deleted:
-                continue
             ls = local.get(k)
+            if not k or (ls is None and gone(rs)):
+                continue
             if ls is None:
                 rs = dict(rs)
                 if root and not os.path.isdir(rs.get("folder") or ""):
@@ -183,7 +196,13 @@ def merge(store, remote, take_settings=False, root=None):
                     ls[f] = rs[f]
             if rs.get("initialized"):
                 ls["initialized"] = True
-        store.data["sources"] = [s for s in store.sources if _key(s.get("url")) not in deleted]
+        store.data["sources"] = [s for s in store.sources if not gone(s)]
+        # dobara add hue creators ka purana delete bhool jao
+        for s in store.data["sources"]:
+            k = _key(s.get("url"))
+            if k in when:
+                st["_deleted"] = [x for x in st["_deleted"] if x != k]
+                st["_deleted_at"].pop(k, None)
     return added
 
 
