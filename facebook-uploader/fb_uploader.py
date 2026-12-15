@@ -5142,6 +5142,63 @@ def _lda_first_media(idx):
     return best
 
 
+def ld_fb_logged_out(idx):
+    tx = " | ".join((t or d) for t, d, *_ in _lda_nodes(idx)).lower()
+    return ("mobile number or email" in tx or "log in" in tx and "password" in tx
+            or "log into another account" in tx or "use another profile" in tx), tx
+
+
+def ld_fb_login(idx, log=print):
+    """Bob jaisa: FB app logout ho to ID ki email + password (Devices data) se dobara login; 2FA maange to
+    secret key se code (TOTP). Checkpoint / captcha / selfie aaye to RUK jao (bypass nahi). Password log me nahi."""
+    acc = ld_accounts().get(str(idx), {})
+    em, pw, tf = (acc.get("email") or acc.get("uid") or "").strip(), (acc.get("password") or "").strip(), acc.get("twofa", "")
+    out, tx = ld_fb_logged_out(idx)
+    if not out:
+        return True
+    if not em or not pw:
+        log("  logged out — email/password not saved in Devices; login skipped"); return False
+    log(f"  logged out — logging in again ({em})")
+    LD.save_dump(idx, "login_screen")
+    # 'Log into another account' / saved profile screen
+    if "mobile number or email" not in tx:
+        _lda_tap_any(idx, "Log into another account", "Use another profile", "Log in to another account"); time.sleep(4)
+    if _lda_tap_any(idx, "Mobile number or email", "Phone number or email", "Email or phone"):
+        time.sleep(1); LD.adb(idx, "shell input keyevent KEYCODE_MOVE_END"); LD.type_unicode(idx, em); time.sleep(1.5)
+    if _lda_tap_any(idx, "Password"):
+        time.sleep(1); LD.type_unicode(idx, pw); time.sleep(1.5)
+    LD.adb(idx, "shell input keyevent 111"); time.sleep(1)
+    _lda_tap_any(idx, "Log in", "Log In", "LOG IN"); time.sleep(12)
+    for _ in range(6):
+        tx = " | ".join((t or d) for t, d, *_ in _lda_nodes(idx)).lower()
+        if any(w in tx for w in ("captcha", "security check", "confirm you're human", "upload a photo", "selfie",
+                                 "we suspended", "your account has been", "checkpoint", "confirm your identity")):
+            LD.save_dump(idx, "login_checkpoint")
+            log("  login stopped: Facebook security check / checkpoint — please do this by hand"); return False
+        if any(w in tx for w in ("authentication app", "login code", "enter code", "6-digit code", "two-factor", "check your notifications")):
+            if "try another way" in tx and "authentication app" not in tx:
+                _lda_tap_any(idx, "Try another way"); time.sleep(3)
+                _lda_tap_any(idx, "Authentication app"); time.sleep(2); _lda_tap_any(idx, "Continue"); time.sleep(4)
+                continue
+            code = totp_now(tf)
+            if not code:
+                log("  2FA code needed but no 2FA key saved"); return False
+            _lda_tap_any(idx, "Code", "Enter code", "Login code") ; time.sleep(1)
+            LD.type_unicode(idx, code); time.sleep(1.5)
+            _lda_tap_any(idx, "Continue", "Submit", "Confirm"); time.sleep(10)
+            continue
+        if "save your login info" in tx or "save login info" in tx:
+            _lda_tap_any(idx, "Save", "OK"); time.sleep(4); continue
+        if "not now" in tx and ("turn on" in tx or "contacts" in tx or "notifications" in tx):
+            _lda_tap_any(idx, "Not now", "Skip"); time.sleep(3); continue
+        if not ld_fb_logged_out(idx)[0]:
+            log("  login OK"); ld_update_acc(idx, status="Live"); return True
+        time.sleep(4)
+    LD.save_dump(idx, "login_failed")
+    log("  login did not finish (screen saved)")
+    return False
+
+
 def _lda_profile_kind(idx):
     """fb://profile kholo: 'page' / 'personal' / '' (pata nahi)."""
     import re
@@ -5799,6 +5856,8 @@ def ld_active(idx, a, log=print, stop=None):
         # page profile = 'followers' + 'Professional dashboard'/'Reel creator'/'Ads Center'; personal = 'N friends'.
         try:
             LD.open_facebook(idx); LD.fb_wait_home(idx, 50)
+            if ld_fb_logged_out(idx)[0] and not ld_fb_login(idx, lambda m: log(f"{tag} {m.strip()}")):
+                return False
             st_ = _lda_profile_kind(idx)
             log(f"{tag} active profile: {st_}")
             if st_ == "page":
