@@ -10549,14 +10549,19 @@ class AccountPanel:
             tk.Button(head2, text="👤⟳", command=self.app._account_manager, bg="#18a058", fg="white",
                       activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 12, "bold"), padx=8,
                       cursor="hand2").pack(side="left", padx=4)
+            # Save (top-right) — form/ID ki tabdeeliyan save (Danish)
+            tk.Button(head2, text="💾 " + T("Save", "Save"), command=self.app._save_account, bg="#18a058",
+                      fg="white", activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 9, "bold"),
+                      padx=10, pady=2, cursor="hand2").pack(side="right", padx=4)
         if detail:
-            ttk.Label(head2, text="Group:").pack(side="left")
+            # Order (Danish): Search pehle, phir Group
+            ttk.Label(head2, text=T("Search:", "Search:")).pack(side="left")
+            se = ttk.Entry(head2, textvariable=self.filter_text, width=14); se.pack(side="left", padx=2)
+            se.bind("<KeyRelease>", lambda e: self.refresh())
+            ttk.Label(head2, text="  Group:").pack(side="left")
             self.group_cb = ttk.Combobox(head2, textvariable=self.filter_group, width=10, state="readonly")
             self.group_cb.pack(side="left", padx=2)
             self.group_cb.bind("<<ComboboxSelected>>", lambda e: self.refresh())
-            ttk.Label(head2, text="  Search:").pack(side="left")
-            se = ttk.Entry(head2, textvariable=self.filter_text, width=14); se.pack(side="left", padx=2)
-            se.bind("<KeyRelease>", lambda e: self.refresh())
             mb = ttk.Menubutton(head2, text=T("Export ▾", "Export ▾"))
             em = tk.Menu(mb, tearoff=0)
             em.add_command(label=T("Export FULL (Excel/CSV) — ticked or all", "Export FULL (Excel/CSV)"),
@@ -15221,7 +15226,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         ttk.Button(btns, text=T("IP check", "IP check"), command=self._check_ip_selected).pack(side="left", padx=3)
 
         # ADD ACCOUNTS (.txt import) + PRO profiles ab Dashboard ki "Quick setup" mein hain (Danish)
-        self.acc_table = AccountPanel(f, self, on_start=None, show_delete=True, on_pick=self._load_account_into_form,
+        # Delete selected button hata diya (Danish) — delete right-click se ho jayega
+        self.acc_table = AccountPanel(f, self, on_start=None, show_delete=False, on_pick=self._load_account_into_form,
                                       detail=True)
         self._refresh_profiles_cb()
 
@@ -16763,11 +16769,12 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         gc = ttk.Combobox(bar, textvariable=grp, state="readonly", width=16, font=F)
         gc.pack(side="right", padx=6)
 
+        # Order main table jaisa (Danish): Email, Pass, 2FA, Status, IP, Country, phir baaki
         cols = [("no", "No.", 52), ("pro", "PRO", 56), ("name", "Name", 120), ("uid", "UID", 110), ("email", "Email", 160),
-                ("password", "Pass", 110), ("twofa", "2FA", 120), ("primary_loc", "Primary Location", 170),
-                ("created", "Creation Date", 150), ("ip", "IP Location", 140), ("status", "Status", 110),
-                ("last_update", "Last Update", 150), ("dob", "DOB", 120), ("gender", "Gender", 90),
-                ("country", "Country", 110), ("group", "Group", 110)]
+                ("password", "Pass", 110), ("twofa", "2FA", 120), ("status", "Status", 110),
+                ("ip", "IP Location", 140), ("country", "Country", 110), ("primary_loc", "Primary Location", 170),
+                ("created", "Creation Date", 150), ("last_update", "Last Update", 150),
+                ("group", "Group", 110), ("dob", "DOB", 120), ("gender", "Gender", 90)]
         tf = tk.Frame(w, bg="#1e2229"); tf.pack(fill="both", expand=True, padx=10)
         tbl = LVTable(tf, [(c, h) for c, h, _ in cols], checkbox=True, select=True, align="center", font_size=12,
                       widths={c: wd for c, _, wd in cols}, fixed=tuple(c for c, _, _ in cols), row_scale=2.3)
@@ -16791,8 +16798,11 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             for i, a in enumerate(accs, 1):
                 if grp.get() not in ("", "All Groups") and (a.get("group") or "") != grp.get():
                     continue
+                cc = (a.get("country") or "").strip()      # Country: sirf 2-letter code (US) — Danish
+                if len(cc) > 3:
+                    cc = next((c for c, n in COUNTRIES if n.lower() == cc.lower()), cc[:2].upper())
                 vals = {"no": i, "pro": prof_disp(a.get("profile")), "name": "" if a.get("_noname") else a.get("name", ""),
-                        "ip": ip_txt(a), "email": "" if a.get("empty") else a.get("email", "")}
+                        "ip": ip_txt(a), "email": "" if a.get("empty") else a.get("email", ""), "country": cc.upper()}
                 row = [vals.get(c, a.get(c, "") or "") for c, _, _ in cols]
                 if needle and needle not in " ".join(str(x) for x in row).lower():
                     continue
@@ -16801,11 +16811,11 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             if key == "Sort by Name":
                 rows.sort(key=lambda r: str(r[1][2]).lower())
             elif key == "Sort by Status":
-                rows.sort(key=lambda r: str(r[1][10]).lower())
+                rows.sort(key=lambda r: str(r[1][7]).lower())        # status ab index 7
             elif key == "Sort by Last update":
-                rows.sort(key=lambda r: str(r[1][11]), reverse=True)
+                rows.sort(key=lambda r: str(r[1][12]), reverse=True)  # last_update ab index 12
             elif key == "Sort by IP location":
-                rows.sort(key=lambda r: str(r[1][9]))
+                rows.sort(key=lambda r: str(r[1][8]))                # ip ab index 8
             shown.clear()
             out = []
             for a, row in rows:
