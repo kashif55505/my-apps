@@ -5176,9 +5176,14 @@ def ld_fb_login(idx, log=print):
     log(f"  logged out — logging in again ({em})")
     LD.save_dump(idx, "login_screen")
     # 'Log into another account' / saved profile screen
-    if "mobile number or email" not in tx:
-        _lda_tap_any(idx, "I already have a profile", "Log into another account", "Use another profile",
-                     "Log in to another account"); time.sleep(5)
+    for _try in range(3):        # 'Join Facebook' -> 'I already have a profile' -> login form
+        if _ld_edit_fields(idx):
+            break
+        if not _lda_tap_any(idx, "I already have a profile", "Log into another account", "Use another profile",
+                            "Log in to another account", "Log in"):
+            break
+        time.sleep(8)
+    LD.save_dump(idx, "login_form")
     flds = _ld_edit_fields(idx)
     if len(flds) >= 2:
         LD.tap(idx, *flds[0]); time.sleep(1); LD.type_unicode(idx, em); time.sleep(1.5)
@@ -5658,9 +5663,19 @@ def _lda_share_to_story(idx, log=print):
             on = 'checked="true"' in tag or ', On' in tag or 'is on' in tag.lower()
             if b and not on:
                 x1, y1, x2, y2 = map(int, b.groups())
-                LD.tap(idx, (x1 + x2) // 2, (y1 + y2) // 2); time.sleep(3)
-                # story audience sheet aaye to Public
-                if _lda_tap_any(idx, "Public"):
+                LD.tap(idx, (x1 + x2) // 2, (y1 + y2) // 2); time.sleep(4)
+                x2_ = LD.ui_xml(idx)
+                if "Enable share to story" in x2_ or "Share to your story" in x2_:
+                    # alag settings page: switch on karo, phir Back (15-Dec dump)
+                    for m2 in _re.finditer(r"<node[^>]*>", x2_):
+                        t2 = m2.group(0)
+                        if 'android.widget.Switch' in t2 and 'checked="false"' in t2:
+                            b2 = _re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', t2)
+                            if b2:
+                                a1, b1, a2, b2_ = map(int, b2.groups()); LD.tap(idx, (a1 + a2) // 2, (b1 + b2_) // 2); time.sleep(2)
+                            break
+                    LD.back(idx); time.sleep(3)
+                elif _lda_tap_any(idx, "Public"):      # story audience sheet
                     time.sleep(1); _lda_tap_any(idx, "Done", "Save") or LD.back(idx); time.sleep(2)
                 log("  share to story: ON")
                 return True
