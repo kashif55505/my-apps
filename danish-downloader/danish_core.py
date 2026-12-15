@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.79"
+VERSION = "1.80"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -2114,14 +2114,23 @@ class Engine:
                         last = e
                         continue
                     creator = inf.get("channel_url") or inf.get("uploader_url") or ""
-                    if not creator and inf.get("channel_id") and "youtu" in u:
-                        creator = f"https://www.youtube.com/channel/{inf['channel_id']}"
+                    uid = str(inf.get("channel_id") or inf.get("uploader_id") or "")
+                    if not creator and uid:
+                        if "youtu" in u and uid.startswith("UC"):
+                            creator = f"https://www.youtube.com/channel/{uid}"
+                        elif "youtu" in u:
+                            creator = f"https://www.youtube.com/{uid if uid.startswith('@') else '@' + uid}"
+                        elif "instagram.com" in u:
+                            creator = f"https://www.instagram.com/{uid.lstrip('@')}/"
+                        elif "facebook.com" in u or "fb.watch" in u:
+                            creator = f"https://www.facebook.com/{uid}"
                     if creator:
                         break
                 if not creator:
-                    why = f" ({str(last)[:70]})" if last else ""
-                    raise RuntimeError("could not find the channel from the videos — add this page with "
-                                       f"'+ Add Creator' (same folder name), then import again{why}")
+                    # Channel nahi mila: phir bhi import karo - file ki links se download hoga
+                    creator = items[0][1]
+                    self.log(f"   ⚠ {os.path.basename(path)}: channel link not found — only the links in the file "
+                             "will be downloaded. Add the channel link later with ✎ Edit to also get new uploads.")
             handle = creator.rstrip("/").split("/")[-1]
         new = src is None
         if new:
