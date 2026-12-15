@@ -5177,7 +5177,7 @@ def _lda_home(idx, tries=4):
         descs = {d for _t, d, *_ in nodes}
         texts = {t for t, *_ in nodes}
         if ("Select photos or videos for your post" in descs or "Go to profile" in descs) and "New post" not in texts \
-                and "Create story" not in texts:
+                and "Select album, Gallery" not in descs and "Close" not in descs:
             return True
         if any(d.startswith("Home, tab") for d in descs) and i >= 1:
             LD.tap_text(idx, desc="Home, tab"); time.sleep(3); continue
