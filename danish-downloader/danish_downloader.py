@@ -1242,7 +1242,6 @@ class App(ctk.CTk):
         btn(tools, "📄  Import Links", self.import_files, color=GREEN, hover=GREEN_H, width=140).pack(side="left",
                                                                                                     padx=(6, 0))
         btn(tools, "✎  Edit", self.edit_src, width=90).pack(side="left", padx=6)
-        btn(tools, "🗑  Delete", self.del_src, color=SEC, hover=SEC_H, width=100).pack(side="left")
         btn(tools, "📂  Open Folder", self.open_folder, color=SEC, hover=SEC_H, width=140).pack(side="left", padx=6)
         self.b_ttl = btn(tools, "🔐  TikTok Login ✓" if self.store.settings.get("tiktok_logged_in") else "🔐  TikTok Login",
                          self.tt_login, color=SEC, hover=SEC_H, width=150)
@@ -1296,12 +1295,14 @@ class App(ctk.CTk):
         st.map("D.Treeview", background=[("selected", GREEN)], foreground=[("selected", "white")])
         st.map("D.Treeview.Heading", background=[("active", SEC_H)])
         self.checked = set()
-        cols = ("chk", "folder", "platform", "stock", "status", "done", "last", "link")
+        cols = ("chk", "num", "folder", "platform", "stock", "status", "done", "last", "link")
         self.tree = ttk.Treeview(tf, columns=cols, show="headings", style="D.Treeview", selectmode="extended",
                                  height=3)
         self.tree.heading("chk", text="☐", command=self._toggle_all)
         self.tree.column("chk", width=46, anchor="center", stretch=False)
-        for c, t, w in (("folder", "Folder / Page", 160), ("platform", "Platform", 80),
+        self.tree.heading("num", text="#")
+        self.tree.column("num", width=36, anchor="center", stretch=False)
+        for c, t, w in (("folder", "Pages", 160), ("platform", "Platform", 80),
                         ("stock", "In Folder / Target", 150), ("status", "Status", 300),
                         ("done", "Total Done", 90), ("last", "Last Check", 150), ("link", "Creator Link", 260)):
             self.tree.heading(c, text=t)
@@ -1522,7 +1523,7 @@ class App(ctk.CTk):
             return
         size = getattr(self, "_tsize", 12)
         chk = int(46 * size / 11)
-        weights = (("folder", 160), ("platform", 80), ("stock", 150), ("status", 300),
+        weights = (("num", 38), ("folder", 160), ("platform", 80), ("stock", 150), ("status", 300),
                    ("done", 90), ("last", 150), ("link", 260))
         if getattr(self, "_last_fit", None) == (total, size):
             return
@@ -1952,14 +1953,14 @@ class App(ctk.CTk):
         for i in self.tree.get_children():
             if i not in ids:
                 self.tree.delete(i)
-        for s in self.store.sources:
+        for n_row, s in enumerate(self.store.sources, 1):
             have = self._counts.get(s["folder"], 0)
             target = int(s["per_day"]) * int(s["stock_days"])
             low = have <= int(s["per_day"]) * int(s["refill_days"])
             tags = ("off",) if not s.get("enabled", True) else (("low",) if low else ())
             status = self.engine.status.get(s["id"]) or s.get("last_result") or "—"
             days_left = have / max(int(s["per_day"]), 1)
-            vals = ("☑" if s["id"] in self.checked else "☐", os.path.basename(os.path.normpath(s["folder"])), core.platform_of(s["url"]),
+            vals = ("☑" if s["id"] in self.checked else "☐", n_row, os.path.basename(os.path.normpath(s["folder"])), core.platform_of(s["url"]),
                     f"{have} / {target}  ({days_left:.0f} days)", status, len(s.get("done_ids", [])),
                     s.get("last_check") or "—", s["url"])
             if self.tree.exists(s["id"]):

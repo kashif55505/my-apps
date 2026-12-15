@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.74"
+VERSION = "1.75"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -2050,9 +2050,13 @@ class Engine:
         """Notepad file (naam = page/folder): upar ki links (khaali line tak) ho chuki, neeche wali baqi.
         Creator khud ban jata hai: folder, creator link, Start/Last link, aur poori link list."""
         try:
-            raw = open(path, encoding="utf-8-sig", errors="ignore").read()
+            data = open(path, "rb").read()
         except OSError as e:
             raise RuntimeError(f"cannot read file: {e}")
+        if data[:2] in (b"\xff\xfe", b"\xfe\xff") or data[1:200:2].count(0) > 50:
+            raw = data.decode("utf-16", errors="ignore")     # Notepad "Unicode" wali file
+        else:
+            raw = data.decode("utf-8-sig", errors="ignore")
         lines = raw.splitlines()
         items, gap_after = [], None                 # gap_after = khaali line se pehle kitni links thin
         pending_gap = False
