@@ -2057,13 +2057,20 @@ class App(ctk.CTk):
             left = [u for k, u in cache if str(k) not in done]
             name = os.path.basename(os.path.normpath(s["folder"])) or "page"
             try:
-                with open(os.path.join(d, name + ".txt"), "w", encoding="utf-8") as f:
+                with open(os.path.join(d, name + ".txt"), "w", encoding="utf-8") as f:      # Import wala format
                     f.write("\n".join(got) + "\n\n" + "\n".join(left) + "\n")
+                with open(os.path.join(d, name + " - downloaded.txt"), "w", encoding="utf-8") as f:
+                    f.write("\n".join(got) + "\n")                                      # sirf jo lag chuki
+                with open(os.path.join(d, name + " - remaining.txt"), "w", encoding="utf-8") as f:
+                    f.write("\n".join(left) + "\n")                                     # sirf jo baqi hain
                 n_ok += 1
                 self.log(f"📤 {name}.txt — {len(got)} downloaded + {len(left)} left")
             except OSError as e:
                 self.log(f"✗ {name}: {e}")
-        msg = f"Saved {n_ok} link file(s) in:\n{d}"
+        msg = (f"Saved links of {n_ok} page(s) in:\n{d}\n\nFor each page 3 files:\n"
+               "• Name.txt — all links (downloaded on top, empty line, then the rest)\n"
+               "• Name - downloaded.txt — only links already downloaded\n"
+               "• Name - remaining.txt — only links not downloaded yet")
         if empty:
             msg += ("\n\nNo saved link list yet (check/fill them once first):\n" + ", ".join(empty[:10]))
         messagebox.showinfo("Export links", msg, parent=self)
