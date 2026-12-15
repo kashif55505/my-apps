@@ -1,5 +1,5 @@
 {
-  "version": "1.76",
+  "version": "1.77",
   "files": [
     "danish_cloud.py",
     "ed25519_min.py",
@@ -9,14 +9,14 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Import Links: every file becomes its own page (even if two pages use the same creator), links without https:// are read too, and a summary window shows which files were not imported and why.",
+  "notes": "Import Links now also reads YouTube (and Instagram/Facebook) link files - the channel is taken from the existing page or found from the first video.",
   "sizes": {
     "danish_cloud.py": 10774,
     "ed25519_min.py": 2429,
     "danish_license.py": 9727,
     "danish.ico": 30094,
     "danish_ai.py": 9281,
-    "danish_core.py": 106044,
-    "danish_downloader.py": 119630
+    "danish_core.py": 107174,
+    "danish_downloader.py": 119678
   }
 }

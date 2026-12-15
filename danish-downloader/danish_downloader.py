@@ -1996,7 +1996,7 @@ class App(ctk.CTk):
                     r = self.engine.import_link_file(f, root)
                     ok += 1
                     upd += 0 if r["new"] else 1
-                    self.log(f"   ✓ {r['name']}  (@{r['handle']}) — {r['total']} links: {r['done']} already downloaded, "
+                    self.log(f"   ✓ {r['name']}  ({'' if str(r['handle']).startswith('@') else '@'}{r['handle']}) — {r['total']} links: {r['done']} already downloaded, "
                              f"{r['left']} left" + ("" if r["existed"] else "  [new folder made]") +
                              ("" if r["new"] else "  [creator updated]"))
                 except Exception as e:

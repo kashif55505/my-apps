@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.76"
+VERSION = "1.77"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -2060,42 +2060,60 @@ class Engine:
         lines = raw.splitlines()
         items, gap_after = [], None                 # gap_after = khaali line se pehle kitni links thin
         pending_gap = False
+        url_re = re.compile(r"(?:https?://)?(?:[\w-]+\.)*(?:tiktok\.com|youtube\.com|youtu\.be|instagram\.com|"
+                            r"facebook\.com|fb\.watch|snapchat\.com)/[^\s\"'<>]+", re.I)
         for ln in lines:
-            m = re.search(r"(?:https?://)?(?:www\.|m\.|vm\.|vt\.)?tiktok\.com/[^\s\"'<>]+", ln, re.I)
-            if not m:
+            m = url_re.search(ln)
+            vid = id_from_url(m.group(0)) if m else ""
+            if not vid:
                 if not ln.strip() and items:
                     pending_gap = True
                 continue
             if pending_gap:
                 gap_after = len(items)              # aakhri khaali jagah hi hadd hai
                 pending_gap = False
-            url = m.group(0).split("?")[0].rstrip("/.,")
+            url = m.group(0).rstrip("/.,")
             if not url.lower().startswith("http"):
                 url = "https://" + url
-            vid = id_from_url(url) or url
+            if "tiktok.com" in url.lower():
+                url = url.split("?")[0]
             if vid not in {i[0] for i in items[-3:]}:
                 items.append((vid, url))
         if not items:
-            raise RuntimeError("no TikTok links found in the file")
-        handle = None
-        for _, u in items:
-            hm = re.search(r"tiktok\.com/@([^/?#]+)", u)
-            if hm and not hm.group(1).startswith("MS4w"):
-                handle = hm.group(1)
-                break
-        if not handle:
-            raise RuntimeError("could not find the creator @name in the links")
-        name = re.sub(r'[<>:"/\\|?*]', "", os.path.splitext(os.path.basename(path))[0]).strip() or handle
+            raise RuntimeError("no video links found in the file")
+        handle, creator = None, None
+        if "tiktok.com" in items[0][1].lower():
+            for _, u in items:
+                hm = re.search(r"tiktok\.com/@([^/?#]+)", u)
+                if hm and not hm.group(1).startswith("MS4w"):
+                    handle = hm.group(1)
+                    break
+            if not handle:
+                raise RuntimeError("could not find the creator @name in the links")
+            creator = f"https://www.tiktok.com/@{handle}"
+        name = re.sub(r'[<>:"/\\|?*]', "", os.path.splitext(os.path.basename(path))[0]).strip() or handle or "Page"
         folder = os.path.join(root, name)
         existed = os.path.isdir(folder)
         os.makedirs(folder, exist_ok=True)
         done_n = gap_after if gap_after is not None else 0
-        creator = f"https://www.tiktok.com/@{handle}"
-        import danish_cloud
-        key = danish_cloud._key(creator)
         # Har file = alag page: sirf usi FOLDER wala creator update ho (same creator ke do pages bhi chal sakte)
         src = next((x for x in self.store.sources
                     if os.path.normcase(os.path.normpath(x.get("folder") or "")) == os.path.normcase(folder)), None)
+        if not creator:                             # YouTube waghaira: channel link
+            if src and src.get("url"):
+                creator = src["url"]
+            else:
+                try:
+                    o = dict(self.base_opts())
+                    o.update({"extract_flat": True, "skip_download": True})
+                    with yt_dlp.YoutubeDL(o) as ydl:
+                        inf = ydl.extract_info(items[0][1], download=False, process=False)
+                    creator = inf.get("channel_url") or inf.get("uploader_url") or ""
+                except Exception as e:
+                    raise RuntimeError(f"could not find the channel from the first video ({str(e)[:80]})")
+                if not creator:
+                    raise RuntimeError("could not find the channel link from the videos")
+            handle = creator.rstrip("/").split("/")[-1]
         new = src is None
         if new:
             src = self.store.add_source(url=creator, folder=folder)
