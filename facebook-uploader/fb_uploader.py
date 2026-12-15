@@ -5142,27 +5142,45 @@ def _lda_first_media(idx):
     return best
 
 
-def _lda_to_personal(idx, me, log=print):
-    """Page se apni personal profile par: fb://profile -> 'Open profile switcher' -> naam -> (Switch)."""
+def _lda_profile_kind(idx):
+    """fb://profile kholo: 'page' / 'personal' / '' (pata nahi)."""
+    import re
     LD.open_url(idx, "fb://profile"); time.sleep(7)
     nodes = _lda_nodes(idx)
-    sw = [(x, y) for t, d, x, y, _e in nodes if d.startswith("Open profile switcher") or d.startswith("Switch profile")]
+    ds = " | ".join((d or t) for t, d, *_ in nodes).lower()
+    LD.save_dump(idx, "profile_kind")
+    kind = ""
+    if any(w in ds for w in ("professional dashboard", "reel creator", "ads center", "advertise", "creator dashboard")) and "followers" in ds:
+        kind = "page"
+    elif re.search(r"\b[\d,.]+k? friends\b", ds) or " friends |" in ds:
+        kind = "personal"
+    LD.back(idx); time.sleep(2)
+    return kind or "personal?"
+
+
+def _lda_to_personal(idx, me, log=print):
+    """Page se personal: profile -> 'Open profile switcher' -> sheet me wo entry jiske neeche 'Page' NA ho
+    (pehli entry = abhi wala page). Naam mile to wahi."""
+    LD.open_url(idx, "fb://profile"); time.sleep(7)
+    nodes = _lda_nodes(idx)
+    sw = [(x, y) for t, d, x, y, _e in nodes if "profile switcher" in d.lower() or d.startswith("Switch profile")]
     if not sw:
         LD.save_dump(idx, "personal_no_switcher"); log("profile switcher button not found"); return False
     LD.tap(idx, *sw[0]); time.sleep(5)
     LD.save_dump(idx, "personal_switch_sheet")
-    me_l = me.lower()
-    hit = None
-    for t, d, x, y, _e in _lda_nodes(idx):
-        if me_l == t.strip().lower() or me_l == d.strip().lower() or d.lower().startswith(me_l + ","):
-            hit = (x, y); break
-    if not hit:
-        for t, d, x, y, _e in _lda_nodes(idx):
-            if me_l in t.lower() or me_l in d.lower():
-                hit = (x, y); break
-    if not hit:
-        log(f"'{me}' not in profile list"); LD.back(idx); return False
-    LD.tap(idx, *hit); log(f"switching to personal profile {me}"); time.sleep(8)
+    nodes = _lda_nodes(idx)
+    H = LD.screen_size(idx)[1]
+    # entries = desc wale bade rows; 'Page' text unke andar (y range) ho to page
+    rows = [(d.split(",")[0].strip(), x, y) for t, d, x, y, _e in nodes
+            if d and not t and d not in ("Dismiss", "Meta logo") and "meta account" not in d.lower() and y > H * 0.2]
+    pages_y = [y for t, d, x, y, _e in nodes if t.strip() == "Page"]
+    def is_page(ry):
+        return any(0 < py - ry < 80 for py in pages_y)
+    cand = [r for r in rows if me and r[0].lower() == me.lower()] or [r for r in rows[1:] if not is_page(r[2])]
+    if not cand:
+        log("personal profile not in list"); LD.back(idx); return False
+    nm, x, y = cand[0]
+    LD.tap(idx, x, y); log(f"switching to personal profile {nm}"); time.sleep(8)
     for t_ in ("Switch", "Switch now", "Continue", "OK"):
         if _lda_tap_any(idx, t_):
             time.sleep(8); break
@@ -5777,17 +5795,19 @@ def ld_active(idx, a, log=print, stop=None):
                     LD.save_dump(idx, f"active_{key}_error")
                 pause()
             return run
-        # Active hamesha apni personal ID par — page par switch reh gaya ho to wapas (15-Dec: LD2 Vaxony page par thi)
+        # Active hamesha apni personal ID par — page par ho to personal par wapas. Naam par nahi, screen se pehchano:
+        # page profile = 'followers' + 'Professional dashboard'/'Reel creator'/'Ads Center'; personal = 'N friends'.
         try:
-            me = (ld_accounts().get(str(idx), {}).get("name") or "").strip()
-            if me:
-                LD.open_facebook(idx); LD.fb_wait_home(idx, 50)
-                if not LD.fb_on_page(idx, me, log=lambda m: log(f"{tag} {m.strip()}")):
-                    _lda_to_personal(idx, me, lambda m: log(f"{tag} {m}"))
-                    if not LD.fb_on_page(idx, me, log=lambda m: None):
-                        log(f"{tag} could not switch to personal profile '{me}' — Active skipped (no posts on a page)")
-                        LD.save_dump(idx, "active_not_personal")
-                        return False
+            LD.open_facebook(idx); LD.fb_wait_home(idx, 50)
+            st_ = _lda_profile_kind(idx)
+            log(f"{tag} active profile: {st_}")
+            if st_ == "page":
+                _lda_to_personal(idx, (ld_accounts().get(str(idx), {}).get("name") or "").strip(), lambda m: log(f"{tag} {m}"))
+                st_ = _lda_profile_kind(idx)
+                if st_ == "page":
+                    log(f"{tag} could not switch to personal profile — Active skipped (no posts on a page)")
+                    LD.save_dump(idx, "active_not_personal")
+                    return False
         except Exception as e_:
             log(f"{tag} profile check: {e_}")
         for lp in range(loops):
