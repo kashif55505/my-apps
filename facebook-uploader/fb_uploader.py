@@ -10552,7 +10552,8 @@ class AccountPanel:
             ttk.Button(head2, text="Delete selected", command=self.app._delete_checked).pack(side="left", padx=2)
         if detail:
             # Order (Danish): Pages (IDs ke bilkul saath) -> Search -> Group ... Export END me
-            tk.Button(head2, text="📄 " + T("Pages", "Pages"), command=self.app._page_manager, bg="#d41a1a",
+            # Pages ka icon Bob jaisa FLAG (⚑)
+            tk.Button(head2, text="⚑ " + T("Pages", "Pages"), command=self.app._page_manager, bg="#d41a1a",
                       fg="white", activebackground="#ef3030", relief="flat", font=("Segoe UI", 9, "bold"),
                       padx=10, pady=2, cursor="hand2").pack(side="left", padx=(0, 6))
             ttk.Label(head2, text=T("Search:", "Search:")).pack(side="left")
