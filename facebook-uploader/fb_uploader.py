@@ -17256,28 +17256,28 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     # ---------- Post page ----------
     def _build_post_page(self):
         f = self.pages["Post"]
-        side = tk.Frame(f, bg=PAL["panel"], width=150); side.pack(side="left", fill="y"); side.pack_propagate(False)
-        tk.Label(side, text="POST", bg=PAL["panel"], fg="white", font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=12, pady=(12, 8))
+        side = tk.Frame(f, bg=PAL["panel"], width=126); side.pack(side="left", fill="y"); side.pack_propagate(False)
+        tk.Label(side, text="POST", bg=PAL["panel"], fg="white", font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=10, pady=(10, 6))
         self.post_kind = tk.StringVar(value="reel")
         self._side_btns = {}
         for key, label in [("reel", "Post Reels"), ("video", "Post Video"), ("photo", "Post Photo")]:
             b = tk.Button(side, text=label, anchor="w", relief="flat", bd=0,
-                          font=("Segoe UI", 11, "bold"), padx=10, pady=6,   # chhota (Danish)
+                          font=("Segoe UI", 10, "bold"), padx=8, pady=5,   # aur chhota (Danish)
                           command=lambda k=key: self._select_post_kind(k))
-            b.pack(fill="x", padx=8, pady=2)
+            b.pack(fill="x", padx=6, pady=2)
             self._side_btns[key] = b
         self._select_post_kind("reel")
 
-        cfg = ttk.LabelFrame(f, text=T("CONFIGURE POST", "CONFIGURE POST")); cfg.pack(side="left", fill="y", padx=8, pady=8)
-        # Configure Post chhota (Danish) — font 13->11, paddings kam, taake table ko zyada jagah mile
-        BIG = ("Segoe UI", 11, "bold"); MID = ("Segoe UI", 10)
-        brow = ttk.Frame(cfg); brow.pack(fill="x", padx=8, pady=(10, 8))
+        cfg = ttk.LabelFrame(f, text=T("CONFIGURE POST", "CONFIGURE POST")); cfg.pack(side="left", fill="y", padx=6, pady=6)
+        # Configure Post aur chhota (Danish) — font 10, chhoti width, taake Accounts table zyada bada ho
+        BIG = ("Segoe UI", 10, "bold"); MID = ("Segoe UI", 9)
+        brow = ttk.Frame(cfg); brow.pack(fill="x", padx=8, pady=(8, 6))
         ttk.Label(brow, text=T("Show browsers while working:", "Kaam ke waqt browser dikhayein:"), font=BIG).pack(side="left")
         self._build_show_browser_controls(brow)
 
         def big_spin(label, var, lo, hi, note=""):
-            row = ttk.Frame(cfg); row.pack(fill="x", padx=8, pady=7)
-            ttk.Label(row, text=label, width=26, font=BIG).pack(side="left")
+            row = ttk.Frame(cfg); row.pack(fill="x", padx=8, pady=6)
+            ttk.Label(row, text=label, width=22, font=BIG).pack(side="left")
             sp = tk.Spinbox(row, from_=lo, to=hi, textvariable=var, width=6, font=BIG, justify="center")
             sp.pack(side="left", padx=6, ipady=1); _no_wheel(sp)
             if note:
@@ -17287,7 +17287,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                  T("browsers at the same time", "ek waqt mein kitne browser"))
         self.p_per_page = tk.StringVar(value="3")       # default: har page par 3 (page ki apni ginti na ho to)
         pgr = ttk.Frame(cfg); pgr.pack(fill="x", padx=8, pady=(4, 7))
-        self.pp_lbl = ttk.Label(pgr, text="Page reels: —", width=26, font=BIG)
+        self.pp_lbl = ttk.Label(pgr, text="Page reels: —", width=22, font=BIG)
         self.pp_lbl.pack(side="left")
         self.pp_var = tk.StringVar(value="")
         self.pp_sp = tk.Spinbox(pgr, from_=0, to=100, textvariable=self.pp_var, width=6, font=BIG, justify="center",
@@ -17298,7 +17298,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         _iv_saved = load_settings().get("post_interval") or [40, 90, "sec"]
         self.p_interval = DurationRange(cfg, T("Interval between 2 posts:", "Do posts ke beech waqfa:"),
                                         _iv_saved[0], _iv_saved[1], _iv_saved[2] if len(_iv_saved) > 2 else "sec",
-                                        width=26, font=BIG, pady=7)
+                                        width=22, font=BIG, pady=6)
         ttk.Separator(cfg).pack(fill="x", padx=8, pady=8)
         self.p_story_after = tk.IntVar(value=1 if load_settings().get("post_story_after") else 0)
         self.p_scroll_between = tk.IntVar(value=0)
