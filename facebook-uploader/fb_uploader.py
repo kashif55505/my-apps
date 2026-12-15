@@ -10532,21 +10532,26 @@ class AccountPanel:
             self.pl_cb.pack(side="left", padx=2)
             _no_wheel(self.pl_cb)
             self.pl_cb.bind("<<ComboboxSelected>>", self._pv_pick)
+        # bhaari controls (Delete / Group / Search / Export) ab ALAG doosri line par —
+        # warna chhoti window/80% par ye overflow ho kar chhup jate the (Danish)
+        head2 = ttk.Frame(wrap) if (show_delete or detail) else head
+        if head2 is not head:
+            head2.pack(fill="x", padx=6, pady=(0, 4))
         if show_delete:
-            ttk.Button(head, text="Delete selected", command=self.app._delete_checked).pack(side="left", padx=2)
+            ttk.Button(head2, text="Delete selected", command=self.app._delete_checked).pack(side="left", padx=2)
         if detail:
-            tk.Button(head, text="👤⟳", command=self.app._account_manager, bg="#18a058", fg="white",
-                      activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 13, "bold"), padx=8,
+            tk.Button(head2, text="👤⟳", command=self.app._account_manager, bg="#18a058", fg="white",
+                      activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 12, "bold"), padx=8,
                       cursor="hand2").pack(side="left", padx=4)
         if detail:
-            ttk.Label(head, text="  Group:").pack(side="left")
-            self.group_cb = ttk.Combobox(head, textvariable=self.filter_group, width=12, state="readonly")
+            ttk.Label(head2, text="Group:").pack(side="left")
+            self.group_cb = ttk.Combobox(head2, textvariable=self.filter_group, width=10, state="readonly")
             self.group_cb.pack(side="left", padx=2)
             self.group_cb.bind("<<ComboboxSelected>>", lambda e: self.refresh())
-            ttk.Label(head, text="  Search:").pack(side="left")
-            se = ttk.Entry(head, textvariable=self.filter_text, width=16); se.pack(side="left", padx=2)
+            ttk.Label(head2, text="  Search:").pack(side="left")
+            se = ttk.Entry(head2, textvariable=self.filter_text, width=14); se.pack(side="left", padx=2)
             se.bind("<KeyRelease>", lambda e: self.refresh())
-            mb = ttk.Menubutton(head, text=T("Export ▾", "Export ▾"))
+            mb = ttk.Menubutton(head2, text=T("Export ▾", "Export ▾"))
             em = tk.Menu(mb, tearoff=0)
             em.add_command(label=T("Export FULL (Excel/CSV) — ticked or all", "Export FULL (Excel/CSV)"),
                            command=lambda: self.app._export_accounts("full"))
@@ -12184,7 +12189,15 @@ class ProUIMixin:
             _dpi = self.winfo_fpixels("1i") / 96.0
         except Exception:
             _dpi = 1.0
-        side = tk.Frame(self, bg=P["side"], width=int(178 * ui_zoom() * _dpi))
+        # nav ke naam ("Active & Groups", "System Settings") side se cut ho kar chhup jate the.
+        # Sabse lambe naam ko naap kar width set karo — poore naam hamesha nazar aayein. Danish
+        try:
+            import tkinter.font as _tkf
+            _nf = _tkf.Font(family="Segoe UI", size=10, weight="bold")
+            _need = max(_nf.measure(f"  {ic}   {lab}") for _s, _it in NAV for _k, lab, ic in _it) + 46
+        except Exception:
+            _need = 190
+        side = tk.Frame(self, bg=P["side"], width=max(_need, int(178 * ui_zoom() * _dpi)))
         side.pack(side="left", fill="y"); side.pack_propagate(False)
         brand = tk.Frame(side, bg=P["side"]); brand.pack(fill="x", padx=14, pady=(13, 8))
         tk.Label(brand, text="DK", bg=P["accent2"], fg="white", font=("Segoe UI", 13, "bold"),
