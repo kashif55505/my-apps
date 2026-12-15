@@ -17236,11 +17236,11 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         """Activities — do hisson mein, bade aur khule (Danish)."""
         try:
             stl = ttk.Style()
-            stl.configure("Big.TCheckbutton", font=("Segoe UI", 12))
-            stl.configure("BigB.TCheckbutton", font=("Segoe UI", 12, "bold"))
+            stl.configure("Big.TCheckbutton", font=("Segoe UI", 10))
+            stl.configure("BigB.TCheckbutton", font=("Segoe UI", 10, "bold"))
         except Exception:
             pass
-        F = ("Segoe UI", 12)
+        F = ("Segoe UI", 10)
         _sc = self._scroll_area(f, width=500, full=True)
         grid = ttk.LabelFrame(_sc, text=T("ACTIVITIES", "ACTIVITIES")); grid.pack(fill="both", expand=True, padx=4, pady=4)
         self._active_grid = grid
@@ -17262,7 +17262,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             ttk.Checkbutton(parent, text=text, variable=var, width=w, style="Big.TCheckbutton").pack(side="left")
 
         def rowf(parent):
-            r = ttk.Frame(parent); r.pack(fill="x", padx=4, pady=6)
+            r = ttk.Frame(parent); r.pack(fill="x", padx=4, pady=3)
             return r
 
         def count_row(parent, key, label, d_on, d_c):
@@ -17285,7 +17285,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             self.active_vars[key] = {"on": onv, "min": vmn, "max": vmx}
 
         def head(parent, txt):
-            ttk.Label(parent, text=txt, font=("Segoe UI", 12, "bold"), foreground="#22c3e6").pack(anchor="w", padx=4, pady=(8, 2))
+            ttk.Label(parent, text=txt, font=("Segoe UI", 10, "bold"), foreground="#22c3e6").pack(anchor="w", padx=4, pady=(5, 2))
 
         # ---------------- LEFT: roz ka kaam ----------------
         head(L, T("Daily activity", "Roz ka kaam"))
@@ -19091,7 +19091,7 @@ downloads and replaces itself, then restarts. No manual download needed.
         ttk.Label(lr1, text=T("Text size:", "Text size:")).pack(side="left")
         self.set_zoom = tk.StringVar(value=f"{int(round(ui_zoom() * 100))}%")
         zc = ttk.Combobox(lr1, textvariable=self.set_zoom, width=6, state="readonly",
-                          values=("100%", "125%", "150%", "175%", "200%", "225%"))
+                          values=("80%", "90%", "100%", "125%", "150%", "175%", "200%", "225%"))
         zc.pack(side="left", padx=6)
         def _zoom_now(e=None):
             try:
