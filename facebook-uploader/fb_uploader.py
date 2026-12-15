@@ -10617,12 +10617,15 @@ class AccountPanel:
         _big = (not show_pages and not detail)
         self.tree = ttk.Treeview(tf, columns=cols, show="tree headings", style=("AccBig.Treeview" if _big else "Acc.Treeview"),
                                  height=(7 if show_pages else 14), selectmode="extended")
-        self.tree.column("#0", width=int(48 * k), minwidth=int(40 * k), anchor="center", stretch=False)
+        # tick (✔) column: chhoti screen par collapse ho kar No column ko kha jata tha — minimum floor (Danish)
+        self.tree.column("#0", width=max(40, int(48 * k)), minwidth=38, anchor="center", stretch=False)
         self.tree.heading("#0", text="✔")
         for c in cols:
             ctr = c in ("no", "mode", "status", "acc_no", "pass", "twofa", "created", "ip", "last", "group", "profile")
             self.tree.heading(c, text=heads[c], anchor=("center" if ctr else "w"))
-            self.tree.column(c, width=int(widths[c] * k), minwidth=int(40 * k), anchor=("center" if ctr else "w"),
+            # No column ko bhi sane minimum (warna chhoti screen par numbers chhup jate the)
+            _minw = 40 if c == "no" else max(36, int(40 * k))
+            self.tree.column(c, width=max(_minw, int(widths[c] * k)), minwidth=_minw, anchor=("center" if ctr else "w"),
                              stretch=(not detail or c in ("name", "email", "email2", "page", "primary_loc", "ip", "status")))
         xs = ttk.Scrollbar(tf, orient="horizontal", command=self.tree.xview)
         ys = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
