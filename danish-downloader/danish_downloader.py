@@ -1067,6 +1067,79 @@ class AccountDialog(ctk.CTkToplevel):
         self.build()
 
 
+class ImportDialog(ctk.CTkToplevel):
+    """Do alag qadam: 1) main folder  2) link files  ->  Import."""
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        self.files = []
+        self.title("Import Links from Notepad files")
+        self.geometry("640x400")
+        self.resizable(False, False)
+        self.configure(fg_color=PANEL)
+        self.transient(app)
+        self.after(100, self.grab_set)
+        f = ctk.CTkFrame(self, fg_color=PANEL)
+        f.pack(fill="both", expand=True, padx=24, pady=18)
+        ctk.CTkLabel(f, text="📄  Import Links", font=(FONT, 22, "bold"), text_color=TEXT).pack(anchor="w")
+        ctk.CTkLabel(f, text="Each file = one page. File name = folder name. Links above the empty line = already "
+                             "downloaded.", font=(FONT, 12), text_color=MUTED, wraplength=590,
+                     justify="left").pack(anchor="w", pady=(2, 14))
+
+        ctk.CTkLabel(f, text="Step 1 — Main FOLDER (where your page folders are)", font=(FONT, 14, "bold"),
+                     text_color=TEXT).pack(anchor="w")
+        r1 = ctk.CTkFrame(f, fg_color="transparent")
+        r1.pack(fill="x", pady=(4, 14))
+        self.e_root = ctk.CTkEntry(r1, height=36, fg_color=PANEL2, border_color=BORDER)
+        self.e_root.pack(side="left", fill="x", expand=True)
+        self.e_root.insert(0, app.store.settings.get("import_root") or "")
+        btn(r1, "📂  Choose Folder", self.pick_root, color=SEC, hover=SEC_H, width=150).pack(side="left", padx=(8, 0))
+
+        ctk.CTkLabel(f, text="Step 2 — Link FILES (.txt) — you can pick many", font=(FONT, 14, "bold"),
+                     text_color=TEXT).pack(anchor="w")
+        r2 = ctk.CTkFrame(f, fg_color="transparent")
+        r2.pack(fill="x", pady=(4, 6))
+        self.l_files = ctk.CTkLabel(r2, text="No files chosen", font=(FONT, 13), text_color=MUTED, anchor="w")
+        self.l_files.pack(side="left", fill="x", expand=True)
+        btn(r2, "📄  Choose Files", self.pick_files, color=SEC, hover=SEC_H, width=150).pack(side="left", padx=(8, 0))
+
+        self.l_msg = ctk.CTkLabel(f, text="", font=(FONT, 13), text_color=RED)
+        self.l_msg.pack(anchor="w", pady=6)
+        bar = ctk.CTkFrame(f, fg_color="transparent")
+        bar.pack(fill="x", side="bottom")
+        btn(bar, "✓  Import", self.go, color=GREEN, hover=GREEN_H, width=130).pack(side="left")
+        btn(bar, "Cancel", self.destroy, color=SEC, hover=SEC_H, width=90).pack(side="right")
+
+    def pick_root(self):
+        d = filedialog.askdirectory(parent=self, title="Step 1: main FOLDER where your page folders are",
+                                    initialdir=self.e_root.get() or None)
+        if d:
+            self.e_root.delete(0, "end")
+            self.e_root.insert(0, os.path.normpath(d))
+
+    def pick_files(self):
+        fs = filedialog.askopenfilenames(parent=self, title="Step 2: link FILES (.txt)",
+                                         initialdir=self.app.store.settings.get("import_files_dir") or None,
+                                         filetypes=[("Text files", "*.txt"), ("All files", "*.*")])
+        if fs:
+            self.files = list(fs)
+            self.app.store.settings["import_files_dir"] = os.path.dirname(fs[0])
+            names = ", ".join(os.path.splitext(os.path.basename(x))[0] for x in self.files[:4])
+            more = f" +{len(self.files) - 4} more" if len(self.files) > 4 else ""
+            self.l_files.configure(text=f"{len(self.files)} file(s): {names}{more}", text_color=TEXT)
+
+    def go(self):
+        root = self.e_root.get().strip()
+        if not root or not os.path.isdir(root):
+            return self.l_msg.configure(text="Step 1: choose the main folder first.")
+        if not self.files:
+            return self.l_msg.configure(text="Step 2: choose the link files.")
+        self.app.store.settings["import_root"] = root
+        self.app.store.save()
+        self.app.run_import(self.files, root)
+        self.destroy()
+
+
 class App(ctk.CTk):
     def __init__(self):
         super().__init__()
@@ -1910,19 +1983,10 @@ class App(ctk.CTk):
         SourceDialog(self)
 
     def import_files(self):
-        """Notepad link files -> creators (folder = file ka naam, upar khaali line tak ki links ho chuki)."""
-        files = filedialog.askopenfilenames(parent=self, title="Choose link files (.txt) — file name = page/folder name",
-                                            filetypes=[("Text files", "*.txt"), ("All files", "*.*")])
-        if not files:
-            return
-        st = self.store.settings
-        root = filedialog.askdirectory(parent=self, title="Main folder where the page folders are (or will be made)",
-                                       initialdir=st.get("import_root") or os.path.dirname(files[0]))
-        if not root:
-            return
-        st["import_root"] = root
-        self.store.save()
+        ImportDialog(self)
 
+    def run_import(self, files, root):
+        """Notepad link files -> creators (folder = file ka naam, upar khaali line tak ki links ho chuki)."""
         def work():
             self.log(f"📄 Importing {len(files)} link file(s) into {root} ...")
             ok = 0
