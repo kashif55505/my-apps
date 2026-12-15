@@ -161,3 +161,16 @@ ID info (Detect name/DOB/gender/location, Check primary location, Turn ON Profes
 Posts & story (Check-in post + Photo folder, Photo post + folder, Create story N + folder),
 Groups (Join groups N + list, Active in groups N + like/comment ticks, Post in groups), Number of running.
 Keep existing: notifications, feed, stories, videos, reels, confirm/add friends, reactions, delay, loops.
+
+## 15-Dec early morning — Active test (LD 0-5) — notes
+- Active kaam ab har LD par random order me (mix). Pauses me halka scroll (khara nahi rehta).
+- Photo/check-in post: caption AI se (photo dekh kar), photo ka file naam nahi. Flow: Select photos -> gallery 'Select photo' -> composer -> caption -> 'Location. 3 of 6' (IP city pehle) -> Next -> Post settings -> SHARE.
+- Active sirf personal profile par: page par switch ho to 'Open profile switcher' se personal par wapas (LD1 Millie, LD2 Vaxony, LD4 ClayPop, LD5 Mixorapops pages par the).
+- Logs/Report: har LD ki Active line me sab kaam (Posted column) + galtiyan (Error column).
+- Same IP warning: LD4 = LD0 (142.111.152.57) us run me. IP har launch par badalta hai (rotating proxy).
+- Messenger app LDs par install nahi -> 'Check message' skip hota hai. Install karna ho to Danish se poochna.
+- Join groups: group list khali hai -> 'no group list given'.
+- Primary location: Bob wali value use hoti hai (FB app me Accounts Center URL se nahi khulta).
+- Info scrape ne naam bigaad diye the (utf-8 bug) — theek kiye: 0 Nav Navyred, 1 Olivia Linda, 2 Emma Ava, 3 Patricia Miaba, 4 Olivia Ava, 5 Amanda Susan. Ab info naam overwrite nahi karta.
+- Auto-update ab LD run ke beech restart nahi karta. Devices ticks restart ke baad yaad rehte hain.
+- NAHI banaya: 'sirf larkon ko friend request' (gender-targeted adds). Confirm sab ki hoti hai.
