@@ -10581,8 +10581,9 @@ class AccountPanel:
                       activebackground="#2d7de0", relief="flat", font=("Segoe UI", 11, "bold"),
                       padx=16, pady=3, cursor="hand2").pack(side="left", padx=(0, 4))
             if show_startstop:
+                # STOP ka color Accounts jaisa (maroon) — sab jagah same (Danish)
                 tk.Button(rr, text="■ STOP", command=lambda: (self._timer_stop(), self.app._stop_all()),
-                          bg="#c0392b", fg="white", activebackground="#e74c3c", relief="flat",
+                          bg="#8b1e2a", fg="white", activebackground="#b5303f", relief="flat",
                           font=("Segoe UI", 11, "bold"), padx=16, pady=3, cursor="hand2").pack(side="left", padx=2)
             # ⏱ running time (Danish) — START dabate hi chale, STOP par ruke
             self._timer_lbl = tk.Label(rr, text="", bg=PAL["bg"], fg="#8dffa8", font=("Segoe UI", 11, "bold"))
