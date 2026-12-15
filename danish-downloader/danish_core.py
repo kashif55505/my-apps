@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.78"
+VERSION = "1.79"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -2106,7 +2106,7 @@ class Engine:
                 o = dict(self.base_opts())
                 o.update({"skip_download": True, "quiet": True})
                 last = None
-                for _v, u in items[:6]:            # pehli video delete ho to agli se channel lo
+                for _v, u in items[:10]:           # pehli video delete ho to agli (10 tak) se channel lo
                     try:
                         with yt_dlp.YoutubeDL(o) as ydl:
                             inf = ydl.extract_info(u, download=False, process=False)

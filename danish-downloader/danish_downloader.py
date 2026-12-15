@@ -1105,6 +1105,11 @@ class ImportDialog(ctk.CTkToplevel):
 
         self.l_msg = ctk.CTkLabel(f, text="", font=(FONT, 13), text_color=RED)
         self.l_msg.pack(anchor="w", pady=6)
+        prev = [x for x in app.store.settings.get("import_failed") or [] if os.path.exists(x)]
+        if prev:                                     # pichhli dafa jo reh gayi thin, wahi pehle se chuni hui
+            self.files = prev
+            names = ", ".join(os.path.splitext(os.path.basename(x))[0] for x in prev[:4])
+            self.l_files.configure(text=f"{len(prev)} file(s) not imported last time: {names}", text_color=TEXT)
         bar = ctk.CTkFrame(f, fg_color="transparent")
         bar.pack(fill="x", side="bottom")
         btn(bar, "✓  Import", self.go, color=GREEN, hover=GREEN_H, width=130).pack(side="left")
@@ -1990,7 +1995,7 @@ class App(ctk.CTk):
         """Notepad link files -> creators (folder = file ka naam, upar khaali line tak ki links ho chuki)."""
         def work():
             self.log(f"📄 Importing {len(files)} link file(s) into {root} ...")
-            ok, upd, bad = 0, 0, []
+            ok, upd, bad, failed = 0, 0, [], []
             from concurrent.futures import ThreadPoolExecutor
             lk = threading.Lock()
 
@@ -2009,14 +2014,26 @@ class App(ctk.CTk):
                     self.log(f"   ✗ {os.path.basename(f)}: {e}")
                     with lk:
                         bad.append((os.path.basename(f), str(e)[:140]))
+                        failed.append(f)
             with ThreadPoolExecutor(max_workers=4) as ex:
                 list(ex.map(one, files))
             self.log(f"■ Import done: {ok}/{len(files)} file(s). Select them and press Fill Selected to start.")
             msg = f"Imported {ok} of {len(files)} file(s)." + (f" ({upd} were already in the list and were updated.)"
                                                               if upd else "")
+            self.store.settings["import_failed"] = failed      # agli dafa khud chune hue milein
+            self.store.save()
             if bad:
                 msg += "\n\nNot imported:\n" + "\n".join(f"• {n}: {why}" for n, why in bad[:15])
-            self.after(0, lambda: (self.refresh(), messagebox.showinfo("Import Links", msg, parent=self)))
+                msg += f"\n\nTry these {len(failed)} file(s) again now?"
+
+            def show():
+                self.refresh()
+                if failed:
+                    if messagebox.askyesno("Import Links", msg, parent=self):
+                        self.run_import(list(failed), root)
+                else:
+                    messagebox.showinfo("Import Links", msg, parent=self)
+            self.after(0, show)
         threading.Thread(target=work, daemon=True).start()
 
     def edit_src(self):
