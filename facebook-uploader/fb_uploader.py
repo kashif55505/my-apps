@@ -12101,6 +12101,10 @@ def apply_dark_theme(root, style):
     except Exception:
         pass
     F = ("Segoe UI", 11, "bold")
+    # Text size (ui_zoom) ab SIRF font nahi — har widget ka padding/size bhi scale kare.
+    # Font tk-scaling se chhota/bada hota hai; paddings pixels mein hain is liye yahan khud _z se scale. Danish
+    _z = ui_zoom()
+    _pz = lambda *v: tuple(max(1, int(round(x * _z))) for x in v) if len(v) > 1 else max(1, int(round(v[0] * _z)))
     root.configure(bg=P["bg"])
     for k, v in {"*Font": F, "*Background": P["bg"], "*Foreground": P["text"],
                  "*Listbox.background": P["field"], "*Listbox.foreground": P["text"],
@@ -12126,7 +12130,7 @@ def apply_dark_theme(root, style):
     style.configure("TLabelframe", background=P["bg"], bordercolor=P["border"], relief="solid", borderwidth=1)
     style.configure("TLabelframe.Label", background=P["bg"], foreground=P["accent"], font=("Segoe UI", 11, "bold"))
     style.configure("TButton", background=P["panel2"], foreground=P["text"], bordercolor=P["border"],
-                    padding=(12, 6), font=F, relief="flat")
+                    padding=_pz(12, 6), font=F, relief="flat")
     style.map("TButton", background=[("pressed", P["accent2"]), ("active", "#3a3f48")],
               foreground=[("disabled", P["muted"])])
     style.configure("Accent.TButton", background=P["accent2"], foreground="#ffffff")
@@ -12139,25 +12143,25 @@ def apply_dark_theme(root, style):
         style.map(w, background=[("active", P["bg"])],
                   indicatorcolor=[("selected", P["accent2"]), ("pressed", P["accent"])])
     style.configure("TEntry", fieldbackground=P["field"], foreground=P["text"], bordercolor=P["border"],
-                    insertcolor=P["text"], padding=5)
+                    insertcolor=P["text"], padding=_pz(5))
     style.configure("TCombobox", fieldbackground=P["field"], background=P["panel2"], foreground=P["text"],
-                    arrowcolor=P["text"], bordercolor=P["border"], padding=4)
+                    arrowcolor=P["text"], bordercolor=P["border"], padding=_pz(4))
     style.map("TCombobox", fieldbackground=[("readonly", P["field"])], foreground=[("readonly", P["text"])],
               selectbackground=[("readonly", P["field"])])
     style.configure("Treeview", background=P["panel"], fieldbackground=P["panel"], foreground=P["text"],
-                    rowheight=int(24 * ui_px(root)), font=("Segoe UI", 11), bordercolor=P["border"])
+                    rowheight=int(26 * max(0.6, _z)), font=("Segoe UI", 11), bordercolor=P["border"])
     style.map("Treeview", background=[("selected", "#3d5a80")], foreground=[("selected", "#ffffff")])
     style.configure("Treeview.Heading", background=P["panel2"], foreground=P["muted"],
-                    font=("Segoe UI", 10, "bold"), relief="flat", padding=6)
+                    font=("Segoe UI", 10, "bold"), relief="flat", padding=_pz(6))
     style.map("Treeview.Heading", background=[("active", P["panel2"])])
     # Scrollbars ko WHITE/visible rakho (pehle dark-on-dark the, nazar nahi aate the) — Danish
     for _sb in ("Vertical.TScrollbar", "Horizontal.TScrollbar"):
         style.configure(_sb, background="#9aa3b5", troughcolor=P["panel"], arrowcolor="#e9edf3",
-                        bordercolor=P["panel"], relief="flat", width=14)
+                        bordercolor=P["panel"], relief="flat", width=max(10, _pz(14)))
         style.map(_sb, background=[("active", "#ccd6e8"), ("pressed", "#ffffff")],
                   arrowcolor=[("active", "#ffffff")])
     style.configure("TNotebook", background=P["bg"], bordercolor=P["border"])
-    style.configure("TNotebook.Tab", background=P["panel"], foreground=P["muted"], padding=(14, 6))
+    style.configure("TNotebook.Tab", background=P["panel"], foreground=P["muted"], padding=_pz(14, 6))
     style.map("TNotebook.Tab", background=[("selected", P["panel2"])], foreground=[("selected", P["text"])])
     style.configure("TSpinbox", fieldbackground=P["field"], foreground=P["text"], arrowcolor=P["text"])
 
