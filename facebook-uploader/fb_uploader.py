@@ -1878,16 +1878,25 @@ def ensure_photos(folder, log=print, min_new=5, get=12):
           f"    Folder mein sirf {len(have)} photo - {get} muft photos download ho rahi hain..."))
     n = 0
     for k in range(get):
-        try:
-            req = urllib.request.Request(f"https://picsum.photos/1080/1080?random={random.randint(1, 10 ** 9)}",
-                                         headers={"User-Agent": "Mozilla/5.0"})
-            data = urllib.request.urlopen(req, timeout=30).read()
-            if len(data) > 20000:
+        # NATURE/scenery photos only (no people/faces) — Danish: ladki/insaan ki na hon.
+        data = None
+        rnd = random.randint(1, 10 ** 9)
+        for url in (f"https://loremflickr.com/1080/1080/nature,landscape,scenery,mountain?random={rnd}",
+                    f"https://picsum.photos/1080/1080?random={rnd}"):     # fallback (mostly scenery)
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                d = urllib.request.urlopen(req, timeout=30).read()
+                if d and len(d) > 20000:
+                    data = d; break
+            except Exception:
+                continue
+        if data:
+            try:
                 with open(os.path.join(folder, _phone_name(folder)), "wb") as f:
                     f.write(data)
                 n += 1
-        except Exception:
-            continue
+            except Exception:
+                pass
     log(T(f"    {n} photo(s) downloaded.", f"    {n} photos download ho gayin."))
     return n
 
