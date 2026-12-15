@@ -10520,9 +10520,9 @@ class AccountPanel:
         self._runrow = ttk.Frame(wrap); self._runrow.pack(fill="x", padx=6, pady=(4, 0))
 
         head = ttk.Frame(wrap); head.pack(fill="x", padx=6, pady=4)
-        self.lbl_total = ttk.Label(head, text="Total 0  |  Selected 0", font=("Segoe UI", 8))
+        self.lbl_total = ttk.Label(head, text="Total 0  |  Selected 0", font=("Segoe UI", 11))
         self.lbl_total.pack(side="left", padx=4)
-        _bf = ("Segoe UI", 8)
+        _bf = ("Segoe UI", 11)      # Total/All/None ~30% bada (Danish)
         tk.Button(head, text="✓ All", command=self._select_all, font=_bf, padx=4, pady=1,
                   relief="flat", bg="#2a3346", fg="#e9edf3", activebackground="#3a4660",
                   cursor="hand2").pack(side="left", padx=2)
