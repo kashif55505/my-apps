@@ -1810,6 +1810,7 @@ class App(ctk.CTk):
         m.add_command(label="✎  Edit", command=on_row(self.edit_src))
         m.add_command(label="⚡  Fill Selected", command=on_row(self.fill_selected))
         m.add_command(label="✨  Rename with AI", command=on_row(self.rename_ai))
+        m.add_command(label="📤  Export links (.txt)", command=on_row(self.export_links))
         m.add_separator()
         m.add_command(label="🗑  Delete from list", command=on_row(self.del_src))
         m.tk_popup(e.x_root, e.y_root)
@@ -2035,6 +2036,37 @@ class App(ctk.CTk):
                     messagebox.showinfo("Import Links", msg, parent=self)
             self.after(0, show)
         threading.Thread(target=work, daemon=True).start()
+
+    def export_links(self):
+        """Har page ki links Notepad file mein: upar download ho chuki, khaali line, neeche baqi (Import wala format)."""
+        srcs = self.selected()
+        if not srcs:
+            return messagebox.showinfo(core.APP_NAME, "Select pages first (tick or right-click a row).")
+        d = filedialog.askdirectory(parent=self, title="Folder to save the link files (.txt)",
+                                    initialdir=self.store.settings.get("import_files_dir") or None)
+        if not d:
+            return
+        n_ok, empty = 0, []
+        for s in srcs:
+            cache = s.get("link_cache") or []
+            if not cache:
+                empty.append(os.path.basename(os.path.normpath(s["folder"])))
+                continue
+            done = set(map(str, s.get("done_ids") or []))
+            got = [u for k, u in cache if str(k) in done]
+            left = [u for k, u in cache if str(k) not in done]
+            name = os.path.basename(os.path.normpath(s["folder"])) or "page"
+            try:
+                with open(os.path.join(d, name + ".txt"), "w", encoding="utf-8") as f:
+                    f.write("\n".join(got) + "\n\n" + "\n".join(left) + "\n")
+                n_ok += 1
+                self.log(f"📤 {name}.txt — {len(got)} downloaded + {len(left)} left")
+            except OSError as e:
+                self.log(f"✗ {name}: {e}")
+        msg = f"Saved {n_ok} link file(s) in:\n{d}"
+        if empty:
+            msg += ("\n\nNo saved link list yet (check/fill them once first):\n" + ", ".join(empty[:10]))
+        messagebox.showinfo("Export links", msg, parent=self)
 
     def edit_src(self):
         s = self.selected()
