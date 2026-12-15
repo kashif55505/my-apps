@@ -5449,7 +5449,65 @@ def _lda_gjoin(idx, v, log, stop, tag):
         if _lda_tap_any(idx, "Join group", "Join"):
             ok += 1; time.sleep(4); _lda_tap_any(idx, "Not now"); _lda_tap_any(idx, "Submit")
         time.sleep(5)
-    return f"joined {ok}/{min(n, len(lst))}" if lst else "no group list given"
+    if lst:
+        return f"joined {ok}/{min(n, len(lst))}"
+    return _lda_gjoin_suggested(idx, n, log, stop)
+
+
+def _lda_gjoin_suggested(idx, n, log, stop):
+    """List khali ho to (Danish 15-Dec): Groups -> Discover/Suggested -> group kholo -> 'Join group' ->
+    join ke baad dekho 'Write something…' (posting allowed) hai ya nahi. Postable groups ID par yaad rakho.
+    Sawal-jawab / approval wale groups chhor do."""
+    import random as _r
+    W, H = LD.screen_size(idx)
+    acc = ld_accounts().get(str(idx), {})
+    seen = set(acc.get("groups_seen") or [])
+    postable = list(acc.get("post_groups") or [])
+    LD.open_url(idx, "fb://groups"); time.sleep(8)
+    _lda_tap_any(idx, "Discover", "Suggested for you", "For you"); time.sleep(6)
+    LD.save_dump(idx, "active_gjoin_discover")
+    joined = 0; can_post = 0; tries = 0
+    while joined < n and tries < n * 6 and not stop():
+        tries += 1
+        nodes = _lda_nodes(idx)
+        # suggestion list me 'Join' button; uske upar wala text = group ka naam
+        joins = [(x, y) for t, d, x, y, _e in nodes if (t.strip() == "Join" or d.strip().startswith("Join")) and y > H * 0.15]
+        cand = None
+        for jx, jy in joins:
+            names = [t for t, d, x, y, _e in nodes if t and abs(y - jy) < H * 0.12 and y <= jy and len(t) > 3
+                     and t.strip() not in ("Join", "Joined", "Public group", "Private group") and "member" not in t.lower()]
+            nm = names[0].strip() if names else f"{jx},{jy}"
+            if nm not in seen:
+                cand = (nm, jx, jy); break
+        if not cand:
+            LD.swipe(idx, W // 2, int(H * 0.78), W // 2, int(H * 0.35), _r.randint(400, 700)); time.sleep(4)
+            continue
+        nm, jx, jy = cand
+        seen.add(nm)
+        LD.tap(idx, jx, jy); time.sleep(5)
+        txt = " | ".join((t or d) for t, d, *_ in _lda_nodes(idx)).lower()
+        if "answer questions" in txt or "membership questions" in txt or "group rules" in txt and "agree" in txt:
+            log(f"  {nm}: asks questions/rules — skipped")
+            _lda_tap_any(idx, "Cancel", "Close", "Not now") or LD.back(idx); time.sleep(3); continue
+        if "pending" in txt or "request sent" in txt:
+            log(f"  {nm}: needs admin approval — request pending")
+            time.sleep(2); continue
+        joined += 1
+        log(f"  joined: {nm}")
+        # group kholo aur posting box dekho
+        _lda_tap_any(idx, nm); time.sleep(7)
+        x_ = " | ".join((t or d) for t, d, *_ in _lda_nodes(idx)).lower()
+        if "write something" in x_ or "create a post" in x_ or "what's on your mind" in x_:
+            can_post += 1
+            if nm not in postable:
+                postable.append(nm)
+            log(f"  {nm}: posting allowed ✓")
+        else:
+            log(f"  {nm}: posting not open")
+        LD.back(idx); time.sleep(4)
+        time.sleep(_r.uniform(6, 15))       # insaan ki tarah waqfa
+    ld_update_acc(idx, groups_seen=sorted(seen)[-500:], post_groups=postable[-200:])
+    return f"joined {joined}/{n} from suggestions, {can_post} allow posting"
 
 
 def _lda_gactive(idx, v, log, stop, tag):
