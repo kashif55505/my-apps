@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.83"
+VERSION = "1.84"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -1921,6 +1921,8 @@ class Engine:
             it = self._recording(it, rec)               # pehli dafa: poori list yaad kar lo
         done = set(src.get("done_ids", []))
         par = max(1, min(int(self.store.settings.get("parallel") or 4), 16))
+        if "tiktok" not in (src.get("url") or "").lower():
+            par = max(par, 6)                           # YouTube waghaira itni jaldi nahi rokte: zyada ek saath
         prog = {"lock": threading.Lock(), "submitted": 0, "finished": 0, "ok": 0, "need": need}
         keys = set()
         futs = []
