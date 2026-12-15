@@ -5179,6 +5179,13 @@ def _lda_home(idx, tries=4):
         if ("Select photos or videos for your post" in descs or "Go to profile" in descs) and "New post" not in texts \
                 and "Select album, Gallery" not in descs and "Close" not in descs:
             return True
+        tx_ = " | ".join(texts).lower()
+        if "you're in sleep mode" in tx_ or "you\u2019re in sleep mode" in tx_:      # Bob: OK
+            _lda_tap_any(idx, "OK"); time.sleep(2); continue
+        if "add a profile picture" in tx_ or "let's build some momentum" in tx_ or "age confirmation needed" in tx_:
+            LD.back(idx); time.sleep(2); continue
+        if any(t in texts for t in ("Not now", "NOT NOW")) and i == 0:
+            _lda_tap_any(idx, "Not now", "NOT NOW"); time.sleep(2); continue
         if any(d.startswith("Home, tab") for d in descs) and i >= 1:
             LD.tap_text(idx, desc="Home, tab"); time.sleep(3); continue
         if "Facebook" in texts and "BobIP II" in texts or not nodes:
@@ -5191,6 +5198,38 @@ def _lda_home(idx, tries=4):
         if i == tries - 2:
             LD.adb(idx, f"shell am force-stop {LD.FB_PKG}"); time.sleep(1); LD.open_facebook(idx); time.sleep(10)
     return False
+
+
+def _lda_explore(idx, log, stop, tag):
+    """Bob ki tarah idhar-udhar: Menu -> (Marketplace / Groups / Friends / Creator Dashboard / Meta AI / Settings & privacy),
+    Profile tab, Reels tab, Friends tab — har jagah thoda scroll, phir wapas. Kuch dabana/badalna nahi."""
+    import random as _r
+    W, H = LD.screen_size(idx)
+    places = ["menu:Marketplace", "menu:Groups", "menu:Friends", "menu:Creator Dashboard", "menu:Settings & privacy",
+              "tab:Profile", "tab:Friends", "tab:Marketplace", "tab:Reels", "menu:Memories", "menu:Saved"]
+    seen = []
+    for pl in _r.sample(places, _r.randint(2, 4)):
+        if stop():
+            break
+        _lda_home(idx)
+        kind, name = pl.split(":", 1)
+        ok = False
+        if kind == "tab":
+            ok = bool(LD.tap_text(idx, desc=f"{name}, tab"))
+        else:
+            if LD.tap_text(idx, desc="Menu, tab") or LD.tap_text(idx, desc="Menu"):
+                time.sleep(4)
+                ok = _lda_tap_any(idx, name)
+                if not ok:
+                    LD.swipe(idx, W // 2, int(H * 0.7), W // 2, int(H * 0.35), 500); time.sleep(2)
+                    ok = _lda_tap_any(idx, name)
+        if not ok:
+            continue
+        seen.append(name); time.sleep(_r.uniform(4, 7))
+        for _ in range(_r.randint(1, 4)):
+            LD.swipe(idx, W // 2, int(H * 0.75), W // 2, int(H * 0.35), _r.randint(300, 700)); time.sleep(_r.uniform(2.5, 6))
+        LD.back(idx); time.sleep(2)
+    return "looked at " + (", ".join(seen) if seen else "nothing")
 
 
 def _lda_tap_any(idx, *labels, ymax=None):
@@ -5247,29 +5286,57 @@ def _lda_comment(idx, v, log, stop, tag):
 
 
 def _lda_messages(idx, v, log, stop, tag):
+    """Bob jaisa (15-Dec dekha): FB Home ke upar Messenger icon -> FB ke andar chats (Messenger app zaroori nahi).
+    PIN screen ('Enter your PIN to restore your chats') -> SKIP -> 'Are you sure?' YES; warna Back. PIN KABHI nahi.
+    Sirf maujooda chats kholo (unread pehle), reply spintax se, Send. Naye logon ko DM nahi."""
+    import random as _r
     n = int(v[1] if len(v) > 1 else 1); reply = bool(v[2]) if len(v) > 2 else False
     text = (v[3] if len(v) > 3 else "") or "{Hi|Hey|Hello}"
-    if not LD.has_pkg(idx, "com.facebook.orca"):
-        LD.open_url(idx, "fb://messaging"); time.sleep(8)
-    else:
+    _lda_home(idx)
+    H = LD.screen_size(idx)[1]
+    icon = [(x, y) for t, d, x, y, _e in _lda_nodes(idx)
+            if y < H * 0.15 and ("messenger" in d.lower() or "unread conversation" in d.lower() or d.lower().startswith("messages")
+                                 or d.lower().startswith("chats"))]
+    if icon:
+        LD.tap(idx, *icon[0]); time.sleep(7)
+    elif LD.has_pkg(idx, "com.facebook.orca"):
         LD.adb(idx, "shell monkey -p com.facebook.orca -c android.intent.category.LAUNCHER 1"); time.sleep(10)
+    else:
+        LD.open_url(idx, "fb://messaging"); time.sleep(8)
+    for _ in range(3):           # PIN / restore chats
+        tx = " | ".join((t or d) for t, d, *_ in _lda_nodes(idx)).lower()
+        if "enter your pin" in tx or "restore your chats" in tx:
+            if _lda_tap_any(idx, "SKIP", "Skip", "Not now"):
+                time.sleep(3); _lda_tap_any(idx, "YES", "Yes", "Skip"); time.sleep(4)
+            else:
+                LD.back(idx); time.sleep(3)
+            continue
+        if "install messenger" in tx or t_install(tx):
+            return "Messenger chats not available on this LD (install screen) — skipped"
+        break
     LD.save_dump(idx, "active_messages")
-    if any(t.strip() == "INSTALL" or "Install Messenger" in t for t, *_ in _lda_nodes(idx)):
-        return "Messenger app is not installed on this LD — messages skipped"
-    opened = 0; replied = 0
-    for t, d, x, y, _e in _lda_nodes(idx):
-        if opened >= n or stop():
+    nodes = _lda_nodes(idx)
+    chats = [(d or t, x, y) for t, d, x, y, _e in nodes if y > H * 0.18 and (", unread" in d.lower() or "unread message" in d.lower())]
+    if not chats:     # unread na ho to upar ki 1-2 chats (sirf dekhna)
+        chats = [(d or t, x, y) for t, d, x, y, _e in nodes if H * 0.25 < y < H * 0.85 and d and len(d) > 12
+                 and not any(w in d.lower() for w in ("search", "story", "create", "note", "camera", "edit", "menu", "back"))][:2]
+    opened = replied = 0
+    for lab, x, y in chats[:n]:
+        if stop():
             break
-        if "unread" in d.lower() and "message" in d.lower():
-            LD.tap(idx, x, y); time.sleep(5); opened += 1
-            if reply and _lda_tap_any(idx, "Message", "Aa", "Type a message"):
-                time.sleep(1); _lda_type(idx, text); time.sleep(1)
-                if _lda_tap_any(idx, "Send"):
-                    replied += 1
-            LD.back(idx); time.sleep(3)
-    LD.adb(idx, "shell am force-stop com.facebook.orca")
+        LD.tap(idx, x, y); time.sleep(_r.uniform(4, 7)); opened += 1
+        LD.swipe(idx, 270, int(H * 0.4), 270, int(H * 0.6), 500); time.sleep(_r.uniform(2, 4))   # purane msg dekhna
+        if reply and _lda_tap_any(idx, "Type a message…", "Type a message...", "Type a message", "Message", "Aa"):
+            time.sleep(1.5); _lda_type(idx, text); time.sleep(1.5)
+            if _lda_tap_any(idx, "Send"):
+                replied += 1
+        time.sleep(_r.uniform(2, 4)); LD.back(idx); time.sleep(2)
+    LD.back(idx); time.sleep(2)
     return f"opened {opened} chat(s), replied {replied}"
 
+
+def t_install(tx):
+    return tx.strip().startswith("install") or "| install |" in f"| {tx} |"
 
 def _lda_info(idx, v, log, stop, tag):
     import re as _re
@@ -5385,7 +5452,7 @@ def _lda_photo(idx, v, log, stop, tag, checkin=False):
     try:
         acc_ = ld_accounts().get(str(idx), {})
         city_ = (acc_.get("ip_loc") or acc_.get("primary_loc") or "").split(",")[0].strip()
-        cap_ = ai_caption(city_, f, log) or ""
+        cap_ = _caption_from_name(f) or ai_caption(city_, f, log) or ""
     except Exception:
         cap_ = ""
     got_cap = False
@@ -5417,6 +5484,8 @@ def _lda_photo(idx, v, log, stop, tag, checkin=False):
                     log(f"  check-in: {nodes[0][0][:40]}")
             else:
                 LD.save_dump(idx, "active_checkin_list"); LD.back(idx); time.sleep(2)
+    # Danish 15-Dec: post hamesha PUBLIC. (Bob audience screen par atak jata tha — hum Public chun kar Done.)
+    _lda_make_public(idx, log)
     # Next (upar ya neeche) -> Post settings -> SHARE
     for _ in range(2):
         names = {(t or d).strip().upper() for t, d, *_ in _lda_nodes(idx)}
@@ -5425,12 +5494,46 @@ def _lda_photo(idx, v, log, stop, tag, checkin=False):
         if not _lda_tap_any(idx, "Next"):
             break
         time.sleep(5)
+    _lda_make_public(idx, log)
     for lab in ("SHARE", "Share", "POST", "Post", "Share now", "Publish"):
         if _lda_tap_any(idx, lab):
             time.sleep(10)
             what = "posted" + (" + caption" if got_cap else "") + (" + check-in" if got_loc else (" (check-in not set)" if checkin else ""))
             return what
     LD.save_dump(idx, "active_photo_post"); return "post button not found (screen saved)"
+
+
+def _caption_from_name(path):
+    """Bob: caption = photo file ka naam ('Waterfront Elegance in Manila Bay - Copy (5).jpg' -> 'Waterfront Elegance in Manila Bay').
+    Naam camera jaisa ho (IMG_2026..., DSC_, numbers) to '' — phir AI caption."""
+    import re as _re
+    nm = os.path.splitext(os.path.basename(path or ""))[0]
+    nm = _re.sub(r"\s*-\s*Copy(\s*\(\d+\))?\s*$", "", nm, flags=_re.I)
+    nm = _re.sub(r"\s*\(\d+\)\s*$", "", nm).replace("_", " ").strip()
+    if not nm or _re.match(r"^(img|dsc|pxl|vid|photo|image|screenshot|wp|fb img|received)[\s-]*\d", nm, _re.I) \
+            or sum(c.isdigit() for c in nm) > len(nm) * 0.4 or len(nm) < 4:
+        return ""
+    return nm[:200]
+
+
+def _lda_make_public(idx, log=print):
+    """Audience Public: 'Post audience, Friends' / chip 'Friends ▾' / 'Who can see your post?' -> Public -> Done/back."""
+    nodes = _lda_nodes(idx)
+    tx = " | ".join((t or d) for t, d, *_ in nodes)
+    if "Who can see your post?" not in tx:
+        aud = [(x, y, d or t) for t, d, x, y, _e in nodes
+               if (d.startswith("Post audience") or d.startswith("Audience") or (t in ("Friends", "Only me", "Friends except...")
+                   and ("New post" in tx or "Create post" in tx or "Post settings" in tx)))]
+        if not aud or "Public" in aud[0][2]:
+            return False
+        LD.tap(idx, aud[0][0], aud[0][1]); time.sleep(4)
+    if _lda_tap_any(idx, "Public", "Public, Anyone on or off Facebook"):
+        time.sleep(2)
+        _lda_tap_any(idx, "Done", "Save") or LD.back(idx); time.sleep(3)
+        log("  audience: Public")
+        return True
+    LD.back(idx); time.sleep(2)
+    return False
 
 
 def _lda_checkin(idx, v, log, stop, tag):
@@ -5557,9 +5660,24 @@ def ld_active(idx, a, log=print, stop=None):
         loops = max(1, int(a.get("loop", 1)))
         def _old0():
             LD.open_facebook(idx); time.sleep(6); _lda_home(idx)   # purana draft/screen band
-            log(f"{tag} notifications")
-            LD.tap_text(idx, desc="Notifications") or LD.tap_text(idx, text="Notifications")
-            time.sleep(4); scroll_for(0.3); LD.back(idx); pause()
+            nn = int(a.get("notif", [0, 3])[1] if len(a.get("notif", [])) > 1 else 3)
+            log(f"{tag} notifications ({nn})")
+            LD.tap_text(idx, desc="Notifications, tab") or LD.tap_text(idx, desc="Notifications") or LD.tap_text(idx, text="Notifications")
+            time.sleep(4)
+            for k in range(nn):      # Bob: 'View notification [n]' — kholo, dekho, wapas
+                if stop():
+                    break
+                its = [(x, y) for t, d, x, y, _e in _lda_nodes(idx) if H * 0.18 < y < H * 0.88 and len(t or d) > 25
+                       and not (t or d).lower().startswith(("today", "new", "earlier"))]
+                if its:
+                    LD.tap(idx, *its[min(k, len(its) - 1)]); time.sleep(_r.uniform(4, 8))
+                    scroll_for(0.1); LD.back(idx); time.sleep(3)
+                if _r.random() < 0.3:      # '...' -> Show more (jaisa Bob)
+                    dots = [(x, y) for t, d, x, y, _e in _lda_nodes(idx) if d.startswith("More options") or d == "More"]
+                    if dots:
+                        LD.tap(idx, *dots[0]); time.sleep(2); _lda_tap_any(idx, "Show more") or LD.back(idx); time.sleep(2)
+                LD.swipe(idx, W // 2, int(H * 0.7), W // 2, int(H * 0.45), 500); time.sleep(_r.uniform(2, 4))
+            pause()
         def _old1():
             LD.open_facebook(idx); time.sleep(6); _lda_home(idx)   # purana draft/screen band
             m = mins(a["feed"]); log(f"{tag} feed {m:.1f} min")
@@ -5660,6 +5778,8 @@ def ld_active(idx, a, log=print, stop=None):
                 jobs.append(_old4)
             if (a.get("confirm", [0])[0] or a.get("add", [0])[0]):
                 jobs.append(_old5)
+            if a.get("feed", [0])[0]:          # Bob jaisa idhar-udhar ghoomna (Menu, Marketplace, Groups, Profile...)
+                jobs.append(_new("explore", lambda i_, v_, l_, s_, t_: _lda_explore(i_, l_, s_, t_)))
             for key, fn in (("comment", _lda_comment), ("msg", _lda_messages), ("info", _lda_info), ("primary", _lda_primary),
                             ("pro", _lda_pro), ("story", _lda_story), ("photo", _lda_photo), ("checkin", _lda_checkin),
                             ("gjoin", _lda_gjoin), ("gactive", _lda_gactive), ("gpost", _lda_gpost)):
