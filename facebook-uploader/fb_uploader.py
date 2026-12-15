@@ -5176,7 +5176,8 @@ def _lda_home(idx, tries=4):
         nodes = _lda_nodes(idx)
         descs = {d for _t, d, *_ in nodes}
         texts = {t for t, *_ in nodes}
-        if "Select photos or videos for your post" in descs or "What's on your mind?" in texts:
+        if ("Select photos or videos for your post" in descs or "Go to profile" in descs) and "New post" not in texts \
+                and "Create story" not in texts:
             return True
         if any(d.startswith("Home, tab") for d in descs) and i >= 1:
             LD.tap_text(idx, desc="Home, tab"); time.sleep(3); continue
@@ -5184,7 +5185,7 @@ def _lda_home(idx, tries=4):
             LD.open_facebook(idx); time.sleep(10); continue
         if "Close" in descs:
             _lda_tap_any(idx, "Close"); time.sleep(2)
-            _lda_tap_any(idx, "Discard", "Discard story", "Discard post", "Exit"); time.sleep(2)
+            _lda_tap_any(idx, "Discard post", "Discard story", "Discard", "Don't save", "Exit"); time.sleep(2)
             continue
         LD.back(idx); time.sleep(2)
         if i == tries - 2:
@@ -5497,12 +5498,12 @@ def ld_active(idx, a, log=print, stop=None):
     try:
         loops = max(1, int(a.get("loop", 1)))
         def _old0():
-            LD.open_facebook(idx); time.sleep(6)
+            LD.open_facebook(idx); time.sleep(6); _lda_home(idx)   # purana draft/screen band
             log(f"{tag} notifications")
             LD.tap_text(idx, desc="Notifications") or LD.tap_text(idx, text="Notifications")
             time.sleep(4); scroll_for(0.3); LD.back(idx); pause()
         def _old1():
-            LD.open_facebook(idx); time.sleep(6)
+            LD.open_facebook(idx); time.sleep(6); _lda_home(idx)   # purana draft/screen band
             m = mins(a["feed"]); log(f"{tag} feed {m:.1f} min")
             LD.tap_text(idx, desc="Home") ; time.sleep(3)
             n_react = int(a.get("react", [0, 0])[1]) if a.get("react", [0])[0] else 0
@@ -5514,7 +5515,7 @@ def ld_active(idx, a, log=print, stop=None):
                     n_react -= 1; log(f"{tag} like")
             pause()
         def _old2():
-            LD.open_facebook(idx); time.sleep(6)
+            LD.open_facebook(idx); time.sleep(6); _lda_home(idx)   # purana draft/screen band
             log(f"{tag} stories")
             if LD.tap_text(idx, desc="story"):
                 end = time.time() + mins(a["stories"]) * 60
@@ -5523,13 +5524,13 @@ def ld_active(idx, a, log=print, stop=None):
                 LD.back(idx)
             pause()
         def _old3():
-            LD.open_facebook(idx); time.sleep(6)
+            LD.open_facebook(idx); time.sleep(6); _lda_home(idx)   # purana draft/screen band
             log(f"{tag} videos")
             if LD.tap_text(idx, desc="Video") or LD.tap_text(idx, desc="Watch"):
                 time.sleep(4); scroll_for(mins(a["videos"])); LD.back(idx)
             pause()
         def _old4():
-            LD.open_facebook(idx); time.sleep(6)
+            LD.open_facebook(idx); time.sleep(6); _lda_home(idx)   # purana draft/screen band
             log(f"{tag} reels")
             if LD.tap_text(idx, desc="Reels") or LD.tap_text(idx, text="Reels"):
                 end = time.time() + mins(a["reels"]) * 60
@@ -5538,7 +5539,7 @@ def ld_active(idx, a, log=print, stop=None):
                 LD.back(idx)
             pause()
         def _old5():
-            LD.open_facebook(idx); time.sleep(6)
+            LD.open_facebook(idx); time.sleep(6); _lda_home(idx)   # purana draft/screen band
             LD.open_url(idx, "fb://friends"); time.sleep(6)
             n = int(a.get("confirm", [0, 0])[1]) if a.get("confirm", [0])[0] else 0
             c = 0
@@ -5561,7 +5562,7 @@ def ld_active(idx, a, log=print, stop=None):
             def run():
                 try:
                     LD.adb(idx, f"shell am force-stop {LD.FB_PKG}"); time.sleep(1)
-                    LD.open_facebook(idx); LD.fb_wait_home(idx, 50)
+                    LD.open_facebook(idx); LD.fb_wait_home(idx, 50); _lda_home(idx)
                     res = fn(idx, a.get(key), log, stop, tag)
                     log(f"{tag} {key}: {res}")
                 except Exception as e_:
