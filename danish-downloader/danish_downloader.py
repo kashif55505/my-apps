@@ -1991,17 +1991,26 @@ class App(ctk.CTk):
         def work():
             self.log(f"📄 Importing {len(files)} link file(s) into {root} ...")
             ok, upd, bad = 0, 0, []
-            for f in files:
+            from concurrent.futures import ThreadPoolExecutor
+            lk = threading.Lock()
+
+            def one(f):                              # kai files ek saath (YouTube channel dhoondne mein waqt lagta hai)
+                nonlocal ok, upd
                 try:
                     r = self.engine.import_link_file(f, root)
-                    ok += 1
-                    upd += 0 if r["new"] else 1
+                    with lk:
+                        ok += 1
+                        upd += 0 if r["new"] else 1
+                    self.after(0, self.refresh)
                     self.log(f"   ✓ {r['name']}  ({'' if str(r['handle']).startswith('@') else '@'}{r['handle']}) — {r['total']} links: {r['done']} already downloaded, "
                              f"{r['left']} left" + ("" if r["existed"] else "  [new folder made]") +
                              ("" if r["new"] else "  [creator updated]"))
                 except Exception as e:
                     self.log(f"   ✗ {os.path.basename(f)}: {e}")
-                    bad.append((os.path.basename(f), str(e)[:80]))
+                    with lk:
+                        bad.append((os.path.basename(f), str(e)[:140]))
+            with ThreadPoolExecutor(max_workers=4) as ex:
+                list(ex.map(one, files))
             self.log(f"■ Import done: {ok}/{len(files)} file(s). Select them and press Fill Selected to start.")
             msg = f"Imported {ok} of {len(files)} file(s)." + (f" ({upd} were already in the list and were updated.)"
                                                               if upd else "")

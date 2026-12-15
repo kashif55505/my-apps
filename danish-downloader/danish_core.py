@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.77"
+VERSION = "1.78"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -2103,16 +2103,25 @@ class Engine:
             if src and src.get("url"):
                 creator = src["url"]
             else:
-                try:
-                    o = dict(self.base_opts())
-                    o.update({"extract_flat": True, "skip_download": True})
-                    with yt_dlp.YoutubeDL(o) as ydl:
-                        inf = ydl.extract_info(items[0][1], download=False, process=False)
+                o = dict(self.base_opts())
+                o.update({"skip_download": True, "quiet": True})
+                last = None
+                for _v, u in items[:6]:            # pehli video delete ho to agli se channel lo
+                    try:
+                        with yt_dlp.YoutubeDL(o) as ydl:
+                            inf = ydl.extract_info(u, download=False, process=False)
+                    except Exception as e:
+                        last = e
+                        continue
                     creator = inf.get("channel_url") or inf.get("uploader_url") or ""
-                except Exception as e:
-                    raise RuntimeError(f"could not find the channel from the first video ({str(e)[:80]})")
+                    if not creator and inf.get("channel_id") and "youtu" in u:
+                        creator = f"https://www.youtube.com/channel/{inf['channel_id']}"
+                    if creator:
+                        break
                 if not creator:
-                    raise RuntimeError("could not find the channel link from the videos")
+                    why = f" ({str(last)[:70]})" if last else ""
+                    raise RuntimeError("could not find the channel from the videos — add this page with "
+                                       f"'+ Add Creator' (same folder name), then import again{why}")
             handle = creator.rstrip("/").split("/")[-1]
         new = src is None
         if new:
@@ -2126,7 +2135,9 @@ class Engine:
             src["link_cache"] = [[v, u] for v, u in items]
             src["cache_full"] = True
             src["rescan_at"] = time.time()          # file ki list poori maan lo; 3 din baad TikTok se bhi milao
-        self.store.mark_done(src, *[v for v, _ in items[:done_n]])
+        with self.store.lock:                       # ek hi dafa save (file bari hai)
+            seen = set(src.setdefault("done_ids", []))
+            src["done_ids"].extend(v for v, _ in items[:done_n] if v not in seen)
         self.store.save()
         return {"name": name, "folder": folder, "existed": existed, "new": new, "handle": handle,
                 "total": len(items), "done": done_n, "left": len(items) - done_n}
