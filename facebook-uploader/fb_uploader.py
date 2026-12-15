@@ -5146,7 +5146,21 @@ def ld_fb_logged_out(idx):
     tx = " | ".join((t or d) for t, d, *_ in _lda_nodes(idx)).lower()
     return ("mobile number or email" in tx or ("log in" in tx and "password" in tx)
             or "log into another account" in tx or "use another profile" in tx
-            or "i already have a profile" in tx or "join facebook" in tx), tx
+            or "i already have a profile" in tx or "join facebook" in tx
+            or ("forgot password" in tx and "create new account" in tx)), tx
+
+
+def _ld_edit_fields(idx):
+    """Login form ke EditText boxes (upar se neeche)."""
+    import re as _re
+    x = LD.ui_xml(idx); out = []
+    for m in _re.finditer(r"<node[^>]*>", x):
+        tag = m.group(0)
+        if 'class="android.widget.EditText"' in tag:
+            b = _re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', tag)
+            if b:
+                x1, y1, x2, y2 = map(int, b.groups()); out.append(((x1 + x2) // 2, (y1 + y2) // 2))
+    return sorted(out, key=lambda p: p[1])
 
 
 def ld_fb_login(idx, log=print):
@@ -5165,10 +5179,15 @@ def ld_fb_login(idx, log=print):
     if "mobile number or email" not in tx:
         _lda_tap_any(idx, "I already have a profile", "Log into another account", "Use another profile",
                      "Log in to another account"); time.sleep(5)
-    if _lda_tap_any(idx, "Mobile number or email", "Phone number or email", "Email or phone"):
-        time.sleep(1); LD.adb(idx, "shell input keyevent KEYCODE_MOVE_END"); LD.type_unicode(idx, em); time.sleep(1.5)
-    if _lda_tap_any(idx, "Password"):
-        time.sleep(1); LD.type_unicode(idx, pw); time.sleep(1.5)
+    flds = _ld_edit_fields(idx)
+    if len(flds) >= 2:
+        LD.tap(idx, *flds[0]); time.sleep(1); LD.type_unicode(idx, em); time.sleep(1.5)
+        LD.tap(idx, *flds[1]); time.sleep(1); LD.type_unicode(idx, pw); time.sleep(1.5)
+    else:
+        if _lda_tap_any(idx, "Mobile number or email", "Phone number or email", "Email or phone"):
+            time.sleep(1); LD.type_unicode(idx, em); time.sleep(1.5)
+        if _lda_tap_any(idx, "Password"):
+            time.sleep(1); LD.type_unicode(idx, pw); time.sleep(1.5)
     LD.adb(idx, "shell input keyevent 111"); time.sleep(1)
     _lda_tap_any(idx, "Log in", "Log In", "LOG IN"); time.sleep(12)
     for _ in range(6):
@@ -5266,7 +5285,8 @@ def _lda_home(idx, tries=4):
         if "you're in sleep mode" in tx_ or "you\u2019re in sleep mode" in tx_:      # Bob: OK
             _lda_tap_any(idx, "OK"); time.sleep(2); continue
         if any(w in tx_ for w in ("add a profile picture", "let's build some momentum", "age confirmation needed",
-                                  "your meta account is here", "review account", "are you interested in this reel")):
+                                  "your meta account is here", "review account", "are you interested in this reel",
+                                  "needs advanced protection", "create passkey")):
             LD.back(idx); time.sleep(2); continue
         if any(t in texts for t in ("Not now", "NOT NOW")) and i == 0:
             _lda_tap_any(idx, "Not now", "NOT NOW"); time.sleep(2); continue
