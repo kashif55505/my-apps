@@ -15218,12 +15218,19 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
         self.a_hash = tk.Text(form, height=1, width=1)                 # chhupa (pack nahi)
 
+        # chhote compact buttons — chhoti screen par sab nazar aayein (Danish)
         btns = ttk.Frame(form); btns.pack(fill="x", padx=6, pady=6)
-        self.a_save_btn = ttk.Button(btns, text=T("Save Changes", "Save Changes"), style="Accent.TButton", command=self._save_account)
-        self.a_save_btn.pack(side="left")
-        ttk.Button(btns, text=T("New / Clear", "New / Clear"), command=self._clear_form).pack(side="left", padx=3)
-        ttk.Button(btns, text=T("ID History", "ID History"), command=self._show_id_history).pack(side="left", padx=3)
-        ttk.Button(btns, text=T("IP check", "IP check"), command=self._check_ip_selected).pack(side="left", padx=3)
+        _fb = ("Segoe UI", 9, "bold")
+        self.a_save_btn = tk.Button(btns, text="💾 " + T("Save", "Save"), command=self._save_account,
+                                    bg="#1aa6c6", fg="white", activebackground="#22c3e6", relief="flat",
+                                    font=_fb, padx=8, pady=3, cursor="hand2")
+        self.a_save_btn.pack(side="left", padx=(0, 3))
+        tk.Button(btns, text="🆕 " + T("Clear", "Clear"), command=self._clear_form, bg="#2a3346", fg="#e9edf3",
+                  activebackground="#3a4660", relief="flat", font=_fb, padx=8, pady=3, cursor="hand2").pack(side="left", padx=3)
+        tk.Button(btns, text="🪪 " + T("History", "History"), command=self._show_id_history, bg="#2a3346", fg="#e9edf3",
+                  activebackground="#3a4660", relief="flat", font=_fb, padx=8, pady=3, cursor="hand2").pack(side="left", padx=3)
+        tk.Button(btns, text="🌐 " + T("IP check", "IP check"), command=self._check_ip_selected, bg="#2a3346", fg="#e9edf3",
+                  activebackground="#3a4660", relief="flat", font=_fb, padx=8, pady=3, cursor="hand2").pack(side="left", padx=3)
 
         # ADD ACCOUNTS (.txt import) + PRO profiles ab Dashboard ki "Quick setup" mein hain (Danish)
         # Delete selected + Page List dropdown hata diye (Danish) — delete right-click se;
