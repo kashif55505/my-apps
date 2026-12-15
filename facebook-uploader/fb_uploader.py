@@ -5557,6 +5557,11 @@ def _lda_story(idx, v, log, stop, tag):
         if not it:
             LD.save_dump(idx, "active_story_gallery"); break
         LD.tap(idx, *it); time.sleep(6)
+        if any(t == "New collage" for t, *_ in _lda_nodes(idx)):      # galti se collage khula
+            LD.back(idx); time.sleep(3)
+            it = _lda_first_media(idx)
+            if it:
+                LD.tap(idx, *it); time.sleep(6)
         ok_ = False
         for _w in range(4):            # story editor load hone me waqt lagta hai
             if _lda_tap_any(idx, "Share", "Share to story", "Share now"):
@@ -5585,6 +5590,10 @@ def _lda_photo(idx, v, log, stop, tag, checkin=False):
     if not it:
         LD.save_dump(idx, "active_photo_gallery"); return "photo not found in gallery (screen saved)"
     LD.tap(idx, *it); time.sleep(4)
+    if any(d.lower().startswith("photo, item") for t, d, *_ in _lda_nodes(idx)) and \
+            not any(t == "What's on your mind?" for t, *_ in _lda_nodes(idx)):
+        LD.tap(idx, *it); time.sleep(3)          # dobara tap (kuch gallery pehla tap nahi lete)
+        _lda_tap_any(idx, "Next", "Done", "NEXT"); time.sleep(4)
     # kuch versions me gallery ke baad 'Next/Done' — composer tab tak
     if not any(t == "What's on your mind?" for t, *_ in _lda_nodes(idx)):
         _lda_tap_any(idx, "Next", "Done"); time.sleep(4)
@@ -5649,6 +5658,7 @@ def _lda_photo(idx, v, log, stop, tag, checkin=False):
         time.sleep(5)
     _lda_make_public(idx, log)
     _lda_share_to_story(idx, log)
+    _lda_story_setting_page(idx)          # agar abhi bhi settings page par ho
     for lab in ("SHARE", "Share", "POST", "Post", "Share now", "Publish"):
         if _lda_tap_any(idx, lab):
             time.sleep(10)
@@ -5670,6 +5680,28 @@ def _caption_from_name(path):
     return nm[:200]
 
 
+def _lda_story_setting_page(idx):
+    """'Share to your story' settings page khula ho to 'Enable share to story' ON karke Back. True agar page tha."""
+    import re as _re
+    for _w in range(5):
+        x = LD.ui_xml(idx)
+        if "Enable share to story" not in x and "Share to your story" not in x:
+            if _w == 0:
+                return False
+            time.sleep(2); continue
+        for m in _re.finditer(r"<node[^>]*>", x):
+            tag = m.group(0)
+            if "android.widget.Switch" in tag:
+                if 'checked="false"' in tag:
+                    b = _re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', tag)
+                    if b:
+                        x1, y1, x2, y2 = map(int, b.groups()); LD.tap(idx, (x1 + x2) // 2, (y1 + y2) // 2); time.sleep(2)
+                break
+        LD.back(idx); time.sleep(3)
+        return True
+    return False
+
+
 def _lda_share_to_story(idx, log=print):
     """Danish 15-Dec: post ke saath 'Share to Story' HAMESHA on (Post settings screen par)."""
     import re as _re
@@ -5681,7 +5713,10 @@ def _lda_share_to_story(idx, log=print):
             on = 'checked="true"' in tag or ', On' in tag or 'is on' in tag.lower()
             if b and not on:
                 x1, y1, x2, y2 = map(int, b.groups())
-                LD.tap(idx, (x1 + x2) // 2, (y1 + y2) // 2); time.sleep(4)
+                LD.tap(idx, (x1 + x2) // 2, (y1 + y2) // 2); time.sleep(5)
+                if _lda_story_setting_page(idx):
+                    log("  share to story: ON (setting)")
+                    return True
                 x2_ = LD.ui_xml(idx)
                 if "Enable share to story" in x2_ or "Share to your story" in x2_:
                     # alag settings page: switch on karo, phir Back (15-Dec dump)
