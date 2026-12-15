@@ -5200,6 +5200,12 @@ def _lda_home(idx, tries=4):
     return False
 
 
+def _lda_unsafe(idx):
+    """Browser Active jaisa: screen par adult/ghalat post ho to us par like/comment NAHI."""
+    tx = " ".join((t + " " + d) for t, d, *_ in _lda_nodes(idx)).lower()
+    return any(w in tx for w in UNSAFE_WORDS)
+
+
 def _lda_explore(idx, log, stop, tag):
     """Bob ki tarah idhar-udhar: Menu -> (Marketplace / Groups / Friends / Creator Dashboard / Meta AI / Settings & privacy),
     Profile tab, Reels tab, Friends tab — har jagah thoda scroll, phir wapas. Kuch dabana/badalna nahi."""
@@ -5274,7 +5280,7 @@ def _lda_comment(idx, v, log, stop, tag):
         if done >= n or stop():
             break
         LD.swipe(idx, W // 2, int(H * 0.78), W // 2, int(H * 0.3), _r.randint(300, 600)); time.sleep(_r.uniform(3, 6))
-        if _r.random() < 0.5 and _lda_tap_any(idx, "Comment", ymax=0.92):
+        if _r.random() < 0.5 and not _lda_unsafe(idx) and _lda_tap_any(idx, "Comment", ymax=0.92):
             time.sleep(4)
             if _lda_tap_any(idx, "Write a comment…", "Write a comment...", "Write a comment", "Comment as"):
                 time.sleep(1.5); _lda_type(idx, text); time.sleep(1.5)
@@ -5643,7 +5649,7 @@ def _lda_gactive(idx, v, log, stop, tag):
         if acts >= n or stop():
             break
         LD.swipe(idx, W // 2, int(H * 0.78), W // 2, int(H * 0.3), _r.randint(300, 600)); time.sleep(_r.uniform(3, 6))
-        if like and _r.random() < 0.4 and LD.tap_text(idx, desc="Like"):
+        if like and _r.random() < 0.4 and not _lda_unsafe(idx) and LD.tap_text(idx, desc="Like"):
             acts += 1; time.sleep(2)
     return f"group feed: {acts} like(s)"
 
@@ -5707,7 +5713,7 @@ def ld_active(idx, a, log=print, stop=None):
             while time.time() < end and not stop():
                 LD.swipe(idx, W // 2, int(H * 0.78), W // 2, int(H * 0.30), _r.randint(250, 600))
                 time.sleep(_r.uniform(3, 7))
-                if n_react and _r.random() < 0.25 and LD.tap_text(idx, desc="Like"):
+                if n_react and _r.random() < 0.25 and not _lda_unsafe(idx) and LD.tap_text(idx, desc="Like"):
                     n_react -= 1; log(f"{tag} like")
             pause()
         def _old2():
