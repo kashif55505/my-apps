@@ -12605,6 +12605,21 @@ class ProUIMixin:
         cb.bind("<<ComboboxSelected>>", lambda e: self._logs_refresh())
         _no_wheel(cb)
         v["batch_cb"] = cb
+        # Danish 15-Dec: IDs ke logs alag, Pages ke logs alag
+        v["kind"] = tk.StringVar(value="All")
+        kb = tk.Frame(tb, bg="#23272f"); kb.pack(side="left", padx=(8, 2))
+        v["kind_btns"] = {}
+
+        def _set_kind(k):
+            v["kind"].set(k)
+            for kk, bb in v["kind_btns"].items():
+                bb.config(bg="#2d7de0" if kk == k else "#3a4258")
+            self._logs_refresh()
+        for k_, lab_ in (("All", "All"), ("IDs", "👤 IDs"), ("Pages", "📄 Pages")):
+            bb = tk.Button(kb, text=lab_, command=lambda k=k_: _set_kind(k), bg="#2d7de0" if k_ == "All" else "#3a4258",
+                           fg="white", relief="flat", font=("Segoe UI", 11, "bold"), padx=8, pady=2, cursor="hand2")
+            bb.pack(side="left", padx=2)
+            v["kind_btns"][k_] = bb
 
         def btn(txt, cmd, bg="#2d7de0", tip=None):
             b = tk.Button(tb, text=txt, command=cmd, bg=bg, fg="white", activebackground="#1f5fb0",
@@ -12876,6 +12891,14 @@ class ProUIMixin:
             except Exception:
                 continue
             lst = [e for e in lst_all if not v.get("via") or e.get("via") == v["via"]]
+            try:
+                kind = v["kind"].get()
+            except Exception:
+                kind = "All"
+            if kind != "All":
+                _idact = ("active", "check ip", "start", "error", "login", "id info")
+                is_id = lambda e: str(e.get("activity", "")).strip().lower() in _idact
+                lst = [e for e in lst if (is_id(e) if kind == "IDs" else not is_id(e))]
             batches = self._lv_batches(lst)
             try:
                 v["batch_cb"].config(values=["Latest run", "All runs"] + batches)
