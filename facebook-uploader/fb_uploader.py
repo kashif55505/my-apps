@@ -2996,6 +2996,118 @@ def parse_count(tok):
     return int(round(v * mul))
 
 
+def lv_num(x):
+    """Logs ke number asal qeemat se: '3.3M' -> 3300000, '27,918' -> 27918, '3|3' -> 3. Na ho to None."""
+    t = str(x or "").split("|")[0].strip()
+    if not t:
+        return None
+    v = parse_count(t)
+    if v is None:
+        try:
+            v = float(t.replace(",", ""))
+        except Exception:
+            return None
+    return v
+
+
+_LV_ERR_SHORT = (            # (dhoondo, chhota naam) — Browser aur LDPlayer dono ke logs ek jaise (Danish 17-Dec)
+    (("recommendation", "not eligible to be recommended", "less likely to be recommended"), "Recommendation suspended"),
+    (("verify your page", "verify page", "verify required", "confirm your identity", "verify your identity"),
+     "Verify page required"),
+    (("restricted",), "Restricted"),
+    (("copyright",), "Copyright issue"),
+    (("duplicate", "already posted", "no new video"), "Duplicate video"),
+    (("no post file", "no files", "folder missing", "folder empty", "page folder"), "No post file"),
+    (("daily limit",), "Daily limit"),
+    (("upload error",), "Upload error"),
+    (("upload did not start",), "Upload did not start"),
+    (("facebook upload failed", "couldn't upload", "upload failed"), "Upload failed"),
+    (("share now", "button disabled", "share button"), "Share button disabled"),
+    (("switch to page", "page switch", "noswitch", "could not switch"), "Page switch failed"),
+    (("ldplayer closed", "emulator closed", "ld closed", "device offline", "device not found"), "LDPlayer closed"),
+    (("boot timeout", "did not boot"), "Boot timeout"),
+    (("checkpoint", "logged out", "login"), "Login / checkpoint"),
+    (("blocked ip",), "Blocked IP"),
+    (("same ip",), "Same IP"),
+    (("not found",), "Not found"),
+    (("timeout", "timed out"), "Timeout"),
+    (("run time",), "Run time"),
+)
+
+
+def lv_short_err(err):
+    """Error khaane ke liye chhota saaf lafz (poora error double-click par)."""
+    t = str(err or "").strip()
+    if not t:
+        return ""
+    lo = t.lower()
+    for keys, lab in _LV_ERR_SHORT:
+        if any(k in lo for k in keys):
+            return lab
+    w = t.replace("—", " ").replace(":", " ").split()
+    return " ".join(w[:3]) + ("…" if len(w) > 3 else "")
+
+
+PAGE_ISSUE_LABELS = ("Recommendation suspended", "Verify page required", "Restricted", "Copyright issue")
+_LV_BAD_MON = ("", "-", "No", "Unknown", "Not eligible")
+_LV_GOOD_PST = ("Good", "OK")
+
+
+def lv_sort_rows(rows, sk, rev, colkeys):
+    """Logs Viewer sorting (Danish 17-Dec). rows = [(entry, page_stats, vals)] — vals mein No. nahi.
+    Pehla click (rev=False) / doosra click (rev=True):
+      Error: error wale upar / bina error upar      Posted: post hui upar / nahi hui upar
+      Files: kam upar / zyada upar                  Monetize: monetized upar / neeche
+      Reach, Followers, Engage: zyada upar / kam    Page Status: Good upar / kharab upar
+      Status: OK upar / fail upar                   Timestamp: purana upar / naya upar
+      No., ID: chhota upar / bada                   Text (page, IP, activity): A-Z / Z-A
+    Khaali / system lines (Auto Stop waghaira, jin ka page nahi) hamesha neeche."""
+    if sk == "no":
+        return list(reversed(rows)) if rev else list(rows)
+    try:
+        ci = list(colkeys).index(sk) - 1
+    except ValueError:
+        return rows
+    main, sys_rows = [], []
+    for r in rows:                                   # Account/Page khaali = system line (Auto Stop ...)
+        (main if str(r[2][2] if len(r[2]) > 2 else "").strip() else sys_rows).append(r)
+
+    def val(r):
+        return r[2][ci] if 0 <= ci < len(r[2]) else ""
+
+    if sk in ("reach", "fol", "eng", "files", "posted", "acc"):
+        have = [r for r in main if lv_num(val(r)) is not None]
+        none = [r for r in main if lv_num(val(r)) is None]
+        high_first = sk in ("reach", "fol", "eng", "posted")
+        have.sort(key=lambda r: lv_num(val(r)), reverse=(high_first != rev))
+        return have + none + sys_rows
+    if sk == "err":
+        def has_err(r):
+            return bool(str(val(r)).strip()) or not r[0].get("ok")
+        main.sort(key=lambda r: 1 if has_err(r) else 0, reverse=not rev)     # stable: run ki tarteeb bachi rahe
+        return main + sys_rows
+    if sk == "st":
+        main.sort(key=lambda r: 0 if r[0].get("ok") else 1, reverse=rev)
+        return main + sys_rows
+    if sk == "mon":
+        main.sort(key=lambda r: 0 if str(val(r)).strip() not in _LV_BAD_MON else 1, reverse=rev)
+        return main + sys_rows
+    if sk == "pst":
+        def rank(r):
+            x = str(val(r)).strip()
+            return 0 if x in _LV_GOOD_PST else (2 if x in ("", "Unknown") else 1)
+        if not rev:
+            main.sort(key=rank)
+        else:
+            main.sort(key=lambda r: {1: 0, 0: 1, 2: 2}[rank(r)])         # kharab (Recommendation suspended...) upar
+        return main + sys_rows
+    if sk == "t":
+        main.sort(key=lambda r: str(val(r)), reverse=rev)
+        return main + sys_rows
+    main.sort(key=lambda r: str(val(r)).lower(), reverse=rev)
+    return main + sys_rows
+
+
 def page_metric(text, labels):
     """Dashboard ke text mein label ke paas wala number (jaise 'Reach\n12.3K')."""
     import re as _re
@@ -3015,6 +3127,84 @@ def page_metric(text, labels):
                         if v is not None:
                             return v
     return None
+
+
+class RunTrack:
+    """Bob jaisa 'Running Devices' (Danish 17-Dec): har chalte browser/LD ki live Activity + [P-shuru/kul] ginti."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.reset(0)
+
+    def reset(self, total, batch=""):
+        with self.lock:
+            self.total, self.batch, self.t0 = int(total or 0), batch, time.time()
+            self.started, self.finished = 0, 0
+            self.running = {}            # key -> {"no", "name", "id", "act", "page"}
+            self.cur_page = {}           # key -> page jo abhi chal raha
+            self.seq = 0
+            self.active = total > 0
+
+    def open(self, key, name, ident=""):
+        with self.lock:
+            self.seq += 1
+            self.running[key] = {"no": self.seq, "name": name, "id": ident, "act": "Opening browser", "page": ""}
+
+    def act(self, key, text):
+        with self.lock:
+            r = self.running.get(key)
+            if r is not None and text:
+                r["act"] = str(text)[:120]
+
+    def page_start(self, key, page):
+        with self.lock:
+            if self.cur_page.get(key):
+                self.finished += 1
+            self.cur_page[key] = page
+            self.started += 1
+            r = self.running.get(key)
+            if r is not None:
+                r["page"] = page
+                r["act"] = f"Scanning for {page}"
+
+    def close(self, key):
+        with self.lock:
+            if self.cur_page.pop(key, None):
+                self.finished += 1
+            self.running.pop(key, None)
+            if not self.running and self.started >= self.total:
+                self.active = False
+
+    def snapshot(self):
+        with self.lock:
+            rows = sorted(self.running.values(), key=lambda r: r["no"])
+            return {"total": self.total, "started": self.started, "finished": self.finished,
+                    "running": [dict(r) for r in rows], "t0": self.t0, "active": self.active, "batch": self.batch}
+
+
+BROWSER_RUN = RunTrack()
+
+
+def run_counts(batch, via):
+    """Is run (batch) ke pages: kitne OK, kitne fail (Logs se)."""
+    ok = fail = 0
+    for e in post_log_load()[:3000]:
+        if e.get("batch") == batch and e.get("via") == via and str(e.get("page", "")).strip() \
+                and "post" in str(e.get("activity", "")).lower():
+            if e.get("ok"):
+                ok += 1
+            else:
+                fail += 1
+    return ok, fail
+
+
+def _act_from_log(msg):
+    """Log line '[ID] kuch kaam ...' -> chhota Activity text."""
+    t = str(msg or "")
+    if t.startswith("[") and "]" in t:
+        t = t.split("]", 1)[1]
+    t = t.strip(" :-—>")
+    return t[:90]
 
 
 CUR_BATCH = {"id": ""}
@@ -3053,7 +3243,7 @@ def post_log_add(page, ok, posted="", files="", err="", acc_id="", via="", city=
             e = {"id": f"{batch}|{acc_no}|{page}|{via}", "batch": batch, "parent": CUR_BATCH.get("parent", "") if batch == CUR_BATCH.get("id") else "",
                  "acc_id": acc_id or "", "t": now, "acc": acc_no, "page": page,
                  "ip": city or (acc_city(acc_id) if acc_id else ""), "ok": bool(ok), "posted": posted,
-                 "files": files, "err": str(err or "")[:200], "via": via, "activity": activity,
+                 "files": files, "err": str(err or "")[:600], "via": via, "activity": activity,
                  "n_ok": (prev or {}).get("n_ok", 0) + (1 if ok else 0),
                  "n_fail": (prev or {}).get("n_fail", 0) + (0 if ok else 1)}
             if prev:
@@ -3259,16 +3449,30 @@ def set_page_gap(page_name, seconds):
 
 
 # ---------- Duplicate detection (file content ka hash) ----------
+_HASH_LEGACY = {}      # naya hash -> purana hash (pehle save hui videos pehchani jayen)
+
+
 def file_hash(path):
-    """Tez hash: file size + pehle 1MB. Same file = same hash."""
+    """Video ki pehchaan us ke ANDAR ke data se — naam se nahi (Danish 17-Dec).
+    size + shuru ka 1MB + beech ka 256KB + aakhri 1MB. Same video = same hash; naam same lekin video alag =
+    alag hash (upload ho jayegi). Pehle sirf size + shuru ka 1MB tha — same intro wali alag videos duplicate lagti thin."""
     import hashlib
-    h = hashlib.md5()
     try:
         size = os.path.getsize(path)
-        h.update(str(size).encode())
+        old = hashlib.md5(); new = hashlib.md5()
+        old.update(str(size).encode()); new.update(("v2|" + str(size)).encode())
+        MB = 1024 * 1024
         with open(path, "rb") as f:
-            h.update(f.read(1024 * 1024))
-        return h.hexdigest()
+            head = f.read(MB)
+            old.update(head); new.update(head)
+            if size > 2 * MB:
+                f.seek(max(0, size // 2 - 128 * 1024)); new.update(f.read(256 * 1024))
+                f.seek(max(0, size - MB)); new.update(f.read(MB))
+            elif size > MB:
+                new.update(f.read())
+        nh = new.hexdigest()
+        _HASH_LEGACY[nh] = old.hexdigest()
+        return nh
     except Exception:
         return None
 
@@ -3278,7 +3482,8 @@ def load_uploaded():
 
 
 def is_uploaded(page_name, fhash):
-    return fhash in load_uploaded().get(page_name.strip(), [])
+    lst = load_uploaded().get(page_name.strip(), [])
+    return fhash in lst or (_HASH_LEGACY.get(fhash) in lst if fhash else False)
 
 
 def mark_uploaded(page_name, fhash):
@@ -4177,6 +4382,104 @@ class LD:
             pass
 
     @staticmethod
+    def is_running(index):
+        """LDPlayer chal raha hai? (ldconsole list2). Pata na chale to True (galat 'band' na kahein)."""
+        try:
+            inst = LD.list_instances()
+            if not inst:
+                return True
+            for it in inst:
+                if int(it.get("index", -1)) == int(index):
+                    return bool(it.get("running"))
+            return False
+        except Exception:
+            return True
+
+    @staticmethod
+    def why_closed(index):
+        """LDPlayer khud band ho jaye to andaza: RAM / disk / FB app crash / adb toota."""
+        bits = []
+        try:
+            import ctypes
+
+            class _MS(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            ms = _MS(); ms.dwLength = ctypes.sizeof(_MS)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
+                free_gb = ms.ullAvailPhys / (1024 ** 3)
+                if ms.dwMemoryLoad >= 90 or free_gb < 1.0:
+                    bits.append(f"PC RAM full {ms.dwMemoryLoad}% — free {free_gb:.1f} GB")
+        except Exception:
+            pass
+        try:
+            free_d = shutil.disk_usage(os.path.splitdrive(LD.find_console() or "C:\\")[0] + "\\").free / (1024 ** 3)
+            if free_d < 3:
+                bits.append(f"disk almost full ({free_d:.1f} GB free)")
+        except Exception:
+            pass
+        if not bits:
+            bits.append("emulator crash / adb disconnect — check LDPlayer RAM & 'Open at once'")
+        return "; ".join(bits)
+
+    @staticmethod
+    def fb_screen_issue(xml):
+        """FB screen par page ka masla? -> 'Recommendation suspended' / 'Verify page required' / 'Restricted' ..."""
+        lx = (xml or "").lower()
+        if not lx:
+            return ""
+        for keys, lab in (
+                (("not eligible to be recommended", "isn't eligible to be recommended", "recommendations are limited",
+                  "less likely to be recommended", "recommendations suspended", "recommendation suspended"),
+                 "Recommendation suspended"),
+                (("verify your page", "confirm your page", "verify that you", "confirm your identity",
+                  "verify your identity", "verify your account", "upload a photo of yourself"), "Verify page required"),
+                (("page is restricted", "has been restricted", "temporarily restricted", "restricted from",
+                  "you can't post", "you can\'t post"), "Restricted"),
+                (("copyright",), "Copyright issue") if "copyright scan" not in lx else ((), ""),
+                (("your account has been locked", "we suspended your", "account is disabled"),
+                 "Login / checkpoint")):
+            if keys and any(k in lx for k in keys):
+                return lab
+        return ""
+
+    @staticmethod
+    def fb_discard_upload_error(index, log=print):
+        """Home par 'Upload error.' patti: tap -> 'Discard' / 'Discard reel' / 'Delete' -> confirm. True = saaf ho gaya."""
+        try:
+            x = LD.ui_xml(index)
+            nl = LD._node_list(x)
+            up = [(xx, y) for t, d, xx, y, _e in nl if "upload error" in (t + " " + d).lower()]
+            if not up:
+                return False
+            LD.tap(index, up[0][0], up[0][1]); time.sleep(3)
+            for _round in range(3):
+                x = LD.ui_xml(index)
+                nl = LD._node_list(x)
+                hit = [(xx, y) for t, d, xx, y, _e in nl
+                       if (t.strip() or d.strip()).lower() in ("discard", "discard reel", "discard post", "discard draft",
+                                                               "delete", "delete draft", "remove", "cancel upload")]
+                if not hit:
+                    # kuch versions mein 3-dot / 'More' ke andar hota hai
+                    more = [(xx, y) for t, d, xx, y, _e in nl if d.strip().lower() in ("more", "more options", "options")]
+                    if more and _round == 0:
+                        LD.tap(index, more[0][0], more[0][1]); time.sleep(2)
+                        continue
+                    break
+                LD.tap(index, hit[0][0], hit[0][1]); time.sleep(2)
+                if "upload error" not in LD.ui_xml(index).lower():
+                    log("  upload error discarded")
+                    return True
+            LD.save_dump(index, "upload_error_discard")
+            return "upload error" not in LD.ui_xml(index).lower()
+        except Exception as e:
+            log(f"  discard error: {e}")
+            return False
+
+    @staticmethod
     def fb_on_page(index, page_name, log=print):
         """Pakka check: apni profile kholo (jo bhi abhi active hai) aur dekho upar page ka naam hai ya nahi."""
         pn = (page_name or "").strip().lower()
@@ -4356,11 +4659,27 @@ class LD:
             sh = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"]
             if not sh:
                 return False, "'Share now' button not found after caption"
+            # 'Share now' neela (enabled) hone tak intezaar — FB video process karte waqt kuch der band rakhta hai
+            act("Check share button")
+            en_end = time.time() + 60
+            while sh and not sh[0][2] and time.time() < en_end and not stop():
+                time.sleep(3)
+                x = LD.ui_xml(index)
+                sh = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"] or sh
+            iss = LD.fb_screen_issue(x)
+            if iss:
+                return False, f"{iss} — Share screen par FB ka paigham (nothing posted)"
             act("Share reel")
-            LD.tap(index, sh[0][0], sh[0][1])
-            left = wait_for(lambda x_: "Reel Settings" not in x_, 15)
+            left = ""
+            for _try in range(2):                          # na chale to ek baar dobara tap
+                LD.tap(index, sh[0][0], sh[0][1])
+                left = wait_for(lambda x_: "Reel Settings" not in x_, 15)
+                if left:
+                    break
             if not left:
-                return False, "'Share now' did not work (button disabled?) — stopped, nothing posted"
+                iss = LD.fb_screen_issue(LD.ui_xml(index))
+                return False, (f"{iss} — 'Share now' nahi chala" if iss else
+                               "'Share now' did not work (button disabled?) — stopped, nothing posted")
             act("Uploading reel")
             # Bob: upload ke dauran page ki profile kholta hai, phir home — is se FB upload/scan aage badhta hai
             time.sleep(5)
@@ -4368,14 +4687,33 @@ class LD:
             LD.back(index); time.sleep(3)
             seen_up, end = False, time.time() + 600
             last_kick = time.time()
+            n_empty = 0
             while time.time() < end and not stop():
                 time.sleep(4)
-                lx = LD.ui_xml(index).lower()
+                raw = LD.ui_xml(index)
+                lx = raw.lower()
+                if not raw.strip():
+                    n_empty += 1
+                    if n_empty >= 4 and not LD.is_running(index):      # LDPlayer khud band ho gaya
+                        return False, "LDPlayer closed by itself during upload (" + LD.why_closed(index) + ")"
+                    continue
+                n_empty = 0
                 if "reel is published" in lx or "reel is uploaded" in lx or "your reel is live" in lx:
                     return True, "published"
+                if "upload error" in lx:
+                    # Danish 17-Dec: 'Upload error' patti -> us par tap -> Discard (atki post saaf), phir agla page
+                    act("Upload error — discard")
+                    ok_d = LD.fb_discard_upload_error(index, log)
+                    return False, "Upload error — " + ("discarded" if ok_d else "could not discard (screen saved)")
                 if "couldn't upload" in lx or "upload failed" in lx or "couldn't post" in lx:
                     return False, "Facebook upload failed"
+                iss = "" if seen_up else LD.fb_screen_issue(raw)
+                if iss:
+                    LD.save_dump(index, "page_issue")
+                    return False, f"{iss} — upload ke dauran FB ka paigham"
                 if "uploading reel" in lx or "copyright scan" in lx or "keep facebook open" in lx or "finishing reel" in lx:
+                    if "copyright scan" in lx:
+                        act("Copyright scan")
                     seen_up = True
                     if time.time() - last_kick > 90:          # atka lage to Bob ki tarah profile -> home
                         LD.open_url(index, "fb://profile"); time.sleep(12); LD.back(index); time.sleep(3)
@@ -4384,7 +4722,13 @@ class LD:
                     return True, "uploaded (upload bar finished)"
             if stop():
                 return False, "stopped"
-            return (True, "sent (no confirm message seen)") if seen_up else (False, "Upload did not start")
+            if seen_up:
+                return True, "sent (no confirm message seen)"
+            if not LD.is_running(index):
+                return False, "LDPlayer closed by itself (" + LD.why_closed(index) + ")"
+            iss = LD.fb_screen_issue(LD.ui_xml(index))
+            return False, (f"{iss} — upload shuru nahi hua" if iss else
+                           "Upload did not start — FB ne upload bar nahi dikhaya (screen saved in ld_dumps)")
         except Exception as e:
             return False, f"reel error: {e}"
         finally:
@@ -4856,6 +5200,7 @@ class LDRunner:
         self.stop = threading.Event()
         self.running = {}            # idx -> activity text
         self.started = None
+        self.p_total, self.p_started = 0, 0      # Bob jaisa [P-shuru/kul]
 
     def is_stopped(self):
         return self.stop.is_set() or getattr(self.app, "stop_flag", threading.Event()).is_set()
@@ -4871,8 +5216,11 @@ class LDRunner:
         """jobs: list of (idx, [tasks]) — task = ("post", page) / ("active", None)"""
         cfg = ld_cfg()
         self.started = time.time()
+        self.p_total = sum(1 for _i, ts in jobs for k_, _o in ts if k_ == "post")
+        self.p_started = 0
         ld_new_batch()
-        limit = max(1, int(cfg.get("running", 8)))
+        # Dashboard 'Open at once' (settings mein save hota hai — thread se Tk var nahi padhte)
+        limit = max(1, int(load_settings().get("open_at_once") or cfg.get("running", 8) or 1))
         pending = list(jobs)
         threads = []
         self.log(T(f"=== LDPlayer START: {len(jobs)} LD, {limit} at once ===", f"=== LDPlayer START: {len(jobs)} LD, {limit} ek saath ==="))
@@ -4973,7 +5321,11 @@ class LDRunner:
                 LD.adb(idx, "shell pm trim-caches 999G", timeout=60)
         except Exception as e:
             self.log(f"{tag} error: {e}")
-            ld_report_add({"ld": idx, "account": nm, "activity": "Error", "status": "-", "error": str(e)[:150]})
+            why = str(e)[:300]
+            if not LD.is_running(idx):                       # LDPlayer khud band ho gaya? wajah likho (Danish 17-Dec)
+                why = "LDPlayer closed by itself (" + LD.why_closed(idx) + ") — " + why
+                self.log(f"{tag} ⚠ {why}")
+            ld_report_add({"ld": idx, "account": nm, "activity": "Error", "status": "-", "error": why})
         finally:
             self.running.pop(idx, None)
             try:
@@ -4985,6 +5337,8 @@ class LDRunner:
 
     def _post_page(self, idx, page, tag, iploc):
         pname = page.get("name", "")
+        self.p_started += 1
+        self.set_act(idx, f"Scanning for {pname}")
         folder = page.get("reel_dir", "")
         files = _ld_video_files(folder)
         want = max(1, int(page.get("post_num", 1)))
@@ -4992,7 +5346,7 @@ class LDRunner:
         if not files:
             self.log(f"{tag} {pname}: " + T(f"no files in {folder}", f"{folder} mein files nahi"))
             ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "-",
-                           "error": f"No files: {folder}", "posted": f"0|{want}"})
+                           "error": f"No post file: {folder}", "posted": f"0|{want}"})
             return
         todo = []
         for f in files:
@@ -5004,7 +5358,7 @@ class LDRunner:
                 break
         if not todo:
             ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "-",
-                           "error": "Duplicate reel video (all files already posted)", "posted": f"0|{want}",
+                           "error": f"Duplicate video — all {len(files)} file(s) already posted", "posted": f"0|{want}",
                            "files": len(files)})
             return
         err = ""
@@ -5021,6 +5375,10 @@ class LDRunner:
             if not ok:
                 err = msg
                 add_page_history(pname, f, "fail", msg)
+                # page ka masla (Recommendation suspended / Verify page ...) -> Page Status mein bhi (Danish 17-Dec)
+                _lab = lv_short_err(msg)
+                if _lab in PAGE_ISSUE_LABELS:
+                    page_stats_set(pname, status=_lab)
                 break        # Danish: koi kadam atke to page wahin ruk jaye — agli video try nahi
             if ok:
                 done += 1
@@ -10540,9 +10898,13 @@ class AccountPanel:
         self._runrow = ttk.Frame(wrap); self._runrow.pack(fill="x", padx=6, pady=(4, 0))
 
         head = ttk.Frame(wrap); head.pack(fill="x", padx=6, pady=4)
+        self.head = head
         _bf = ("Segoe UI", 11)      # Total/All/None (Danish)
         if detail:
             # IDs <-> Pages swap (Danish): ⚑ Pages ab UPAR wali line par (jahan pehle IDs count tha), Save dayein
+            tk.Button(head, text="👤 " + T("IDs", "IDs"), command=self.app._account_manager, bg="#18a058",
+                      fg="white", activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 9, "bold"),
+                      padx=10, pady=2, cursor="hand2").pack(side="left", padx=(0, 4))
             tk.Button(head, text="⚑ " + T("Pages", "Pages"), command=self.app._page_manager, bg="#d41a1a",
                       fg="white", activebackground="#ef3030", relief="flat", font=("Segoe UI", 9, "bold"),
                       padx=10, pady=2, cursor="hand2").pack(side="left", padx=(0, 6))
@@ -10600,10 +10962,7 @@ class AccountPanel:
             em.add_command(label="Export TXT  (email|pass|2fa|uid|name)", command=lambda: self.app._export_accounts("txt"))
             em.add_command(label="Export UID", command=lambda: self.app._export_accounts("uid"))
             mb["menu"] = em; mb.pack(side="right", padx=2)
-            # Account Manager Export ke baayein
-            tk.Button(head2, text="👤⟳", command=self.app._account_manager, bg="#18a058", fg="white",
-                      activebackground="#1fbf6a", relief="flat", font=("Segoe UI", 10, "bold"), padx=6,
-                      cursor="hand2").pack(side="right", padx=4)
+            # Account Manager (IDs) ab upar laal 'Pages' ke saath hai (Danish 17-Dec)
         if on_start:
             rr = self._runrow
             tk.Button(rr, text="▶ " + start_label, command=self._start, bg="#1667d9", fg="white",
@@ -10795,8 +11154,8 @@ class AccountPanel:
         F = ("Segoe UI", 11)
 
         def mk(parent=None):
-            return tk.Menu(parent or self.tree, tearoff=0, font=F, bg="#ffffff", fg="#111111",
-                           activebackground="#2d7de0", activeforeground="white")
+            return tk.Menu(parent or self.tree, tearoff=0, font=F, bg=MENU_STYLE["bg"], fg=MENU_STYLE["fg"],
+                           activebackground=MENU_STYLE["activebackground"], activeforeground=MENU_STYLE["activeforeground"])
         m = mk()
 
         def targets():
@@ -12179,6 +12538,27 @@ def ui_px(root):
     return ui_zoom() * d
 
 
+# Right-click menu ka rang — Bob Prime jaisa (Danish 17-Dec): halka safed-grey, kaali likhai, halki neeli patti
+MENU_STYLE = {"bg": "#f0f0f0", "fg": "#000000", "activebackground": "#cce4f7", "activeforeground": "#000000",
+              "disabledforeground": "#8a8a8a", "selectcolor": "#000000", "relief": "flat", "bd": 1,
+              "activeborderwidth": 0}
+
+
+def menu_options(root):
+    """Saare tk.Menu par MENU_STYLE (option database — baad mein bane har menu par lagta hai)."""
+    for k, v_ in (("*Menu.background", MENU_STYLE["bg"]), ("*Menu.foreground", MENU_STYLE["fg"]),
+                  ("*Menu.activeBackground", MENU_STYLE["activebackground"]),
+                  ("*Menu.activeForeground", MENU_STYLE["activeforeground"]),
+                  ("*Menu.disabledForeground", MENU_STYLE["disabledforeground"]),
+                  ("*Menu.selectColor", MENU_STYLE["selectcolor"]),
+                  ("*Menu.font", "{Segoe UI} 10"), ("*Menu.relief", "flat"), ("*Menu.borderWidth", "1"),
+                  ("*Menu.activeBorderWidth", "0")):
+        try:
+            root.option_add(k, v_, "interactive")
+        except Exception:
+            pass
+
+
 def apply_dark_theme(root, style):
     P = PAL
     try:
@@ -12199,11 +12579,11 @@ def apply_dark_theme(root, style):
                  "*Spinbox.buttonBackground": P["panel2"], "*Entry.background": P["field"],
                  "*Entry.foreground": P["text"], "*TCombobox*Listbox.background": P["field"],
                  "*TCombobox*Listbox.foreground": P["text"], "*TCombobox*Listbox.font": F,
-                 "*Menu.background": P["panel"], "*Menu.foreground": P["text"],
                  "*Button.background": P["panel2"], "*Button.foreground": P["text"],
                  "*Label.background": P["bg"], "*Label.foreground": P["text"],
                  "*Checkbutton.background": P["bg"], "*Radiobutton.background": P["bg"]}.items():
         root.option_add(k, v)
+    menu_options(root)
     style.configure(".", background=P["bg"], foreground=P["text"], fieldbackground=P["field"],
                     bordercolor=P["border"], lightcolor=P["panel"], darkcolor=P["bg"],
                     troughcolor=P["panel"], focuscolor=P["accent"], font=F,
@@ -13032,8 +13412,9 @@ class ProUIMixin:
                 except Exception:
                     pass
         tv = LVTable(parent, cols, on_check=_chk,
-                     on_double=lambda row, *a: self._page_detail(row[1][3]) if len(row[1]) > 3 else None,
-                     font_size=12, on_sort=lambda k: (v.__setitem__("sort", k), self._logs_refresh()),
+                     on_double=lambda row, col=None, ev=None: self._lv_double(v, row, col, ev),
+                     font_size=12, on_sort=lambda k: (v.__setitem__("sort", k), v.__setitem__("sort_rev", tv.sort_rev),
+                                                  self._logs_refresh()),
                      on_menu=lambda row, e: self._lv_menu(v, row, e))
         tv.checked = self._lv_checked
         tv.pack(fill="both", expand=True)
@@ -13043,6 +13424,46 @@ class ProUIMixin:
         if not popup:
             self.lg_posts = tv
         return v
+
+    def _lv_double(self, v, row, col, ev=None):
+        """Double-click: Error (ya koi bhi kata hua khaana) -> poora likha (Bob jaisa). Page naam -> Page details."""
+        e = {self._lv_key(x): x for x in post_log_load()}.get(row[0])
+        if col == "page" and len(row[1]) > 3:
+            return self._page_detail(row[1][3])
+        if not e:
+            return
+        ci = [c for c, _t, _w in self._LV_COLS].index(col) if col in [c for c, _t, _w in self._LV_COLS] else -1
+        full = e.get("err", "") if col == "err" else (str(row[1][ci]) if ci >= 0 else "")
+        if not full:
+            return
+        win = v.get("win") or self
+        pop = tk.Toplevel(win)
+        pop.title(T("Full text", "Poora likha"))
+        pop.configure(bg="#2b2f3b")
+        pop.transient(win)
+        try:
+            x, y = (ev.x_root - 40, ev.y_root - 20) if ev else (win.winfo_pointerx(), win.winfo_pointery())
+            pop.geometry(f"+{max(0, x)}+{max(0, y)}")
+        except Exception:
+            pass
+        head = f"{e.get('page', '')}  ·  {e.get('t', '')}  ·  {e.get('activity', '')}"
+        tk.Label(pop, text=head, bg="#2b2f3b", fg="#ffd34d", font=("Segoe UI", 10, "bold"), anchor="w"
+                 ).pack(fill="x", padx=10, pady=(8, 2))
+        txt = tk.Text(pop, width=70, height=min(10, 2 + len(full) // 70), wrap="word", font=("Segoe UI", 11),
+                      bg="#ffffff", fg="#111111", relief="flat", padx=8, pady=6)
+        txt.insert("1.0", full)
+        txt.config(state="disabled")          # sirf parhne ke liye — copy ho sakta hai, badalta nahi
+        txt.pack(fill="both", expand=True, padx=10, pady=4)
+        bar = tk.Frame(pop, bg="#2b2f3b"); bar.pack(fill="x", padx=10, pady=(2, 8))
+
+        def _copy():
+            pop.clipboard_clear(); pop.clipboard_append(full)
+        tk.Button(bar, text=T("Copy", "Copy"), command=_copy, bg="#2d7de0", fg="white", relief="flat",
+                  font=("Segoe UI", 10, "bold"), padx=10, cursor="hand2").pack(side="left")
+        tk.Button(bar, text=T("Close", "Band"), command=pop.destroy, bg="#3a4258", fg="white", relief="flat",
+                  font=("Segoe UI", 10, "bold"), padx=10, cursor="hand2").pack(side="right")
+        pop.bind("<Escape>", lambda _e: pop.destroy())
+        pop.focus_set()
 
     def _lv_fit(self, tv, shown):
         """Har column ki chaurai us ke text ke mutabiq (Bob jaisa — kuch kata hua na ho)."""
@@ -13112,7 +13533,9 @@ class ProUIMixin:
             wr = csv.writer(fh)
             wr.writerow([t for _, t, _ in self._LV_COLS])
             for i, (_e, vals) in enumerate(rows, 1):
-                wr.writerow([i] + list(vals))
+                vals = list(vals)
+                vals[6] = _e.get("err", "") or vals[6]          # export mein poora error
+                wr.writerow([i] + vals)
         self.log_q.put(T(f"[Logs] Exported {len(rows)} rows → {path}", f"[Logs] {len(rows)} lines export → {path}"))
         try:
             os.startfile(os.path.dirname(path))
@@ -13181,7 +13604,7 @@ class ProUIMixin:
             x = ps.get(k, "")
             return f"{int(x):,}" if str(x).isdigit() else (x if x not in (None,) else "")
         return [e.get("acc", ""), e.get("t", ""), e.get("page", ""), e.get("ip", ""), act,
-                "OK" if e.get("ok") else "FAIL", e.get("err", ""), e.get("posted", ""), e.get("files", ""),
+                "OK" if e.get("ok") else "FAIL", lv_short_err(e.get("err", "")), e.get("posted", ""), e.get("files", ""),
                 ps.get("monetization", ""), f("reach"), f("followers"), f("engage"), ps.get("status", "")]
 
     def _lv_entry_acc(self, e):
@@ -13200,7 +13623,7 @@ class ProUIMixin:
             return
         tv = v["tv"]
         F = ("Segoe UI", 11)
-        m = tk.Menu(tv, tearoff=0, font=F, bg="#ffffff", fg="#111111", activebackground="#2d7de0", activeforeground="white")
+        m = tk.Menu(tv, tearoff=0, font=F, bg=MENU_STYLE["bg"], fg=MENU_STYLE["fg"], activebackground=MENU_STYLE["activebackground"], activeforeground=MENU_STYLE["activeforeground"])
 
         def sel(on):
             (self._lv_checked.add if on else self._lv_checked.discard)(row[0]); self._logs_refresh()
@@ -13300,7 +13723,7 @@ class ProUIMixin:
                     continue
                 ps = stats.get(e.get("page", ""), {})
                 vals = self._lv_vals(e, ps)
-                if q and q not in " ".join(str(x) for x in vals).lower():
+                if q and q not in (" ".join(str(x) for x in vals) + " " + str(e.get("err", ""))).lower():
                     continue
                 rows.append((e, ps, vals))
             rows.sort(key=lambda r: r[0].get("start") or r[0].get("t", ""))   # run ki tarteeb, pehla page upar
@@ -13308,26 +13731,7 @@ class ProUIMixin:
                 rows.sort(key=lambda r: r[0].get("t", ""), reverse=True)
             sk = v.get("sort")
             if sk:
-                ci = [c for c, _t, _w in self._LV_COLS].index(sk) - 1      # vals mein index (No. nahi)
-
-                def num(x):
-                    try:
-                        return float(str(x).split("|")[0].replace(",", "") or 0)
-                    except Exception:
-                        return -1
-                bad = ("", "No", "Unknown", "Not eligible")
-                if sk in ("reach", "fol", "eng", "files", "posted"):
-                    rows.sort(key=lambda r: num(r[2][ci]), reverse=True)
-                elif sk == "err":
-                    rows.sort(key=lambda r: 0 if (r[2][ci] or not r[0].get("ok")) else 1)
-                elif sk == "mon":
-                    rows.sort(key=lambda r: 0 if str(r[2][ci]) not in bad else 1)
-                elif sk == "st":
-                    rows.sort(key=lambda r: 0 if r[0].get("ok") else 1)
-                elif sk == "pst":
-                    rows.sort(key=lambda r: 0 if str(r[2][ci]) not in ("", "Good", "Unknown", "OK") else 1)
-                elif sk != "no":
-                    rows.sort(key=lambda r: str(r[2][ci]).lower())
+                rows = lv_sort_rows(rows, sk, bool(v.get("sort_rev")), [c for c, _t, _w in self._LV_COLS])
             # Run again wale (child) runs — alag patti ke neeche
             kids = []
             if b != "__all__" and not sk:
@@ -13344,10 +13748,11 @@ class ProUIMixin:
                 pst = str(ps.get("status") or "")
                 bad_st = pst and pst not in ("Good", "Unknown", "OK")
                 tag = "ok"
-                if not e.get("ok"):
-                    tag = "fail"
-                elif ps.get("monetization") and ps.get("monetization") not in ("No", "Unknown", "Not eligible"):
+                # Bob jaisa: monetized page hamesha hari patti (fail ho tab bhi) — Danish 17-Dec
+                if ps.get("monetization") and ps.get("monetization") not in ("No", "Unknown", "Not eligible", "-"):
                     tag = "mon"
+                elif not e.get("ok"):
+                    tag = "fail"
                 cellfg = {13: "#ffb020"} if bad_st and tag != "fail" else ({13: "#ffe0a0"} if bad_st else {})
                 if pst == "Good":
                     cellfg = {13: "#7dff9a"} if tag == "ok" else {}
@@ -13413,43 +13818,85 @@ class ProUIMixin:
         return rows
 
     def _page_manager(self):
-        w = tk.Toplevel(self); w.title("Page Manager"); w.configure(bg=PAL["bg"]); w.transient(self)
+        """Page Manager — bilkul Bob Prime jaisa (Danish 17-Dec): Pages | Set Info tabs, hari = monetized,
+        peeli = masla ('⚠ Has issues' / asal masla), neeche Total | Selected | Issues | Monetize."""
+        BG, HEAD = "#262a36", "#0d2a4f"
+        w = tk.Toplevel(self); w.title("Page Manager"); w.configure(bg=BG); w.transient(self)
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        ww, wh = min(1500, int(sw * 0.85)), min(800, int(sh * 0.85))
+        ww, wh = min(1500, int(sw * 0.85)), min(820, int(sh * 0.85))
         w.geometry(f"{ww}x{wh}+{max(0, (sw - ww) // 2)}+{max(0, (sh - wh) // 4)}")
-        hdr = tk.Frame(w, bg="#0d2a4f"); hdr.pack(fill="x")
-        tk.Label(hdr, text="  Page Manager", bg="#0d2a4f", fg="#ffd34d", font=("Segoe UI", 16, "bold")).pack(side="left", pady=8)
-        tb = ttk.Frame(w); tb.pack(fill="x", padx=8, pady=6)
-        sort_v = tk.StringVar(value="Sort by ID"); grp_v = tk.StringVar(value="All Groups"); q_v = tk.StringVar()
-        ttk.Combobox(tb, textvariable=sort_v, state="readonly", width=16,
-                     values=["Sort by ID", "Sort by Name", "Sort by Followers", "Sort by Reach", "Sort by Posts"]).pack(side="left")
+        hdr = tk.Frame(w, bg=HEAD); hdr.pack(fill="x")
+        tk.Label(hdr, text="  ⚑  Page Manager", bg=HEAD, fg="#ffd34d", font=("Segoe UI", 16, "bold")).pack(side="left", pady=8)
+        tb = tk.Frame(w, bg=BG); tb.pack(fill="x", padx=4, pady=(4, 2))
+        st_ = {"tab": "pages", "rows": [], "keymap": {}}
+        tabbtn = {}
+
+        def set_tab(k):
+            st_["tab"] = k
+            for kk, b in tabbtn.items():
+                b.config(bg="#1667d9" if kk == k else BG)
+            draw()
+        for k_, lab_ in (("pages", "▶  Pages"), ("info", "⚙  Set Info")):
+            b = tk.Button(tb, text=lab_, command=lambda k=k_: set_tab(k), bg=BG, fg="white", relief="flat",
+                          activebackground="#1f5fb0", activeforeground="white", font=("Segoe UI", 12, "bold"),
+                          padx=18, pady=6, cursor="hand2")
+            b.pack(side="left")
+            tabbtn[k_] = b
+        q_v = tk.StringVar(); grp_v = tk.StringVar(value="All Groups"); sort_v = tk.StringVar(value="Sort by LD")
+        view_v = tk.StringVar(value="Basic")
+        ent = tk.Entry(tb, textvariable=q_v, width=22, font=("Segoe UI", 12), bg="#e9edf5", fg="#111", relief="flat")
+        ent.pack(side="right", padx=(4, 8), ipady=4)
+        tk.Button(tb, text="⟳", command=lambda: refresh_api(), bg="#1667d9", fg="white", relief="flat",
+                  font=("Segoe UI", 12, "bold"), padx=8, cursor="hand2").pack(side="right", padx=4)
         groups = sorted({a.get("group", "") for a in load_accounts() if a.get("group")})
-        ttk.Combobox(tb, textvariable=grp_v, state="readonly", width=16, values=["All Groups"] + groups).pack(side="left", padx=6)
-        ttk.Entry(tb, textvariable=q_v, width=24).pack(side="left", padx=6)
-        ttk.Label(tb, text="← search").pack(side="left")
-        cols = (("no", "ID", 4), ("name", "Page Name", 16), ("pid", "Page ID", 11), ("fol", "Followers", 6),
-                ("mon", "Monetization", 10), ("reach", "Reach", 6), ("st", "Status", 13), ("upd", "Last Update", 9),
-                ("grp", "Group", 8), ("posts", "Posts", 5))
-        tf = ttk.Frame(w); tf.pack(fill="both", expand=True, padx=8, pady=4)
-        tv = ttk.Treeview(tf, columns=[c for c, _, _ in cols], show="headings", selectmode="extended")
-        for c, t, wd in cols:
-            tv.heading(c, text=t)
-            tv.column(c, width=wd * 12, minwidth=36, anchor=("center" if c in ("no", "fol", "reach", "posts", "upd") else "w"),
-                      stretch=False)
-        fit_tree_columns(tv, {c: wd for c, _, wd in cols},
-                         {"no": 3, "name": 18, "pid": 15, "fol": 5, "mon": 10, "reach": 5, "st": 12, "upd": 10,
-                          "grp": 6, "posts": 4})
-        ys = ttk.Scrollbar(tf, orient="vertical", command=tv.yview); tv.configure(yscrollcommand=ys.set)
-        tv.pack(side="left", fill="both", expand=True); ys.pack(side="right", fill="y")
-        tv.tag_configure("mon", background="#0f7a3a", foreground="white")
-        tv.tag_configure("issue", background="#7a6a00", foreground="white")
-        info = ttk.Label(w, text="", style="Muted.TLabel"); info.pack(anchor="w", padx=10)
+        for var, vals, wd in ((grp_v, ["All Groups"] + groups, 16),
+                              (sort_v, ["Sort by LD", "Sort by Name", "Sort by Followers", "Sort by Reach",
+                                        "Sort by Monetize", "Sort by Status"], 14),
+                              (view_v, ["Basic", "Monetized", "Has issues"], 12)):
+            cb = ttk.Combobox(tb, textvariable=var, values=vals, width=wd, state="readonly", font=("Segoe UI", 11))
+            cb.pack(side="right", padx=4); _no_wheel(cb)
+        holder = tk.Frame(w, bg=BG); holder.pack(fill="both", expand=True, padx=4, pady=2)
+        COLS = {"pages": [("no", "No."), ("ld", "LD"), ("name", "Page Name"), ("pid", "ID"), ("fol", "Followers"),
+                          ("mon", "Monetization"), ("reach", "Reach"), ("st", "Status"), ("upd", "Last Update"),
+                          ("grp", "Group")],
+                "info": [("no", "No."), ("ld", "LD"), ("name", "Page Name"), ("pid", "ID"), ("pic", "Profile Picture"),
+                         ("cover", "Cover Photo"), ("bio", "Bio"), ("email", "Email"), ("city", "Address (City)")]}
+        tbls = {}
+        for k_, cols in COLS.items():
+            t_ = LVTable(holder, cols, checkbox=True, select=True, font_size=12, row_scale=2.0,
+                         widths={"no": 60, "ld": 50}, fixed=("no", "ld"),
+                         on_check=lambda sel: foot(), on_select=lambda sel: foot(),
+                         on_menu=lambda row, e: menu(row, e), on_double=lambda row, col=None, e=None: dbl(row, col, e))
+            tbls[k_] = t_
+        foot_f = tk.Frame(w, bg="#1e2229"); foot_f.pack(fill="x")
+        fl = {}
+        for k_, lab_, col_ in (("tot", "Total:", "#e9edf5"), ("sel", "Selected:", "#4fc3f7"),
+                               ("iss", "Issues:", "#ff4d4d"), ("mon", "Monetize:", "#3ddc84")):
+            tk.Label(foot_f, text=lab_, bg="#1e2229", fg="#e9edf5", font=("Segoe UI", 12)).pack(side="left", padx=(16, 4), pady=6)
+            fl[k_] = tk.Label(foot_f, text="0", bg="#1e2229", fg=col_, font=("Segoe UI", 12, "bold"))
+            fl[k_].pack(side="left", padx=(0, 26))
+            if k_ in ("iss", "mon"):
+                fl[k_ + "_lab"] = None
+        info_d = lambda: load_settings().get("page_info", {}) or {}
+
+        def is_mon(st):
+            m = str(st.get("monetization") or "").strip()
+            return bool(m) and m not in ("No", "Unknown", "Not eligible", "-")
+
+        def is_issue(st):
+            x = str(st.get("status") or "").strip()
+            return bool(x) and x not in ("Good", "Unknown", "OK")
 
         def num(v):
-            try:
-                return float(v)
-            except Exception:
-                return -1
+            n = lv_num(v)
+            return -1 if n is None else n
+
+        def cur():
+            return tbls[st_["tab"]]
+
+        def foot():
+            t_ = cur()
+            fl["sel"].config(text=str(len(set(t_.checked) | set(t_.selected))))
 
         def draw(*_):
             rows = self._pm_rows()
@@ -13458,6 +13905,10 @@ class ProUIMixin:
             q = q_v.get().strip().lower()
             if q:
                 rows = [r for r in rows if q in (r["name"] + " " + str(r["pid"])).lower()]
+            if view_v.get() == "Monetized":
+                rows = [r for r in rows if is_mon(r["st"])]
+            elif view_v.get() == "Has issues":
+                rows = [r for r in rows if is_issue(r["st"])]
             sk = sort_v.get()
             if sk == "Sort by Name":
                 rows.sort(key=lambda r: r["name"].lower())
@@ -13465,35 +13916,167 @@ class ProUIMixin:
                 rows.sort(key=lambda r: -num(r["st"].get("followers")))
             elif sk == "Sort by Reach":
                 rows.sort(key=lambda r: -num(r["st"].get("reach")))
-            elif sk == "Sort by Posts":
-                rows.sort(key=lambda r: -num(r["st"].get("posts")))
+            elif sk == "Sort by Monetize":
+                rows.sort(key=lambda r: 0 if is_mon(r["st"]) else 1)
+            elif sk == "Sort by Status":
+                rows.sort(key=lambda r: 0 if is_issue(r["st"]) else 1)
             else:
                 rows.sort(key=lambda r: (r["no"] if isinstance(r["no"], int) else 10 ** 6, r["name"].lower()))
-            tv.delete(*tv.get_children())
-            for k, r in enumerate(rows):
+            inf = info_d()
+            out, keymap = [], {}
+            for n, r in enumerate(rows, 1):
                 st = r["st"]
-                tag = ("issue",) if st.get("status") not in (None, "", "Good", "Unknown") else (("mon",) if st.get("monetization") else ())
-                tv.insert("", "end", iid=f"r{k}", tags=tag, values=(
-                    r["no"], r["name"], r["pid"],
-                    short_num(st["followers"]) if st.get("followers") not in (None, "") else "",
-                    st.get("monetization", ""),
-                    f"{int(st['reach']):,}" if str(st.get("reach", "")).isdigit() else st.get("reach", ""),
-                    st.get("status", ""), st.get("updated", ""), r["group"],
-                    st.get("posts", "") if st.get("posts") is not None else ""))
-            tv._rows = rows
-            info.config(text=T(f"{len(rows)} page(s).  Followers / Reach / Posts come from the API.  "
-                               f"Monetization + Status: tick IDs and press 'Check status (browser)'.",
-                               f"{len(rows)} page.  Followers / Reach / Posts API se.  "
-                               f"Monetization + Status: 'Check status (browser)' dabayein."))
-        for v in (sort_v, grp_v, q_v):
-            v.trace_add("write", draw)
+                key = f"p{n}|{r['name']}"
+                keymap[key] = r
+                if st_["tab"] == "pages":
+                    stat = str(st.get("status") or "")
+                    if is_issue(st):
+                        stat = "⚠ " + (stat if stat in PAGE_ISSUE_LABELS else "Has issues")
+                    fol = st.get("followers")
+                    rch = st.get("reach")
+                    vals = [n, r["no"], r["name"], r["pid"],
+                            short_num(fol) if fol not in (None, "") else "",
+                            st.get("monetization", "") or "",
+                            (f"{int(rch):,}" if str(rch).isdigit() and int(rch) < 1_000_000 else short_num(rch))
+                            if rch not in (None, "") else "",
+                            stat, st.get("updated", "") or "", r["group"]]
+                    tag = "issue" if is_issue(st) else ("mon" if is_mon(st) else "ok")
+                else:
+                    pi = inf.get(r["name"], {})
+                    vals = [n, r["no"], r["name"], r["pid"], os.path.basename(pi.get("pic", "")),
+                            os.path.basename(pi.get("cover", "")), pi.get("bio", ""), pi.get("email", ""), pi.get("city", "")]
+                    tag = "ok"
+                out.append((key, vals, tag))
+            st_.update(rows=rows, keymap=keymap)
+            for k_, t_ in tbls.items():
+                if k_ == st_["tab"]:
+                    t_.pack(fill="both", expand=True)
+                else:
+                    t_.pack_forget()
+            cur().set_rows(out)
+            fl["tot"].config(text=str(len(rows)))
+            fl["iss"].config(text=str(sum(1 for r in rows if is_issue(r["st"]))))
+            fl["mon"].config(text=str(sum(1 for r in rows if is_mon(r["st"]))))
+            foot()
+        for v_ in (q_v, grp_v, sort_v, view_v):
+            v_.trace_add("write", draw)
+
+        def picked(row=None):
+            t_ = cur()
+            keys = set(t_.checked) | set(t_.selected)
+            if row is not None and row[0] not in keys:
+                keys = {row[0]}
+            return [st_["keymap"][k] for k in keys if k in st_["keymap"]]
+
+        def tick(keys, on):
+            t_ = cur()
+            for k in keys:
+                (t_.checked.add if on else t_.checked.discard)(k)
+            t_._draw(); foot()
+
+        def open_page(r):
+            a = get_account(r.get("acc_id")) if r.get("acc_id") else None
+            url = None
+            if a:
+                url = next((p.get("url") for p in (a.get("pages") or []) if p.get("name") == r["name"] and p.get("url")), None)
+            if not url and r.get("pid"):
+                url = f"https://www.facebook.com/profile.php?id={r['pid']}"
+            if a:
+                self._open_browser_for(a, url=url)
+            elif url:
+                import webbrowser
+                webbrowser.open(url)
+
+        def copy(txt):
+            w.clipboard_clear(); w.clipboard_append(txt)
+
+        def export(rows_):
+            cols = [t for _, t in COLS[st_["tab"]]]
+            self._export_csv(cols, [vals for key, vals, _tg in cur().rows if st_["keymap"].get(key) in rows_],
+                             "Page_Manager")
+
+        def remove(rows_, what):
+            if not rows_:
+                return
+            if what == "status":
+                for r in rows_:
+                    page_stats_set(r["name"], status="Good")
+                    d = page_stats_load(); d.get(r["name"], {}).pop("status", None)
+                    with _PSTAT_LOCK:
+                        json.dump(d, open(_pstat_path(), "w", encoding="utf-8"))
+            elif what == "mon":
+                d = page_stats_load()
+                for r in rows_:
+                    d.get(r["name"], {}).pop("monetization", None)
+                with _PSTAT_LOCK:
+                    json.dump(d, open(_pstat_path(), "w", encoding="utf-8"))
+            draw()
+
+        def menu(row, e):
+            t_ = cur()
+            if row[0] not in t_.selected and row[0] not in t_.checked:
+                t_._sel_set([row[0]])
+            rs = picked(row)
+            m = tk.Menu(w, tearoff=0, **{k: MENU_STYLE[k] for k in ("bg", "fg", "activebackground", "activeforeground")})
+            m.add_command(label="✔  Select", command=lambda: tick([row[0]] + [k for k in t_.selected], True))
+            m.add_command(label="☐  Unselect", command=lambda: tick([row[0]] + [k for k in t_.selected], False))
+            ms = tk.Menu(m, tearoff=0)
+            ms.add_command(label=T("All", "Sab"), command=lambda: tick([k for k, _v, _t in t_.rows], True))
+            ms.add_command(label=T("Monetized", "Monetized"),
+                           command=lambda: tick([k for k, _v, _t in t_.rows if is_mon(st_["keymap"][k]["st"])], True))
+            ms.add_command(label=T("Has issues", "Has issues"),
+                           command=lambda: tick([k for k, _v, _t in t_.rows if is_issue(st_["keymap"][k]["st"])], True))
+            m.add_cascade(label="✔✔  Multiple select", menu=ms)
+            m.add_command(label="☐☐  " + T("Unselect all", "Sab unselect"),
+                          command=lambda: (t_.checked.clear(), t_._sel_set([]), foot()))
+            m.add_separator()
+            me = tk.Menu(m, tearoff=0)
+            me.add_command(label="Selected", command=lambda: export(rs))
+            me.add_command(label="Full", command=lambda: export(st_["rows"]))
+            m.add_cascade(label="⬇  Export", menu=me)
+            mc = tk.Menu(m, tearoff=0)
+            mc.add_command(label="UID", command=lambda: copy("\n".join(str(r["pid"]) for r in rs if r.get("pid"))))
+            mc.add_command(label=T("Page name", "Page naam"), command=lambda: copy("\n".join(r["name"] for r in rs)))
+            m.add_cascade(label="⧉  Copy info", menu=mc)
+            m.add_command(label="🌐  View Page", command=lambda: [open_page(r) for r in rs[:5]])
+            mr = tk.Menu(m, tearoff=0)
+            mr.add_command(label=T("Monetize status", "Monetize status"), command=lambda: remove(rs, "mon"))
+            mr.add_command(label=T("Status", "Status"), command=lambda: remove(rs, "status"))
+            m.add_cascade(label="🗑  Remove", menu=mr)
+            m.add_separator()
+            m.add_command(label="⟳  " + T("Check status (browser)", "Status check (browser)"), command=lambda: check_browser(rs))
+            m.add_command(label="📄  " + T("Page details", "Page details"), command=lambda: self._page_detail(row[1][2]))
+            try:
+                m.tk_popup(e.x_root, e.y_root)
+            finally:
+                m.grab_release()
+
+        def dbl(row, col, e=None):
+            r = st_["keymap"].get(row[0])
+            if not r:
+                return
+            if st_["tab"] == "pages" or col in (None, "no", "ld", "name", "pid"):
+                return self._page_detail(r["name"])
+            d = info_d(); pi = d.setdefault(r["name"], {})
+            if col in ("pic", "cover"):
+                pth = filedialog.askopenfilename(parent=w, title=col, filetypes=[("Images", "*.jpg *.jpeg *.png *.webp")])
+                if not pth:
+                    return
+                pi[col] = pth
+            else:
+                from tkinter import simpledialog
+                lab = {"bio": "Bio", "email": "Email", "city": "Address (City)"}[col]
+                val = simpledialog.askstring(lab, f"{r['name']} — {lab}:", initialvalue=pi.get(col, ""), parent=w)
+                if val is None:
+                    return
+                pi[col] = val.strip()
+            save_settings({"page_info": d})
+            draw()
 
         def refresh_api():
             pages = api_load().get("pages", {})
             if not pages:
-                messagebox.showinfo("Pages", T("No API pages yet (API Pages → Fetch / CONNECT).",
-                                               "Abhi koi API page nahi (API Pages → Fetch / CONNECT)."), parent=w)
-                return
+                draw(); return
             self.log_q.put(T(f"[Pages] Updating {len(pages)} page(s) from API...", f"[Pages] {len(pages)} page API se update..."))
 
             def work():
@@ -13507,19 +14090,14 @@ class ProUIMixin:
                     pass
             threading.Thread(target=work, daemon=True).start()
 
-        def check_browser():
-            sel = [tv._rows[int(i[1:])] for i in tv.selection()] if getattr(tv, "_rows", None) else []
-            ids = list(dict.fromkeys(r["acc_id"] for r in sel if r.get("acc_id")))
+        def check_browser(rs=None):
+            rs = rs if rs is not None else picked()
+            ids = list(dict.fromkeys(r["acc_id"] for r in rs if r.get("acc_id")))
             if not ids:
-                messagebox.showinfo("Pages", T("Select page rows (Ctrl+click), then press this button.",
-                                               "Page rows chunein (Ctrl+click), phir ye button dabayein."), parent=w)
+                messagebox.showinfo("Pages", T("Tick or select page rows first.", "Pehle page rows tick/select karein."), parent=w)
                 return
-            accs = [a for a in load_accounts() if a["id"] in ids]
-            self._status_selected(False, accs)
-        ttk.Button(tb, text=T("⟳ Refresh (API)", "⟳ Refresh (API)"), command=refresh_api).pack(side="right", padx=4)
-        ttk.Button(tb, text=T("Check status (browser)", "Status check (browser)"), command=check_browser).pack(side="right", padx=4)
-        tv.bind("<Double-1>", lambda e: (lambda r: r and self._page_detail(tv.set(r, "name")))(tv.identify_row(e.y)))
-        draw()
+            self._status_selected(False, [a for a in load_accounts() if a["id"] in ids])
+        set_tab("pages")
 
     def _page_detail(self, name):
         if not name:
@@ -14693,7 +15271,7 @@ class LVTable(tk.Frame):
         self.hh = int(self.fb.metrics("linespace") * 2.3)
         self.on_check, self.on_double = on_check, on_double
         self.on_sort, self.on_menu, self.checkbox = on_sort, on_menu, checkbox
-        self.sort_key = None
+        self.sort_key, self.sort_rev = None, False
         self.rows, self.widths, self.checked = [], [], set()
         self.head = tk.Canvas(self, bg=self.HEAD_BG, height=self.hh, highlightthickness=0)
         self.body = tk.Canvas(self, bg=self.BG, highlightthickness=0)
@@ -14777,7 +15355,8 @@ class LVTable(tk.Frame):
         b.delete("all"); h.delete("all")
         total_w = sum(self.widths); rh, hh = self.rh, self.hh
         x = 0
-        titles = [""] + [t + (" ▼" if self.sort_key == k else "") for k, t in self.cols]
+        _arr = " ▲" if self.sort_rev else " ▼"
+        titles = [""] + [t + (_arr if self.sort_key == k else "") for k, t in self.cols]
         for i, w in enumerate(self.widths):
             if w <= 0:
                 continue
@@ -14851,7 +15430,13 @@ class LVTable(tk.Frame):
         if ci is None or ci < 0 or not self.on_sort:
             return
         k = self.cols[ci][0]
-        self.sort_key = None if self.sort_key == k else k       # dobara click = pehle jaisa
+        # 1st click = sort, 2nd = ulta, 3rd = pehle jaisa (Danish 17-Dec)
+        if self.sort_key != k:
+            self.sort_key, self.sort_rev = k, False
+        elif not self.sort_rev:
+            self.sort_rev = True
+        else:
+            self.sort_key, self.sort_rev = None, False
         self.on_sort(self.sort_key)
 
     def _rclick(self, e):
@@ -14919,8 +15504,8 @@ class LVTable(tk.Frame):
 class EditMenuMixin:
     def _install_edit_menu(self):
         """Har khaane mein right-click: Cut / Copy / Paste / Select all (Ctrl+V ki zaroorat nahi)."""
-        m = tk.Menu(self, tearoff=0, bg="#ffffff", fg="#111111", activebackground="#2d7de0",
-                    activeforeground="white", font=("Segoe UI", 11))
+        m = tk.Menu(self, tearoff=0, bg=MENU_STYLE["bg"], fg=MENU_STYLE["fg"], activebackground=MENU_STYLE["activebackground"],
+                    activeforeground=MENU_STYLE["activeforeground"], font=("Segoe UI", 11))
         self._edit_menu = m
         self._edit_target = None
 
@@ -14981,15 +15566,8 @@ class EditMenuMixin:
 class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     def __init__(self):
         super().__init__()
-        # Bob jaisa: har right-click menu safaid, saaf aur professional
-        for k, v_ in (("*Menu.background", "#ffffff"), ("*Menu.foreground", "#111111"),
-                      ("*Menu.activeBackground", "#2d7de0"), ("*Menu.activeForeground", "#ffffff"),
-                      ("*Menu.font", "{Segoe UI} 11"), ("*Menu.relief", "flat"), ("*Menu.borderWidth", "1"),
-                      ("*Menu.activeBorderWidth", "0")):
-            try:
-                self.option_add(k, v_)
-            except Exception:
-                pass
+        # Bob jaisa: har right-click menu halka safed-grey, kaali likhai, halki neeli patti
+        menu_options(self)
         self.title("DK Facebook Uploader")
         self.geometry("1240x720")
         try:
@@ -15069,7 +15647,16 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             fr.place(relx=0, rely=0, relwidth=1, relheight=1)
             self.pages[name] = fr
         # login controls ke vars pehle bana do — inme se kuch ab Dashboard par bhi hain (Danish)
-        self.login_threads = tk.StringVar(value="5")
+        # Dashboard ka 'Open at once' = har kaam ki ginti (Login, Active, Posting browser, LDPlayer) — Danish 17-Dec
+        _st0 = load_settings()
+        self.login_threads = tk.StringVar(value=str(_st0.get("open_at_once") or _st0.get("post_threads") or 5))
+
+        def _save_oao(*_a):
+            n = self._iv(self.login_threads.get())
+            if n:
+                save_settings({"open_at_once": n})
+        self.login_threads.trace_add("write", _save_oao)
+        _save_oao()
         self.login_detect = tk.IntVar(value=1)      # Detect pages hamesha on
         self.login_newid = tk.IntVar(value=0)
         self._build_dashboard_page()
@@ -15210,7 +15797,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         box.pack(fill="x", padx=14, pady=(0, 8))
         r0 = ttk.Frame(box); r0.pack(fill="x", padx=8, pady=6)
         ttk.Label(r0, text=T("Open at once:", "Aik waqt khulein:")).pack(side="left")
-        ttk.Combobox(r0, textvariable=self.login_threads, values=("1", "2", "3", "5", "10", "15", "20"),
+        ttk.Combobox(r0, textvariable=self.login_threads, values=("1", "2", "3", "4", "5", "6", "8", "10", "12", "15", "20", "25", "30", "40", "50"),
                      width=5, state="readonly").pack(side="left", padx=4)
         self._build_ipf_controls(r0)
         self._build_show_browser_controls(r0)
@@ -17171,10 +17758,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 self._am_win = None
 
     # ---------- History windows ----------
-    def _show_page_history(self):
-        self._history_window(T("Page History", "Page History"), all_page_history(),
-                             ("Page", "Time", "Video", "Status", "Issue"),
-                             lambda page, rec: (page, rec["time"], rec.get("video", ""), rec.get("status", ""), rec.get("issue", "")))
+    # Page History window hata di (Danish 17-Dec) — wahi jaankari Logs Viewer mein hai.
 
     def _show_id_history(self):
         """ID History — Pages ke Logs jaisi: upar run chunein (Latest run / pichle runs), har ID ki ek line,
@@ -17375,7 +17959,36 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             self._side_btns[key] = b
         self._select_post_kind("reel")
 
-        cfg = ttk.LabelFrame(f, text=T("CONFIGURE POST", "CONFIGURE POST")); cfg.pack(side="left", fill="y", padx=6, pady=6)
+        # Configure post | Running Devices — ek hi jagah, button se badlo (Danish 17-Dec, Bob jaisa)
+        lcol = tk.Frame(f, bg=PAL["bg"]); lcol.pack(side="left", fill="y", padx=6, pady=6)
+        sw = tk.Frame(lcol, bg=PAL["bg"]); sw.pack(fill="x", pady=(0, 4))
+        stack = tk.Frame(lcol, bg=PAL["bg"]); stack.pack(fill="both", expand=True)
+        cfg = ttk.LabelFrame(stack, text=T("CONFIGURE POST", "CONFIGURE POST"))
+        runf = tk.Frame(stack, bg="#262a36")
+        self._post_views = {"cfg": cfg, "run": runf}
+        self._post_vbtn = {}
+
+        def _show(k):
+            for kk, w_ in self._post_views.items():
+                if kk == k:
+                    w_.pack(fill="both", expand=True)
+                else:
+                    w_.pack_forget()
+            for kk, b_ in self._post_vbtn.items():
+                b_.config(bg="#2d7de0" if kk == k else "#3a4258")
+            self._post_view = k
+            if k == "run":
+                self._post_run_draw()
+        self._post_show = _show
+        for k_, lab_ in (("cfg", "⚙  " + T("Configure post", "Configure post")),
+                         ("run", "🖥  " + T("Running Devices", "Running Devices"))):
+            b_ = tk.Button(sw, text=lab_, command=lambda k=k_: _show(k), bg="#3a4258", fg="white", relief="flat",
+                           activebackground="#1f5fb0", activeforeground="white", font=("Segoe UI", 10, "bold"),
+                           padx=10, pady=4, cursor="hand2")
+            b_.pack(side="left", padx=(0, 4))
+            self._post_vbtn[k_] = b_
+        self._build_post_running(runf)
+        _show("cfg")
         # Configure Post aur chhota (Danish) — font 10, chhoti width, taake Accounts table zyada bada ho
         BIG = ("Segoe UI", 10, "bold"); MID = ("Segoe UI", 9)
         brow = ttk.Frame(cfg); brow.pack(fill="x", padx=8, pady=(8, 6))
@@ -17389,9 +18002,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             sp.pack(side="left", padx=6, ipady=1); _no_wheel(sp)
             if note:
                 ttk.Label(row, text=note, style="Muted.TLabel", font=("Segoe UI", 9)).pack(side="left", padx=4)
-        self.p_threads = tk.StringVar(value=str(load_settings().get("post_threads", 5)))
-        big_spin(T("Number of running:", "Number of running:"), self.p_threads, 1, 100,
-                 T("browsers at the same time", "ek waqt mein kitne browser"))
+        # 'Number of running' hata diya (Danish 17-Dec) — ginti Dashboard ke 'Open at once' se
         self.p_per_page = tk.StringVar(value="3")       # default: har page par 3 (page ki apni ginti na ho to)
         pgr = ttk.Frame(cfg); pgr.pack(fill="x", padx=8, pady=(4, 7))
         self.pp_lbl = ttk.Label(pgr, text="Page reels: —", width=22, font=BIG)
@@ -17426,19 +18037,53 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             def seconds(self):
                 return 0
         self.p_rot_gap = _Zero()
-        ttk.Separator(cfg).pack(fill="x", padx=8, pady=8)
-        brow2 = ttk.Frame(cfg); brow2.pack(fill="x", padx=8, pady=8)
-        tk.Button(brow2, text="💾 " + T("Save settings", "Save settings"), command=self._post_save_settings, bg="#18a058",
-                  fg="white", activebackground="#128047", activeforeground="white", relief="flat", font=BIG, padx=10,
-                  pady=4, cursor="hand2").pack(side="left", padx=(0, 6))
-        tk.Button(brow2, text="📊 " + T("Logs", "Logs"), command=self._lv_popout, bg="#2d7de0", fg="white",
-                  activebackground="#1f5fb0", activeforeground="white", relief="flat", font=BIG, padx=10, pady=4,
-                  cursor="hand2").pack(side="left", padx=(0, 6))
-        tk.Button(brow2, text="🕘 " + T("Page history", "Page history"), command=self._show_page_history, bg="#3a4258",
-                  fg="white", activebackground="#3a3f48", activeforeground="white", relief="flat", font=BIG,
-                  padx=10, pady=4, cursor="hand2").pack(side="left")
+        # Logs + Page history buttons hata diye (Danish 17-Dec) — Logs left sidebar (System) mein hain.
+        # Save settings ab daayein, IDs/Pages table ke aakhri 'Status' column ke upar.
 
         self.post_panel = AccountPanel(f, self, on_start=self._start_post_batch, start_label="START", persist_key="post")
+        tk.Button(self.post_panel.head, text="💾 " + T("Save settings", "Save settings"), command=self._post_save_settings,
+                  bg="#18a058", fg="white", activebackground="#128047", activeforeground="white", relief="flat",
+                  font=BIG, padx=10, pady=2, cursor="hand2").pack(side="right", padx=(6, 2))
+
+    def _build_post_running(self, f):
+        """Bob jaisa Running Devices: upar timer + [P-shuru/kul], ginti line, neeche har browser ki live Activity."""
+        top = tk.Frame(f, bg="#262a36"); top.pack(fill="x", padx=8, pady=(8, 2))
+        tk.Label(top, text="Running Devices", bg="#262a36", fg="#e9edf5", font=("Segoe UI", 12, "bold")).pack(side="left")
+        self._prun_p = tk.Label(top, text="[P-0/0]", bg="#262a36", fg="#ffd34d", font=("Segoe UI", 12, "bold"))
+        self._prun_p.pack(side="right")
+        self._prun_timer = tk.Label(top, text="00:00:00", bg="#262a36", fg="#cfd6e4", font=("Segoe UI", 12, "bold"))
+        self._prun_timer.pack(side="right", padx=10)
+        self._prun_sum = tk.Label(f, text="", bg="#262a36", fg="#9fb0cc", font=("Segoe UI", 10), anchor="w")
+        self._prun_sum.pack(fill="x", padx=8, pady=(0, 4))
+        self._prun_tbl = LVTable(f, [("no", "No."), ("nm", "Browser"), ("id", "ID"), ("act", "Activity")],
+                                 checkbox=False, font_size=10, row_scale=1.9,
+                                 widths={"no": 34, "nm": 130, "id": 40, "act": 300}, fixed=("no", "id"))
+        self._prun_tbl.pack(fill="both", expand=True, padx=4, pady=4)
+
+    def _post_run_draw(self):
+        try:
+            sn = BROWSER_RUN.snapshot()
+            tot, st, fin = sn["total"], sn["started"], sn["finished"]
+            self._prun_p.config(text=f"[P-{st}/{tot}]")
+            if sn["active"] or sn["running"]:
+                s_ = int(time.time() - sn["t0"])
+                self._prun_timer.config(text=f"{s_ // 3600:02d}:{s_ % 3600 // 60:02d}:{s_ % 60:02d}")
+            ok, fail = run_counts(sn["batch"], "Browser") if sn["batch"] else (0, 0)
+            self._prun_sum.config(text=T(
+                f"Total {tot}  |  Running {len(sn['running'])}  |  Done {fin} (OK {ok} / Fail {fail})  |  Left {max(0, tot - st)}",
+                f"Kul {tot}  |  Chal rahe {len(sn['running'])}  |  Ho chuke {fin} (OK {ok} / Fail {fail})  |  Baqi {max(0, tot - st)}"))
+            rows = [(str(r["no"]), [n, r["name"], r["id"], r["act"]], "ok") for n, r in enumerate(sn["running"], 1)]
+            self._prun_tbl.set_rows(rows)
+        except Exception:
+            pass
+
+    def _post_run_tick(self):
+        """Har second taaza (sirf jab run chal raha ho)."""
+        if getattr(self, "_post_view", "") == "run":
+            self._post_run_draw()
+        sn = BROWSER_RUN.snapshot()
+        if sn["active"] or sn["running"]:
+            self.after(1000, self._post_run_tick)
 
     def _select_post_kind(self, k):
         self.post_kind.set(k)
@@ -17472,8 +18117,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                                    "apni" if ov is not None else "default — badal kar Save dabayein"))
 
     def _post_save_settings(self):
-        st = {"post_per_page": 3, "post_threads": self._iv(self.p_threads.get()) or 5,
-              "post_story_after": bool(self.p_story_after.get()),
+        st = {"post_per_page": 3, "post_story_after": bool(self.p_story_after.get()),
               "post_interval": [self.p_interval.vmin.get(), self.p_interval.vmax.get(), self.p_interval.unit.get()]}
         msg = T("Posting settings saved.", "Posting settings save ho gayin.")
         pg = getattr(self, "_pp_page", None)
@@ -17570,7 +18214,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             cfg["per_page"] = per_page
             cfg["force_per_page"] = True
         if not quiet:
-            save_settings({"post_per_page": cfg["per_page"], "post_threads": self._iv(self.p_threads.get()) or 5,
+            save_settings({"post_per_page": cfg["per_page"],
                            "post_interval": [self.p_interval.vmin.get(), self.p_interval.vmax.get(), self.p_interval.unit.get()]})
         jobs = []
         for a in accounts:
@@ -17591,12 +18235,29 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         jobs = [(a, fl) for a, fl in jobs if a["id"] in rid]
         if not jobs:
             return
-        limit = self._iv(self.p_threads.get()) or 1
+        limit = self._open_at_once()
         self.stop_flag.clear()
         bid = new_log_batch(prefix or ("R" if parent_batch else "B"))
         CUR_BATCH["parent"] = parent_batch or ""
         if only_pages:
             cfg["only_pages"] = {k: set(v) for k, v in only_pages.items()}
+        # Running Devices: kul pages (P-x/y ka y)
+        try:
+            n_pages = 0
+            for a_, _f in jobs:
+                tg = posting_targets(a_)
+                if only_pages:
+                    tg = [t for t in ((get_account(a_["id"]) or {}).get("pages") or tg)
+                          if t.get("name") in set(only_pages.get(a_["id"], ()))]
+                n_pages += max(1, len(tg))
+            if BROWSER_RUN.active and BROWSER_RUN.running:
+                with BROWSER_RUN.lock:
+                    BROWSER_RUN.total += n_pages
+            else:
+                BROWSER_RUN.reset(n_pages, bid)
+            self.after(500, self._post_run_tick)
+        except Exception:
+            pass
         cfg["activity"] = {"reel": "Reel Post", "video": "Video Post", "photo": "Photo Post"}.get(kind, "Post")
         self.log_q.put(T(f"=== POST START: {len(jobs)} IDs, threads {limit}, {kind} — run {bid} ===",
                          f"=== POST START: {len(jobs)} IDs, threads {limit}, {kind} — run {bid} ==="))
@@ -17799,9 +18460,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
         bottom = ttk.Frame(grid); bottom.pack(fill="x", padx=8, pady=(10, 8))
         self.active_loops = tk.StringVar(value="1")   # Loops hata diya (Danish)
-        ttk.Label(bottom, text=T("Number of running:", "Number of running:"), font=("Segoe UI", 12, "bold")).pack(side="left", padx=(0, 2))
-        self.active_threads = tk.StringVar(value="5")
-        sp(bottom, self.active_threads, 1, 50)
+        # 'Number of running' hata diya — Dashboard ka 'Open at once' (Danish 17-Dec)
         tk.Button(bottom, text="💾  " + T("Save settings", "Save settings"), command=self._save_active_settings,
                   bg="#18a058", fg="white", relief="flat", font=("Segoe UI", 12, "bold"), padx=14, pady=4,
                   cursor="hand2").pack(side="right")
@@ -17853,7 +18512,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         ready = self._apply_ix_daily_limit(accounts)
         if not ready:
             return
-        limit = self._iv(self.active_threads.get()) or 1
+        limit = self._open_at_once()
         self.stop_flag.clear()
         self.log_q.put(T(f"=== ACTIVE START: {len(ready)} IDs, threads {limit} ===", f"=== ACTIVE START: {len(ready)} IDs, threads {limit} ==="))
         id_hist_new_run("Active")
@@ -17916,7 +18575,12 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         body = tk.Frame(root, bg=B["bg"]); body.pack(fill="both", expand=True, padx=10, pady=(0, 8))
         import tkinter.font as _tkf
         left = tk.Frame(body, bg=B["panel"], width=_tkf.Font(family="Segoe UI", size=10).measure("x" * 52) + 20); left.pack(side="left", fill="y"); left.pack_propagate(False)
-        lab(left, "  Running Devices", font=FB).pack(anchor="w", pady=(8, 4))
+        _rh = tk.Frame(left, bg=B["panel"]); _rh.pack(fill="x", pady=(8, 4))
+        lab(_rh, "  Running Devices", font=FB).pack(side="left")
+        self._ldp_pcount = tk.Label(_rh, text="", bg=B["panel"], fg="#ffd34d", font=FB)
+        self._ldp_pcount.pack(side="right", padx=8)
+        self._ldp_psum = tk.Label(left, text="", bg=B["panel"], fg=B["muted"], font=("Segoe UI", 9), anchor="w")
+        self._ldp_psum.pack(fill="x", padx=8)
         self._ldp_run_tbl = LVTable(left, [("no", "No."), ("ld", "LD"), ("nm", "Name"), ("act", "Activity")],
                                     checkbox=False, font_size=10, row_scale=1.9,
                                     widths={"no": 34, "ld": 40, "nm": 120, "act": 260}, fixed=("no", "ld"))
@@ -18004,8 +18668,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             self._ldp_v[k] = tk.IntVar(value=int(v)); return self._ldp_v[k]
         def bv(k, v):
             self._ldp_v[k] = tk.BooleanVar(value=bool(v)); return self._ldp_v[k]
-        lab(r2, "Number of running").pack(side="left"); spin(r2, iv("running", cfg["running"]), 1, 64).pack(side="left", padx=6)
-        lab(r2, "   Wait after Boot").pack(side="left"); spin(r2, iv("wait_boot", cfg["wait_boot"]), 0, 600).pack(side="left", padx=6)
+        # 'Number of running' hata diya — Dashboard ka 'Open at once' (Danish 17-Dec)
+        lab(r2, "Wait after Boot").pack(side="left"); spin(r2, iv("wait_boot", cfg["wait_boot"]), 0, 600).pack(side="left", padx=6)
         chk(r2, "Between Start", bv("between_on", cfg["between_on"])).pack(side="left", padx=(12, 0))
         spin(r2, iv("between", cfg["between"]), 0, 600).pack(side="left", padx=6)
         lab(r2, "   Group").pack(side="left")
@@ -18280,10 +18944,6 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         lab(L, "Number of Active Loop").grid(row=r, column=0, sticky="w", pady=3)
         self._ldp_loop = tk.IntVar(value=a.get("loop", 1))
         spin(L, self._ldp_loop, 1, 99).grid(row=r, column=1, padx=6); r += 1
-        if "running" in self._ldp_v:
-            tk.Label(L, text="Number of running:", bg=B["panel"], fg=B["text"], font=("Segoe UI", 12, "bold")).grid(
-                row=r, column=0, sticky="w", pady=(10, 3))
-            spin(L, self._ldp_v["running"], 1, 50).grid(row=r, column=1, padx=6, pady=(10, 3)); r += 1
         r2 = 0
         head(R, "Posts & story", r2); r2 += 1
         vs, v = row(R, r2, "checkin", "Check-in post", "chk")
@@ -18858,6 +19518,15 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         acc = ld_accounts()
         rows = [(str(i), [n, i, acc.get(str(i), {}).get("name", ""), act], "ok") for n, (i, act) in enumerate(sorted(r.running.items()), 1)]
         self._ldp_run_tbl.set_rows(rows)
+        try:
+            if r.p_total:
+                ok, fail = run_counts(LD_BATCH.get("id", ""), "LDPlayer")
+                self._ldp_pcount.config(text=f"[P-{r.p_started}/{r.p_total}]")
+                self._ldp_psum.config(text=T(
+                    f"Running {len(r.running)} | Done {ok + fail} (OK {ok} / Fail {fail}) | Left {max(0, r.p_total - r.p_started)}",
+                    f"Chal rahe {len(r.running)} | Ho chuke {ok + fail} (OK {ok} / Fail {fail}) | Baqi {max(0, r.p_total - r.p_started)}"))
+        except Exception:
+            pass
         if getattr(self, "_ldp_cur", "") == "rep":
             self._ldp_report_refresh()
 
@@ -20077,6 +20746,13 @@ downloads and replaces itself, then restarts. No manual download needed.
         except Exception:
             return 0
 
+    def _open_at_once(self, default=5):
+        """Dashboard 'Open at once' — Active, Posting (browser) aur LDPlayer sab isi ginti se chalein."""
+        try:
+            return max(1, self._iv(self.login_threads.get()) or default)
+        except Exception:
+            return max(1, self._iv(load_settings().get("open_at_once")) or default)
+
     def _stop_all(self):
         """STOP = FORAN: kaam ruk jaye aur bot ke saare browser band (intezaar nahi)."""
         self.stop_flag.set()
@@ -20286,7 +20962,15 @@ downloads and replaces itself, then restarts. No manual download needed.
         log(T("=== POST pool finished ===", "=== POST pool khatam ==="))
 
     def _run_post(self, account, files, kind, start_at, cfg):
-        log = lambda m: self.log_q.put(m)
+        """Running Devices panel ke liye wrapper: browser khulte hi line, band hote hi hatao."""
+        BROWSER_RUN.open(account["id"], account.get("name", ""), str(acc_number(account["id"]) or ""))
+        try:
+            self._run_post_inner(account, files, kind, start_at, cfg)
+        finally:
+            BROWSER_RUN.close(account["id"])
+
+    def _run_post_inner(self, account, files, kind, start_at, cfg):
+        log = lambda m: (self.log_q.put(m), BROWSER_RUN.act(account["id"], _act_from_log(m)))
         if self.stop_flag.is_set():
             return
         if start_at:
@@ -20328,6 +21012,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                     break
                 bot.target_page = tgt if (tgt.get("url") or tgt.get("name")) else None
                 page = tgt.get("name") or tgt.get("url") or account.get("page_name", "")
+                BROWSER_RUN.page_start(account["id"], page)
                 tags = get_hashtags_for_page(page) or get_hashtags_for_page(account.get("page_name", ""))
                 if tgt.get("name"):
                     log(T(f"[{account['name']}] >>> Page: {tgt['name']}", f"[{account['name']}] >>> Page: {tgt['name']}"))
@@ -20342,6 +21027,8 @@ downloads and replaces itself, then restarts. No manual download needed.
                     # page ka apna folder nahi / khaali -> kisi aur ki video NAHI lagani
                     log(T(f"[{account['name']}] {page}: page folder missing or empty — skipped (no other videos used).",
                           f"[{account['name']}] {page}: page ka folder nahi / khaali — skip (doosri videos NAHI lagayi)."))
+                    post_log_add(page, False, "0|0", 0, f"No post file: {page_media_folder(page) or 'page folder missing'}",
+                                 account["id"], "Browser", activity=cfg.get("activity", ""))      # LD jaisa log
                     continue
                 if remaining_daily <= 0:
                     lim = get_page_daily_limit(page)
@@ -20372,8 +21059,8 @@ downloads and replaces itself, then restarts. No manual download needed.
                         log(T(f"[{account['name']}] page daily limit reached.", f"[{account['name']}] page daily limit poori."))
                         break
                 if not todo:
-                    msg = T(f"No new video — all {n_total} video(s) in the folder are already posted. Fetch new videos (Content Sources).",
-                            f"Koi nayi video nahi — folder ki saari {n_total} video(s) pehle post ho chuki. Content Sources se nayi videos Fetch karein.")
+                    msg = T(f"Duplicate video — all {n_total} file(s) already posted. Fetch new videos (Content Sources).",
+                            f"Duplicate video — folder ki saari {n_total} video(s) pehle post ho chuki. Content Sources se nayi videos Fetch karein.")
                     log(f"[{account['name']}] {page}: {msg}")
                     post_log_add(page, False, "0|0", 0, msg, account["id"], "Browser", activity=cfg.get("activity", ""))
                     self._page_check_after(bot, tgt, page, account, log)
@@ -20432,6 +21119,8 @@ downloads and replaces itself, then restarts. No manual download needed.
                                     log(T(f"delete failed: {e}", f"delete fail: {e}"))
                         else:
                             add_page_history(page, path, "fail", bot.last_error or T("post did not happen", "post nahi hui"))
+                            if lv_short_err(bot.last_error) in PAGE_ISSUE_LABELS:
+                                page_stats_set(page, status=lv_short_err(bot.last_error))
                             post_log_add(page, False, f"{n_ok_pg}|{len(todo)}",
                                          count_unposted(page, pf), bot.last_error or "", account["id"], "Browser",
                                          activity=cfg.get("activity", ""))
