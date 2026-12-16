@@ -5257,8 +5257,7 @@ class LDRunner:
         self.p_total = sum(1 for _i, ts in jobs for k_, _o in ts if k_ == "post")
         self.p_started = 0
         ld_new_batch()
-        # Dashboard 'Open at once' (settings mein save hota hai — thread se Tk var nahi padhte)
-        limit = max(1, int(load_settings().get("open_at_once") or cfg.get("running", 8) or 1))
+        limit = max(1, int(cfg.get("running", 8) or 1))        # LDPlayer Devices ka 'Number of running' (Bob jaisa)
         pending = list(jobs)
         threads = []
         self.log(T(f"=== LDPlayer START: {len(jobs)} LD, {limit} at once ===", f"=== LDPlayer START: {len(jobs)} LD, {limit} ek saath ==="))
@@ -18956,27 +18955,33 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     # ----- Devices tab -----
     def _ldp_build_devices(self, f, cfg):
         B = self._B; btn, chk, spin, lab = self._ldp_btn, self._ldp_chk, self._ldp_spin, self._ldp_lab
-        r1 = tk.Frame(f, bg=B["panel"]); r1.pack(fill="x", padx=10, pady=(10, 2))
+        # Danish 17-Dec: LDPlayer Location + Bob folder daayein; Running / Wait / Between / Group upar —
+        # sab ek hi patti mein, taake table aur Emulator Setting upar aa jayen
+        topbar = tk.Frame(f, bg=B["panel"]); topbar.pack(fill="x", padx=10, pady=(6, 0))
+        locs = tk.Frame(topbar, bg=B["panel"])          # neeche r2 ke baad pack (r2 ko pehle jagah mile)
+        r1 = tk.Frame(locs, bg=B["panel"]); r1.pack(fill="x", pady=(0, 2))
         lab(r1, "LDPlayer Location").pack(side="left")
         self._ldp_dir = tk.StringVar(value=cfg["ld_dir"])
         tk.Entry(r1, textvariable=self._ldp_dir, bg=B["panel2"], fg=B["text"], relief="flat", font=("Segoe UI", 10),
                  width=34, insertbackground="white").pack(side="left", padx=6, ipady=3)
         btn(r1, "Browse", lambda: self._ldp_browse(self._ldp_dir)).pack(side="left")
-        r1 = tk.Frame(f, bg=B["panel"]); r1.pack(fill="x", padx=10, pady=2)
+        r1 = tk.Frame(locs, bg=B["panel"]); r1.pack(fill="x", pady=(0, 2))
         lab(r1, "Bob Prime folder").pack(side="left")
         self._ldp_bob = tk.StringVar(value=cfg["bob_dir"])
         tk.Entry(r1, textvariable=self._ldp_bob, bg=B["panel2"], fg=B["text"], relief="flat", font=("Segoe UI", 10),
                  width=18, insertbackground="white").pack(side="left", padx=6, ipady=3)
         btn(r1, "⬇ Import from Bob", self._ldp_import, bg=B["green"]).pack(side="left", padx=4)
         btn(r1, "⟳ Load Devices", self._ldp_load_devices).pack(side="left", padx=4)
-        r2 = tk.Frame(f, bg=B["panel"]); r2.pack(fill="x", padx=10, pady=4)
+        r2 = tk.Frame(topbar, bg=B["panel"]); r2.grid(row=0, column=0, sticky="nw", pady=(4, 0))
+        topbar.grid_columnconfigure(1, weight=1)
         self._ldp_v = {}
         def iv(k, v):
             self._ldp_v[k] = tk.IntVar(value=int(v)); return self._ldp_v[k]
         def bv(k, v):
             self._ldp_v[k] = tk.BooleanVar(value=bool(v)); return self._ldp_v[k]
-        # 'Number of running' hata diya — Dashboard ka 'Open at once' (Danish 17-Dec)
-        lab(r2, "Wait after Boot").pack(side="left"); spin(r2, iv("wait_boot", cfg["wait_boot"]), 0, 600).pack(side="left", padx=6)
+        # LDPlayer ki apni ginti (Danish 17-Dec, Bob jaisa): kitne LDPlayer ek saath chalein
+        lab(r2, "Number of running").pack(side="left"); spin(r2, iv("running", cfg["running"]), 1, 64).pack(side="left", padx=6)
+        lab(r2, "   Wait after Boot").pack(side="left"); spin(r2, iv("wait_boot", cfg["wait_boot"]), 0, 600).pack(side="left", padx=6)
         chk(r2, "Between Start", bv("between_on", cfg["between_on"])).pack(side="left", padx=(12, 0))
         spin(r2, iv("between", cfg["between"]), 0, 600).pack(side="left", padx=6)
         lab(r2, "   Group").pack(side="left")
@@ -18985,7 +18990,21 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                                      values=["All Groups"] + [g["name"] for g in cfg.get("groups", [])])
         self._ldp_gcb.pack(side="left", padx=6)
         self._ldp_gcb.bind("<<ComboboxSelected>>", lambda e: self._ldp_refresh())
-        mid = tk.Frame(f, bg=B["panel"]); mid.pack(fill="both", expand=True, padx=10, pady=(4, 10))
+        locs.grid(row=0, column=1, sticky="ne")
+
+        def _fit_top(_e=None):
+            # jagah kam ho to Location/Bob folder neeche daayein (chhupein nahi)
+            try:
+                wide = topbar.winfo_width() >= r2.winfo_reqwidth() + locs.winfo_reqwidth() + 30
+                row = int(locs.grid_info().get("row", 0))
+                if wide and row != 0:
+                    locs.grid_configure(row=0, column=1, columnspan=1, sticky="ne")
+                elif not wide and row != 1:
+                    locs.grid_configure(row=1, column=0, columnspan=2, sticky="ne", pady=(4, 0))
+            except Exception:
+                pass
+        topbar.bind("<Configure>", _fit_top, add="+")
+        mid = tk.Frame(f, bg=B["panel"]); mid.pack(fill="both", expand=True, padx=10, pady=(2, 10))
         cols = self._LDP_ACC_COLS
         self._ldp_tbl = LVTable(mid, cols, checkbox=True, select=True, font_size=10, row_scale=1.9,
                                 widths=self._LDP_ACC_W, fixed=("ld", "pg", "run", "pf", "gen", "ctry"), on_menu=self._ldp_dev_menu,
@@ -19294,7 +19313,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._ldp_pwr = tk.BooleanVar(value=cfg.get("post_when_run", False))
         chk(top, "Enable Schedule Post", self._ldp_sched).pack(side="left")
         chk(top, "Enable Post When Run (▶)", self._ldp_pwr).pack(side="left", padx=12)
-        btn(top, "▶ Post ticked pages now", lambda: self._ldp_post_now(self._ldp_post_ticked()), bg=B["green"]).pack(side="right")
+        # 'Post ticked pages now' hata diya (Danish 17-Dec) — upar wala ▶ (Play) hi sab chalata hai
         # Danish 17-Dec: ek click — saare Enabled (posting wale) pages upar
         self._ldp_en_top = False
 
@@ -19312,9 +19331,21 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                                          "dl": 60, "dy": 120, "en": 70, "last": 150},
                                  fixed=("ld", "fc", "pn", "wt", "dl", "en"), on_menu=self._ldp_post_menu,
                                  on_double=lambda row, *a: self._ldp_edit_page(row[0]),
-                                 on_sort=lambda k: self._ldp_post_refresh())
+                                 on_sort=lambda k: self._ldp_post_refresh(),
+                                 on_check=self._ldp_post_check)
         self._ldp_ptbl.pack(fill="both", expand=True, padx=10, pady=(0, 10))
         self._ldp_post_refresh()
+
+    def _ldp_post_check(self, checked):
+        """Auto Post ka checkbox = Enable Post. Tick = enabled, untick = band (save bhi)."""
+        lst = ld_pages(); ch = False
+        for p in lst:
+            on = p.get("id") in checked
+            if bool(p.get("enabled")) != on:
+                p["enabled"] = on; p["user_edited"] = True; ch = True
+        if ch:
+            ld_save_pages(lst)
+            self.after(50, self._ldp_post_refresh)
 
     def _ldp_post_ticked(self):
         keys = set(self._ldp_ptbl.checked) or set(self._ldp_ptbl.selected)
@@ -19357,6 +19388,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 rows.sort(key=lambda r: (0 if str(r[1][i_]).strip() else 1, str(r[1][i_]).lower()), reverse=t_.sort_rev)
         elif getattr(self, "_ldp_en_top", False):
             rows.sort(key=lambda r: 0 if r[1][10] else 1)          # stable: LD tarteeb bachi rahe
+        # tick = Enabled (Bob jaisa): enabled pages hamesha tick rahen, khud se untick na hon
+        self._ldp_ptbl.checked.clear()
+        self._ldp_ptbl.checked.update(p["id"] for p in pages if p.get("enabled"))
         self._ldp_ptbl.set_rows(rows)
         self._ldp_pfoot.config(text=f"Total: {len(pages)}   Enabled: {sum(1 for p in pages if p.get('enabled'))}   "
                                     f"No folder: {sum(1 for p in pages if not p.get('reel_dir'))}")
@@ -19376,8 +19410,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         m.add_command(label="▶  Run post now", command=lambda: self._ldp_post_now(sel))
         m.add_command(label="✏  Edit page", command=lambda: self._ldp_edit_page(k))
         m.add_separator()
-        m.add_command(label="✔  Select", command=lambda: (self._ldp_ptbl.checked.update(ids), self._ldp_ptbl._draw()))
-        m.add_command(label="☐  Unselect", command=lambda: ([self._ldp_ptbl.checked.discard(x) for x in ids], self._ldp_ptbl._draw()))
+        m.add_command(label="✔  Select", command=lambda: (self._ldp_ptbl.checked.update(ids),
+                                                          self._ldp_post_check(set(self._ldp_ptbl.checked))))
+        m.add_command(label="☐  Unselect", command=lambda: ([self._ldp_ptbl.checked.discard(x) for x in ids],
+                                                            self._ldp_post_check(set(self._ldp_ptbl.checked))))
         m.add_command(label="🟢  Enable post", command=lambda: self._ldp_set_pages(ids, enabled=True))
         m.add_command(label="⚪  Disable post", command=lambda: self._ldp_set_pages(ids, enabled=False))
         m.add_separator()
@@ -19833,6 +19869,18 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                     LD.quit(i)
             threading.Thread(target=_close, daemon=True).start()
         self._ldp_queue = []
+        # Danish 17-Dec: upar wala ■ sab kuch wahin rok de — LDPlayer + browser posting + Active
+        try:
+            if any(t.is_alive() for t in getattr(self, "workers", [])):
+                self._stop_all()
+            else:
+                self.stop_flag.set()
+        except Exception:
+            self.stop_flag.set()
+        try:
+            self._ldp_play.config(bg=self._B["blue"])
+        except Exception:
+            pass
         self.log_q.put(T("[LDPlayer] Stopping…", "[LDPlayer] Ruk raha hai…"))
 
     def _ldp_done(self):
