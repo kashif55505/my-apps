@@ -3108,6 +3108,39 @@ def lv_sort_rows(rows, sk, rev, colkeys):
     return main + sys_rows
 
 
+def table_sort_rows(tbl, rows, kinds):
+    """LVTable heading click sort (Logs jaisa) — rows = [(key, vals, tag)], vals mein No. bhi.
+    kinds: colkey -> 'high' (zyada upar) / 'low' (chhota upar) / 'mon' / 'status' / 'date' / 'text'.
+    1st click = jaisa kind kahe, 2nd = ulta, 3rd = pehle jaisa. Khaali qeemat hamesha neeche."""
+    k = getattr(tbl, "sort_key", None)
+    if not k or k not in kinds:
+        return rows
+    rev = bool(getattr(tbl, "sort_rev", False))
+    ci = [c for c, _t in tbl.cols].index(k)
+    kind = kinds[k]
+    val = lambda r: r[1][ci] if ci < len(r[1]) else ""
+    if kind in ("high", "low"):
+        have = [r for r in rows if lv_num(val(r)) is not None]
+        none_ = [r for r in rows if lv_num(val(r)) is None]
+        have.sort(key=lambda r: lv_num(val(r)), reverse=((kind == "high") != rev))
+        return have + none_
+    if kind == "mon":
+        good = lambda r: str(val(r) or "").strip() not in _LV_BAD_MON
+        return sorted(rows, key=lambda r: 0 if good(r) else 1, reverse=rev)
+    if kind == "status":
+        def rank(r):
+            x = str(val(r) or "").strip().lstrip("⚠ ").strip()
+            return 0 if x.lower() in ("good", "ok", "live") else (2 if not x else 1)
+        return sorted(rows, key=(lambda r: rank(r)) if not rev else (lambda r: {1: 0, 0: 1, 2: 2}[rank(r)]))
+    filled = [r for r in rows if str(val(r) or "").strip()]
+    empty = [r for r in rows if not str(val(r) or "").strip()]
+    if kind == "date":
+        filled.sort(key=lambda r: str(val(r)), reverse=not rev)          # naya upar
+    else:
+        filled.sort(key=lambda r: str(val(r)).lower(), reverse=rev)
+    return filled + empty
+
+
 def page_metric(text, labels):
     """Dashboard ke text mein label ke paas wala number (jaise 'Reach\n12.3K')."""
     import re as _re
@@ -18626,7 +18659,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._ldp_tabs, self._ldp_tabbtn = {}, {}
         holder = tk.Frame(right, bg=B["panel"]); holder.pack(fill="both", expand=True)
         for key, title in (("dev", "Devices"), ("act", "Active"), ("post", "Auto Post"), ("am", "Accounts"), ("pm", "Page Manager"),
-                           ("rep", "Report")):
+                           ("rep", "Logs")):          # Report -> Logs (Danish 17-Dec): sirf LDPlayer ke logs
             fr = tk.Frame(holder, bg=B["panel"]); fr.place(relx=0, rely=0, relwidth=1, relheight=1)
             self._ldp_tabs[key] = fr
             b = tk.Label(tabs, text=f"   {title}   ", bg=B["bg"], fg=B["text"], font=("Segoe UI", 11, "bold"),
@@ -19332,7 +19365,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                                widths={"no": 44, "ld": 46, "pg": 190, "uid": 150, "fol": 80, "mon": 150, "rch": 90, "eng": 70,
                                        "pc": 60, "st": 80, "upd": 100, "grp": 110},
                                fixed=("no", "ld", "pc"), on_menu=self._ldp_pm_menu,
-                               on_double=lambda row: self._ldp_pm_view([row[0]]))
+                               on_double=lambda row, *a: self._ldp_pm_view([row[0]]),
+                               on_sort=lambda k: self._ldp_pm_refresh())
         self._ldp_pm.pack(fill="both", expand=True, padx=10, pady=(0, 10))
         self._ldp_pm_refresh()
 
@@ -19357,6 +19391,11 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             vals = [i, p.get("ld"), p.get("name", ""), p.get("uid", ""), p.get("followers", ""), mon, p.get("reach", ""),
                     p.get("engage", ""), p.get("posts_count", ""), st, p.get("last_update", ""), p.get("group", "")]
             rows.append((p["id"], vals, "issue" if iss else ("mon" if mon and "setup" not in mon.lower() else "ok")))
+        rows = table_sort_rows(self._ldp_pm, rows, {        # heading click (Danish 17-Dec)
+            "ld": "low", "pg": "text", "uid": "text", "fol": "high", "mon": "mon", "rch": "high", "eng": "high",
+            "pc": "high", "st": "status", "upd": "date", "grp": "text"})
+        if self._ldp_pm.sort_key:
+            rows = [(k_, [n_] + list(v_[1:]), t_) for n_, (k_, v_, t_) in enumerate(rows, 1)]
         self._ldp_pm.set_rows(rows)
         self._ldp_pm_foot.config(text=f"Total: {len(pages)}    Issues: {n_iss}    Monetize: {n_mon}")
 
