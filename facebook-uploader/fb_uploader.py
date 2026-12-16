@@ -15560,7 +15560,7 @@ def _debounce(widget, fn, ms=150):
 
 class LVTable(tk.Frame):
     """Bob jaisa Logs table: bade saaf font, har cell ke beech lines, poori row ka rang (green = monetized)."""
-    BG = "#2b2f3b"; LINE = "#1b1e26"; HEAD_BG = "#2b2f3b"; FG = "#ffffff"
+    BG = "#2b2f3b"; LINE = "#454b5a"; HEAD_BG = "#2b2f3b"; FG = "#ffffff"     # lakeeren saaf (Bob jaisa grid)
     COLORS = {"ok": ("#2b2f3b", "#ffffff"), "mon": ("#008000", "#ffffff"),
               "fail": ("#8b1e2a", "#ffffff"), "issue": ("#9a6a00", "#ffffff")}
 
@@ -15668,9 +15668,9 @@ class LVTable(tk.Frame):
             if w <= 0:
                 continue
             hot = i > 0 and self.sort_key == self.cols[i - 1][0]
-            h.create_rectangle(x, 0, x + w, hh, fill="#3a4258" if hot else self.HEAD_BG, outline=self.LINE, width=2)
+            h.create_rectangle(x, 0, x + w, hh, fill="#3a4258" if hot else self.HEAD_BG, outline=self.LINE, width=1)
             h.create_text(x + w / 2, hh / 2, text=self._fit(titles[i], w - 10, self.fb), font=self.fb,
-                          fill="#ffd34d" if hot else "#e9edf5")
+                          fill="#ffd34d" if hot else "#ffffff")
             x += w
         for r, row in enumerate(self.rows):
             key, vals, tag = row[0], row[1], row[2]
@@ -15679,7 +15679,7 @@ class LVTable(tk.Frame):
             if tag == "sep":
                 b.create_rectangle(0, y0, total_w, y0 + rh, fill="#16497a", outline="")
                 b.create_text(16, y0 + rh / 2, text=str(vals[0] if vals else ""), font=self.fb, fill="#ffd34d", anchor="w")
-                b.create_line(0, y0 + rh, total_w, y0 + rh, fill=self.LINE, width=2)
+                b.create_line(0, y0 + rh, total_w, y0 + rh, fill=self.LINE, width=1)
                 continue
             bg, fg = self.COLORS.get(tag, self.COLORS["ok"])
             if key in self.selected:
@@ -15690,8 +15690,8 @@ class LVTable(tk.Frame):
                 # checkbox (Bob jaisa safaid dabba)
                 cx, cy = x + self.widths[0] / 2, y0 + rh / 2
                 on = key in self.checked
-                b.create_rectangle(cx - 10, cy - 10, cx + 10, cy + 10, fill="#2d7de0" if on else "#ffffff",
-                                   outline="#cfd6e4", width=1)
+                b.create_rectangle(cx - 10, cy - 10, cx + 10, cy + 10, fill="#1a56c4" if on else "#ffffff",
+                                   outline="#1a56c4" if on else "#c9cfda", width=1)
                 if on:
                     b.create_text(cx, cy, text="✔", fill="white", font=("Segoe UI", 11, "bold"))
             x += self.widths[0]
@@ -15704,12 +15704,12 @@ class LVTable(tk.Frame):
                     b.create_text(x + w / 2, y0 + rh / 2, text=self._fit(v, w - 12, self.f), font=self.f,
                                   fill=cellfg.get(ci, fg))
                 x += w
-            b.create_line(0, y0 + rh, total_w, y0 + rh, fill=self.LINE, width=2)
+            b.create_line(0, y0 + rh, total_w, y0 + rh, fill=self.LINE, width=1)
         x = 0
         n = len(self.rows)
         for w in self.widths:
             x += w
-            b.create_line(x, 0, x, n * rh, fill=self.LINE, width=2)
+            b.create_line(x, 0, x, n * rh, fill=self.LINE, width=1)
         b.configure(scrollregion=(0, 0, total_w, max(n * rh, 1)))
         h.configure(scrollregion=(0, 0, total_w, hh))
         try:
@@ -16043,8 +16043,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     def _make_check_icons(self):
         """Checkbox ke liye asli image (font glyph ka masla khatam)."""
         size = 18
-        def blank(border):
-            g = [["#1f2126"] * size for _ in range(size)]
+        # Bob jaisa (Danish 17-Dec): khaali = bilkul safed, tick = gehra neela bhara hua + safed tick
+        def blank(border, fill="#ffffff"):
+            g = [[fill] * size for _ in range(size)]
             for i in range(size):
                 g[0][i] = g[size - 1][i] = border
                 g[i][0] = g[i][size - 1] = border
@@ -16056,9 +16057,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             except Exception:
                 pass
             return im
-        empty = to_img(blank("#4b5d7d"))
-        g = blank("#22c3e6")
-        green = "#34d399"
+        empty = to_img(blank("#c9cfda"))
+        g = blank("#1a56c4", "#1a56c4")
+        green = "#ffffff"
         pts = []
         for k in range(4):
             pts += [(4 + k, 8 + k), (4 + k, 9 + k)]
@@ -18969,9 +18970,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             return
         n = max(18, int(18 * ui_zoom()))
         off = tk.PhotoImage(width=n, height=n); on = tk.PhotoImage(width=n, height=n)
-        bgc, edge, blue = "#2d3244", "#d8dde8", "#1a73e8"
+        bgc, edge, blue = "#ffffff", "#c9cfda", "#1a56c4"        # khaali safed, bhara gehra neela (Bob jaisa)
         off.put(bgc, to=(0, 0, n, n)); on.put(blue, to=(0, 0, n, n))
-        for im, ec in ((off, edge), (on, "#ffffff")):
+        for im, ec in ((off, edge), (on, blue)):
             im.put(ec, to=(0, 0, n, 2)); im.put(ec, to=(0, n - 2, n, n)); im.put(ec, to=(0, 0, 2, n)); im.put(ec, to=(n - 2, 0, n, n))
         t = max(2, n // 7)
         pts = []
