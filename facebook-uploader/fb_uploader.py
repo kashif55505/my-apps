@@ -13224,9 +13224,9 @@ class ProUIMixin:
         self._build_actlog_tab(actf)
         # ID Logs — pages se ALAG: har ID ki Active/Login history (OK / All done / Error + wajah),
         # saare khaane bhar kar — browser se ho ya LDPlayer se. Row par click = poori wajah. Danish
-        idf = ttk.Frame(nb)
-        nb.add(idf, text="  ID Logs  ")
-        self._build_id_logs_tab(idf)
+        # 'ID Logs' tab hata diya (Danish 17-Dec) — wahi sab Logs Viewer ke '👤 IDs' mein hai
+        idf = ttk.Frame(f)
+        self._build_id_logs_tab(idf)          # chhupa hua (purana code iska istemal karta hai)
         self._lv_mtime = 0
         self._idlog_mtime = 0
 
@@ -13636,7 +13636,10 @@ class ProUIMixin:
                                 "page": r.get("name") or a.get("name") or r.get("email") or acc_id,
                                 "ip": r.get("ip", ""), "ok": not bad, "posted": res,
                                 "err": r.get("issue", "") or (res if bad else ""), "via": v_, "activity": act,
-                                "files": "", "n_ok": 0 if bad else 1, "n_fail": 1 if bad else 0, "_idh": True})
+                                "files": "", "n_ok": 0 if bad else 1, "n_fail": 1 if bad else 0, "_idh": True,
+                                "_info": {k_: r.get(k_, "") or a.get(k_, "") for k_ in
+                                          ("uid", "email", "primary_loc", "created", "status", "vpn", "group",
+                                           "country", "dob", "gender")}})
         except Exception:
             pass
         return out
@@ -13644,6 +13647,15 @@ class ProUIMixin:
     def _lv_double(self, v, row, col, ev=None):
         """Double-click: Error (ya koi bhi kata hua khaana) -> poora likha (Bob jaisa). Page naam -> Page details."""
         e = {self._lv_key(x): x for x in post_log_load() + self._lv_idhist_entries()}.get(row[0])
+        if e and e.get("_idh"):                # ID ki line: poori jaankari (purane ID Logs jaisi)
+            inf = e.get("_info") or {}
+            labs = (("uid", "UID"), ("email", "Email"), ("primary_loc", "Primary Location"), ("created", "Creation Date"),
+                    ("status", "Status"), ("vpn", "VPN"), ("group", "Group"), ("country", "Country"), ("dob", "DOB"),
+                    ("gender", "Gender"))
+            txt = (f"ID: {e.get('page', '')}   ({e.get('via', '')})\nTime: {e.get('t', '')}\n"
+                   f"Result: {e.get('posted', '')}\nIssue: {e.get('err', '') or '—'}\nIP: {e.get('ip', '') or '—'}\n\n"
+                   + "\n".join(f"{lb}: {inf.get(k_, '') or '—'}" for k_, lb in labs))
+            return messagebox.showinfo("ID", txt, parent=v.get("win") or self)
         if col == "page" and len(row[1]) > 3:
             return self._page_detail(row[1][3])
         if not e:
