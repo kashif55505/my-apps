@@ -13317,7 +13317,7 @@ class ProUIMixin:
             ok += 0 if bad else 1
             key = f"i{i}|{k}"
             iss = r.get("issue", "")
-            out.append((key, [i, t12(t), who, via, ev, lv_short_err(iss) or ("" if not bad else iss[:40]), g("uid"),
+            out.append((key, [i, t12(t), who, via, ev, iss if lv_short_err(iss) or bad else "", g("uid"),
                               ipt or "", g("primary_loc"), g("status"), r.get("vpn", ""), g("group"),
                               g("country"), g("dob"), g("gender")], "fail" if bad else "ok"))
             self._idlog_rowmap[key] = {"id": k, "who": who, "ev": ev, "issue": iss, "via": via, "time": t12(t)}
