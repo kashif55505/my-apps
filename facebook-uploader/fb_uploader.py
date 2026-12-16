@@ -2998,7 +2998,7 @@ def parse_count(tok):
 
 def lv_num(x):
     """Logs ke number asal qeemat se: '3.3M' -> 3300000, '27,918' -> 27918, '3|3' -> 3. Na ho to None."""
-    t = str(x or "").split("|")[0].strip()
+    t = ("" if x is None else str(x)).split("|")[0].strip()
     if not t:
         return None
     v = parse_count(t)
@@ -13821,7 +13821,7 @@ class ProUIMixin:
         """Page Manager — bilkul Bob Prime jaisa (Danish 17-Dec): Pages | Set Info tabs, hari = monetized,
         peeli = masla ('⚠ Has issues' / asal masla), neeche Total | Selected | Issues | Monetize."""
         BG, HEAD = "#262a36", "#0d2a4f"
-        w = tk.Toplevel(self); w.title("Page Manager"); w.configure(bg=BG); w.transient(self)
+        w = tk.Toplevel(self); w.title("Page Manager"); w.configure(bg=BG)   # transient nahi: Minimize/Maximize buttons rahen
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         ww, wh = min(1500, int(sw * 0.85)), min(820, int(sh * 0.85))
         w.geometry(f"{ww}x{wh}+{max(0, (sw - ww) // 2)}+{max(0, (sh - wh) // 4)}")
@@ -13866,7 +13866,9 @@ class ProUIMixin:
             t_ = LVTable(holder, cols, checkbox=True, select=True, font_size=12, row_scale=2.0,
                          widths={"no": 60, "ld": 50}, fixed=("no", "ld"),
                          on_check=lambda sel: foot(), on_select=lambda sel: foot(),
-                         on_menu=lambda row, e: menu(row, e), on_double=lambda row, col=None, e=None: dbl(row, col, e))
+                         on_menu=lambda row, e: menu(row, e), on_double=lambda row, col=None, e=None: dbl(row, col, e),
+                         on_sort=lambda k: draw())
+            t_.LINE = "#4b5263"            # khaano ki lakeeren saaf nazar aayen (Bob jaisa grid)
             tbls[k_] = t_
         foot_f = tk.Frame(w, bg="#1e2229"); foot_f.pack(fill="x")
         fl = {}
@@ -13922,6 +13924,38 @@ class ProUIMixin:
                 rows.sort(key=lambda r: 0 if is_issue(r["st"]) else 1)
             else:
                 rows.sort(key=lambda r: (r["no"] if isinstance(r["no"], int) else 10 ** 6, r["name"].lower()))
+            # heading click se sort (Logs jaisa): 1st / ulta / pehle jaisa
+            _t = tbls[st_["tab"]]
+            hk, hrev = _t.sort_key, _t.sort_rev
+            if hk:
+                inf0 = info_d()
+
+                def _v(r):
+                    st = r["st"]; pi = inf0.get(r["name"], {})
+                    return {"no": None, "ld": r["no"], "name": r["name"], "pid": r["pid"], "fol": st.get("followers"),
+                            "mon": st.get("monetization"), "reach": st.get("reach"), "st": st.get("status"),
+                            "upd": st.get("updated"), "grp": r["group"], "pic": pi.get("pic"), "cover": pi.get("cover"),
+                            "bio": pi.get("bio"), "email": pi.get("email"), "city": pi.get("city")}.get(hk)
+                if hk == "no":
+                    rows = rows[::-1] if hrev else rows
+                elif hk in ("fol", "reach", "ld"):
+                    have = [r for r in rows if lv_num(_v(r)) is not None]
+                    none_ = [r for r in rows if lv_num(_v(r)) is None]
+                    have.sort(key=lambda r: lv_num(_v(r)), reverse=((hk != "ld") != hrev))   # zyada upar (LD: chhota upar)
+                    rows = have + none_
+                elif hk == "mon":
+                    rows.sort(key=lambda r: 0 if is_mon(r["st"]) else 1, reverse=hrev)
+                elif hk == "st":
+                    rows.sort(key=lambda r: (0 if str(r["st"].get("status") or "") in ("Good", "OK") else
+                                             (2 if not r["st"].get("status") else 1)) if not hrev else
+                              (0 if is_issue(r["st"]) else (1 if r["st"].get("status") else 2)))
+                elif hk == "upd":
+                    rows.sort(key=lambda r: str(_v(r) or ""), reverse=not hrev)                   # naya upar
+                else:
+                    filled = [r for r in rows if str(_v(r) or "").strip()]
+                    empty = [r for r in rows if not str(_v(r) or "").strip()]
+                    filled.sort(key=lambda r: str(_v(r)).lower(), reverse=hrev)
+                    rows = filled + empty
             inf = info_d()
             out, keymap = [], {}
             for n, r in enumerate(rows, 1):
@@ -19015,13 +19049,25 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             pass
         rows = []
         dn = "MTWTFSS"
+        _ps = page_stats_load()
         for p in sorted(pages, key=lambda x: (x.get("ld", 0), x.get("name", ""))):
             files = len(_ld_video_files(p.get("reel_dir", ""))) if p.get("reel_dir") else 0
             days = "".join(dn[i] if d else "·" for i, d in enumerate(p.get("days") or [True] * 7))
             vals = [p.get("ld"), p.get("name", ""), p.get("status", ""), ", ".join(s["time"] for s in p.get("slots", [])),
                     p.get("reel_dir", "") or "—", files, p.get("post_num", 1), p.get("upload_wait", 30),
                     "✔" if p.get("delete") else "", days, "✔" if p.get("enabled") else "", hist.get(p.get("name"), "")]
-            tag = "mon" if p.get("enabled") else ("issue" if not p.get("reel_dir") else "ok")
+            # Danish 17-Dec: sab hare nahi — hara sirf monetized page, peela = masla / folder nahi
+            _st = _ps.get(p.get("name", ""), {})
+            _m = str(_st.get("monetization") or "").strip()
+            _x = str(_st.get("status") or "").strip()
+            if _x and _x not in ("Good", "Unknown", "OK"):
+                tag = "issue"
+            elif _m and _m not in ("No", "Unknown", "Not eligible", "-"):
+                tag = "mon"
+            elif not p.get("reel_dir"):
+                tag = "issue"
+            else:
+                tag = "ok"
             rows.append((p["id"], vals, tag))
         self._ldp_ptbl.set_rows(rows)
         self._ldp_pfoot.config(text=f"Total: {len(pages)}   Enabled: {sum(1 for p in pages if p.get('enabled'))}   "
