@@ -19024,6 +19024,15 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         chk(top, "Enable Schedule Post", self._ldp_sched).pack(side="left")
         chk(top, "Enable Post When Run (▶)", self._ldp_pwr).pack(side="left", padx=12)
         btn(top, "▶ Post ticked pages now", lambda: self._ldp_post_now(self._ldp_post_ticked()), bg=B["green"]).pack(side="right")
+        # Danish 17-Dec: ek click — saare Enabled (posting wale) pages upar
+        self._ldp_en_top = False
+
+        def _en_top():
+            self._ldp_en_top = not self._ldp_en_top
+            self._ldp_entop_btn.config(text=("☰ All pages (LD order)" if self._ldp_en_top else "⬆ Enabled pages upar"))
+            self._ldp_post_refresh()
+        self._ldp_entop_btn = btn(top, "⬆ Enabled pages upar", _en_top)
+        self._ldp_entop_btn.pack(side="right", padx=(0, 8))
         self._ldp_pfoot = lab(top, "", fg=B["muted"]); self._ldp_pfoot.pack(side="right", padx=12)
         cols = [("ld", "LD"), ("pg", "Page Name"), ("st", "Status"), ("tm", "Time"), ("fl", "Reels Folder"), ("fc", "Files"),
                 ("pn", "Posts"), ("wt", "Wait"), ("dl", "Delete"), ("dy", "Days"), ("en", "Enabled"), ("last", "Last post")]
@@ -19031,7 +19040,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                                  widths={"ld": 46, "pg": 170, "st": 70, "tm": 110, "fl": 260, "fc": 60, "pn": 56, "wt": 56,
                                          "dl": 60, "dy": 120, "en": 70, "last": 150},
                                  fixed=("ld", "fc", "pn", "wt", "dl", "en"), on_menu=self._ldp_post_menu,
-                                 on_double=lambda row: self._ldp_edit_page(row[0]))
+                                 on_double=lambda row, *a: self._ldp_edit_page(row[0]),
+                                 on_sort=lambda k: self._ldp_post_refresh())
         self._ldp_ptbl.pack(fill="both", expand=True, padx=10, pady=(0, 10))
         self._ldp_post_refresh()
 
@@ -19060,6 +19070,22 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                     "✔" if p.get("delete") else "", days, "✔" if p.get("enabled") else "", hist.get(p.get("name"), "")]
             tag = "ok"          # Danish 17-Dec: Auto Post mein kisi page ka rang nahi (sirf posting list)
             rows.append((p["id"], vals, tag))
+        # sort: '⬆ Enabled pages upar' button ya heading click (1st / ulta / pehle jaisa)
+        t_ = self._ldp_ptbl
+        ci = {"ld": 0, "pg": 1, "st": 2, "tm": 3, "fl": 4, "fc": 5, "pn": 6, "wt": 7, "dl": 8, "dy": 9, "en": 10, "last": 11}
+        if t_.sort_key in ci:
+            i_ = ci[t_.sort_key]
+            if t_.sort_key in ("ld", "fc", "pn", "wt"):
+                rows.sort(key=lambda r: (lv_num(r[1][i_]) if lv_num(r[1][i_]) is not None else -1),
+                          reverse=(t_.sort_key != "ld") != t_.sort_rev)
+            elif t_.sort_key in ("en", "dl"):
+                rows.sort(key=lambda r: 0 if r[1][i_] else 1, reverse=t_.sort_rev)
+            elif t_.sort_key == "last":
+                rows.sort(key=lambda r: str(r[1][i_] or ""), reverse=not t_.sort_rev)
+            else:
+                rows.sort(key=lambda r: (0 if str(r[1][i_]).strip() else 1, str(r[1][i_]).lower()), reverse=t_.sort_rev)
+        elif getattr(self, "_ldp_en_top", False):
+            rows.sort(key=lambda r: 0 if r[1][10] else 1)          # stable: LD tarteeb bachi rahe
         self._ldp_ptbl.set_rows(rows)
         self._ldp_pfoot.config(text=f"Total: {len(pages)}   Enabled: {sum(1 for p in pages if p.get('enabled'))}   "
                                     f"No folder: {sum(1 for p in pages if not p.get('reel_dir'))}")
