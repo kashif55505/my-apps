@@ -16936,18 +16936,31 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.after(15 * 60 * 1000, self._auto_update_tick)
 
     def _restart_app(self):
-        """App band kar ke khud dobara kholo."""
+        """App band kar ke khud dobara kholo (Text size waghaira ke baad) — Danish 17-Dec: khud wapas khule.
+        Pehle 'timeout' wala tareeqa chhupi window mein fail ho kar nayi copy foran chala deta tha, aur wo purani
+        copy ko chalta dekh kar band ho jati thi. Ab nayi copy '--restarted' ke saath khulti hai aur lock milne
+        tak (20s) intezaar karti hai."""
         env = {k: v for k, v in os.environ.items()
                if not k.upper().startswith(("_MEI", "_PYI", "PYINSTALLER"))}
         env.pop("TCL_LIBRARY", None); env.pop("TK_LIBRARY", None)
-        if getattr(sys, "frozen", False):
-            cmd = f'timeout /t 3 /nobreak >nul & start "" "{sys.executable}"'
-        else:
-            cmd = f'timeout /t 3 /nobreak >nul & start "" "{sys.executable}" "{os.path.abspath(__file__)}"'
+        args = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.abspath(__file__)]
+        args.append("--restarted")
         try:
-            subprocess.Popen(["cmd", "/c", cmd], env=env, **_NOWIN)
+            lk = globals().get("_INSTANCE_LOCK")
+            if lk:
+                lk.close()                     # lock chhoro taake nayi copy le sake
         except Exception:
             pass
+        try:
+            flags = 0x00000008 | 0x00000200 if sys.platform.startswith("win") else 0   # DETACHED | NEW_GROUP
+            subprocess.Popen(args, env=env, creationflags=flags, close_fds=True,
+                             cwd=os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)))
+        except Exception:
+            try:
+                cmd = " ".join(f'"{x}"' for x in args)
+                subprocess.Popen(["cmd", "/c", f'ping -n 4 127.0.0.1 >nul & start "" {cmd}'], env=env, **_NOWIN)
+            except Exception:
+                pass
         try:
             self.destroy()
         finally:
@@ -21937,7 +21950,14 @@ def _single_instance_lock():
 
 def main():
     # Pehle se chal rahi ho to dubara na khule (tray me kai icon na aayein)
-    if sys.platform.startswith("win") and not _single_instance_lock():
+    _got = _single_instance_lock() if sys.platform.startswith("win") else True
+    if not _got and "--restarted" in sys.argv:          # restart: purani copy band hone tak intezaar
+        for _ in range(40):
+            time.sleep(0.5)
+            if _single_instance_lock():
+                _got = True
+                break
+    if sys.platform.startswith("win") and not _got:
         try:      # doosri copy khulne ki koshish crash nahi — chhote update ka nishan hatao
             os.remove(os.path.join(DATA_DIR, "code", "starting.flag"))
         except Exception:
