@@ -13614,9 +13614,36 @@ class ProUIMixin:
             self.lg_posts = tv
         return v
 
+    def _lv_idhist_entries(self, via=None):
+        """ID Logs (Login / Active nateeje) ko Logs Viewer ki lines jaisa banao — 'IDs' button par dono ek saath."""
+        out = []
+        try:
+            accs = {a["id"]: (i, a) for i, a in enumerate(load_accounts(), 1)}
+            for acc_id, lst in (all_id_history() or {}).items():
+                no, a = accs.get(acc_id, ("", {}))
+                v_ = "LDPlayer" if str(a.get("ld_index") or "").strip().isdigit() else "Browser"
+                if via and via != v_:
+                    continue
+                for r in lst[-50:]:
+                    res = r.get("result") or str(r.get("event", ""))
+                    bad = res == "Error" or any(w in res.lower() for w in ("fail", "error", "checkpoint", "suspend"))
+                    lab = str(r.get("run_label") or "")
+                    act = "Active" if "active" in lab.lower() else "Login"
+                    t = str(r.get("time", ""))
+                    out.append({"id": f"idh|{r.get('run', '')}|{acc_id}", "batch": "ID-" + str(r.get("run", "")),
+                                "parent": "", "acc_id": acc_id, "t": t, "start": t,
+                                "acc": (str(a.get("ld_index")).strip() if v_ == "LDPlayer" else no),
+                                "page": r.get("name") or a.get("name") or r.get("email") or acc_id,
+                                "ip": r.get("ip", ""), "ok": not bad, "posted": res,
+                                "err": r.get("issue", "") or (res if bad else ""), "via": v_, "activity": act,
+                                "files": "", "n_ok": 0 if bad else 1, "n_fail": 1 if bad else 0, "_idh": True})
+        except Exception:
+            pass
+        return out
+
     def _lv_double(self, v, row, col, ev=None):
         """Double-click: Error (ya koi bhi kata hua khaana) -> poora likha (Bob jaisa). Page naam -> Page details."""
-        e = {self._lv_key(x): x for x in post_log_load()}.get(row[0])
+        e = {self._lv_key(x): x for x in post_log_load() + self._lv_idhist_entries()}.get(row[0])
         if col == "page" and len(row[1]) > 3:
             return self._page_detail(row[1][3])
         if not e:
@@ -13805,7 +13832,7 @@ class ProUIMixin:
         return a
 
     def _lv_menu(self, v, row, ev):
-        lst = post_log_load()
+        lst = post_log_load() + self._lv_idhist_entries()
         by_key = {self._lv_key(x): x for x in lst}
         e = by_key.get(row[0])
         if not e:
@@ -13926,6 +13953,8 @@ class ProUIMixin:
                 _idact = ("active", "check ip", "start", "error", "login", "id info")
                 is_id = lambda e: str(e.get("activity", "")).strip().lower() in _idact
                 lst = [e for e in lst if (is_id(e) if kind == "IDs" else not is_id(e))]
+                if kind == "IDs":
+                    lst = lst + self._lv_idhist_entries(v.get("via"))     # ID Logs ki lines bhi yahan (Danish 17-Dec)
             batches = self._lv_batches(lst)
             try:
                 v["batch_cb"].config(values=["Latest run", "All runs"] + batches)
