@@ -10320,7 +10320,27 @@ class Automation:
         return False
 
     def _ensure_publish_now(self):
-        """Agar 'Scheduling options' mein schedule chuna ho to 'Publish now / Share now' chuno."""
+        """Schedule KABHI nahi — hamesha 'Publish now / Share now' chuno. Do posts ka 20-30s gap
+        sirf LOCAL wait hai (code khud rukta hai), use Facebook ki schedule-date mat banne do. Danish."""
+        # 1) koi 'Schedule' toggle/switch ON ho to usko OFF karo
+        try:
+            for el in self.page.query_selector_all("[role='switch'], input[type='checkbox']"):
+                try:
+                    lab = el.get_attribute("aria-label") or ""
+                    near = el.evaluate("e => ((e.closest('label,[role=\\'button\\'],div')||e).innerText||'')") or ""
+                except Exception:
+                    lab = near = ""
+                if "schedul" in (lab + " " + near).lower() and el.is_visible():
+                    checked = (el.get_attribute("aria-checked") or el.get_attribute("checked") or "").lower()
+                    if checked in ("true", "checked", "1", "on"):
+                        try:
+                            el.click(timeout=2000); time.sleep(0.6)
+                            self.log(T("Turned OFF the Schedule toggle.", "Schedule toggle OFF kiya."))
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+        # 2) 'Publish now / Share now / Post now' radio pakka chuno
         for lbl in ("Publish now", "Share now", "Post now", "Now"):
             try:
                 for el in self.page.query_selector_all(f"[role='radio']:has-text('{lbl}'), label:has-text('{lbl}'), "
