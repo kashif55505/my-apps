@@ -1348,7 +1348,14 @@ def fb_browser_launch(pw, account, cfg, headless=False, log=print):
     try:
         # chhote (patle) browser mein poora Facebook nazar aaye — zoom-out (Danish)
         zf = float(cfg.get("fbb_zoom2", 0.8) or 1)      # 0.67 bohot chhota tha -> 0.8
-        if cfg.get("fbb_mobile_strip", True) and cfg.get("fbb_auto_tile", True) and 0.3 < zf < 1:
+        if cfg.get("fbb_fit_full", True):
+            # Danish: browser chhota ho ya bara, Facebook ka POORA desktop layout (baayein menu +
+            # daayein contacts) nazar aaye — LDPlayer ki tarah sirf chhota/bara ho, kuch chhupe nahi.
+            # Facebook ko hamesha fbb_fit_w (1280) ki chaurai milti hai; window us hisaab se scale.
+            W0 = max(900, int(cfg.get("fbb_fit_w", 1280) or 1280))
+            zf = max(0.25, min(1.0, (ww - 16) / float(W0)))
+        if (cfg.get("fbb_fit_full", True) or (cfg.get("fbb_mobile_strip", True) and cfg.get("fbb_auto_tile", True))) \
+                and 0.24 < zf < 1:
             try:
                 import ctypes
                 ss = ctypes.windll.user32.GetDpiForSystem() / 96.0
