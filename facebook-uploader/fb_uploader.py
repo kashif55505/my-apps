@@ -13239,9 +13239,10 @@ class ProUIMixin:
             self.after(4000, _tick)
         self.after(4000, _tick)
 
-    _IDLOG_COLS = [("no", "No."), ("t", "Time"), ("id", "ID"), ("src", "Via"), ("ev", "Result"), ("issue", "Reason / Error"),
-                   ("uid", "UID"), ("ip", "IP Location"), ("pl", "Primary Loc"), ("st", "Status"), ("vpn", "VPN"),
-                   ("gr", "Group"), ("co", "Country"), ("dob", "DOB"), ("ge", "Gender")]
+    # bilkul 'Full ID History' popup jaise khaane (Danish 17-Dec)
+    _IDLOG_COLS = [("no", "No."), ("t", "Time"), ("id", "ID"), ("ev", "Result"), ("issue", "Issue"), ("uid", "UID"),
+                   ("ip", "IP Location"), ("pl", "Primary Location"), ("cr", "Creation Date"), ("st", "Status"),
+                   ("vpn", "VPN"), ("gr", "Group"), ("co", "Country"), ("dob", "DOB"), ("ge", "Gender")]
 
     def _build_id_logs_tab(self, parent):
         """ID Logs — Logs Viewer jaisa (Danish 17-Dec): heading click sort, mouse se rows chuno (hari),
@@ -13259,7 +13260,10 @@ class ProUIMixin:
         tk.Button(bar, text=T("Full ID History", "Poori ID History"), command=self._show_id_history, bg="#2d7de0",
                   fg="white", relief="flat", font=("Segoe UI", 10, "bold"), padx=10, cursor="hand2").pack(side="right", padx=10)
         self._idlog_checked = set()
-        t_ = LVTable(parent, self._IDLOG_COLS, checkbox=True, select=True, font_size=11,
+        t_ = LVTable(parent, self._IDLOG_COLS, checkbox=True, select=True, align="center", font_size=11, row_scale=1.9,
+                     widths={"no": 50, "t": 175, "id": 190, "ev": 110, "issue": 300, "uid": 160, "ip": 150, "pl": 160,
+                             "cr": 130, "st": 100, "vpn": 90, "gr": 100, "co": 120, "dob": 110, "ge": 80},
+                     fixed=tuple(k for k, _ in self._IDLOG_COLS),
                      on_check=lambda sel: None, on_menu=self._idlog_menu,
                      on_double=lambda row, *a: self._idlog_show_reason(row),
                      on_sort=lambda k: self._idlogs_refresh())
@@ -13317,11 +13321,12 @@ class ProUIMixin:
             ok += 0 if bad else 1
             key = f"i{i}|{k}"
             iss = r.get("issue", "")
-            out.append((key, [i, t12(t), who, via, ev, iss if lv_short_err(iss) or bad else "", g("uid"),
-                              ipt or "", g("primary_loc"), g("status"), r.get("vpn", ""), g("group"),
-                              g("country"), g("dob"), g("gender")], "fail" if bad else "ok"))
+            out.append((key, [i, t12(t), who, ev, iss if lv_short_err(iss) or bad else "", g("uid"),
+                              ipt or "-", g("primary_loc"), g("created"), g("status"), r.get("vpn", ""), g("group"),
+                              g("country"), g("dob"), g("gender")],
+                        "fail" if bad else ("mon" if ev == "All done" else "ok")))
             self._idlog_rowmap[key] = {"id": k, "who": who, "ev": ev, "issue": iss, "via": via, "time": t12(t)}
-        out = table_sort_rows(tbl, out, {"no": "low", "t": "date", "id": "text", "src": "text", "ev": "text",
+        out = table_sort_rows(tbl, out, {"no": "low", "t": "date", "id": "text", "ev": "text", "cr": "text",
                                          "issue": "text", "uid": "text", "ip": "text", "pl": "text", "st": "status",
                                          "vpn": "text", "gr": "text", "co": "text", "dob": "text", "ge": "text"})
         tbl.checked = self._idlog_checked
