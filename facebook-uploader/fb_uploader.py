@@ -13212,8 +13212,8 @@ class ProUIMixin:
         self._lv_checked = set()
         self._lg_err_top = False
         self._lv_build(lv, popup=False)
-        self.lg_act = tk.Text(nb, font=("Consolas", 10), relief="flat")
-        nb.add(self.lg_act, text="  Activity Log  ")
+        # 'Activity Log' tab hata diya (Danish 17-Dec) — wahi cheez neeche Live log mein hai
+        self.lg_act = tk.Text(f)              # chhupa hua (purana code is mein likhta hai)
         # ID Logs — pages se ALAG: har ID ki Active/Login history (OK / All done / Error + wajah),
         # saare khaane bhar kar — browser se ho ya LDPlayer se. Row par click = poori wajah. Danish
         idf = ttk.Frame(nb)
@@ -13239,46 +13239,40 @@ class ProUIMixin:
             self.after(4000, _tick)
         self.after(4000, _tick)
 
+    _IDLOG_COLS = [("no", "No."), ("t", "Time"), ("id", "ID"), ("src", "Via"), ("ev", "Result"), ("issue", "Reason / Error"),
+                   ("uid", "UID"), ("ip", "IP Location"), ("pl", "Primary Loc"), ("st", "Status"), ("vpn", "VPN"),
+                   ("gr", "Group"), ("co", "Country"), ("dob", "DOB"), ("ge", "Gender")]
+
     def _build_id_logs_tab(self, parent):
-        bar = ttk.Frame(parent); bar.pack(fill="x", padx=6, pady=4)
-        ttk.Label(bar, text=T("Run:", "Run:")).pack(side="left")
+        """ID Logs — Logs Viewer jaisa (Danish 17-Dec): heading click sort, mouse se rows chuno (hari),
+        right-click Select (tick) / Run again (Activity dobara) / Login again, double-click = poori wajah."""
+        bar = tk.Frame(parent, bg="#23272f"); bar.pack(fill="x")
+        tk.Label(bar, text=T("Run:", "Run:"), bg="#23272f", fg="#e8edf7", font=("Segoe UI", 11)).pack(side="left", padx=(10, 4), pady=8)
         self._idlog_run = tk.StringVar(value=T("Latest run", "Latest run"))
-        self._idlog_cb = ttk.Combobox(bar, textvariable=self._idlog_run, state="readonly", width=26)
+        self._idlog_cb = ttk.Combobox(bar, textvariable=self._idlog_run, state="readonly", width=26, font=("Segoe UI", 11))
         self._idlog_cb.pack(side="left", padx=4)
         self._idlog_cb.bind("<<ComboboxSelected>>", lambda e: self._idlogs_refresh())
-        ttk.Button(bar, text="⟳", width=3, command=self._idlogs_refresh).pack(side="left", padx=2)
-        self._idlog_count = ttk.Label(bar, text=""); self._idlog_count.pack(side="left", padx=8)
-        ttk.Button(bar, text=T("Open full ID History (login again, open browser)", "Poori ID History kholo"),
-                   command=self._show_id_history).pack(side="right", padx=2)
-        cols = [("no", "No.", 46), ("t", "Time", 150), ("id", "ID", 170), ("src", "Via", 70),
-                ("ev", "Result", 90), ("issue", "Reason / Error", 280), ("uid", "UID", 140),
-                ("ip", "IP Location", 130), ("pl", "Primary Loc", 130), ("st", "Status", 100),
-                ("vpn", "VPN", 80), ("gr", "Group", 90), ("co", "Country", 90), ("dob", "DOB", 90), ("ge", "Gender", 70)]
-        wrap = ttk.Frame(parent); wrap.pack(fill="both", expand=True, padx=6, pady=(0, 6))
-        self._idlog_tree = ttk.Treeview(wrap, columns=[c for c, _, _ in cols], show="headings",
-                                        style="Acc.Treeview", selectmode="browse")
-        for c, h, w in cols:
-            self._idlog_tree.heading(c, text=h, anchor="w")
-            self._idlog_tree.column(c, width=w, anchor="w", stretch=(c in ("issue", "uid")))
-        self._idlog_tree.tag_configure("fail", foreground="#ff6b6b")
-        self._idlog_tree.tag_configure("ok", foreground="#3ee07a")
-        self._idlog_tree.tag_configure("done", foreground="#5bd1ff")
-        sb = ttk.Scrollbar(wrap, orient="vertical", command=self._idlog_tree.yview)
-        self._idlog_tree.configure(yscrollcommand=sb.set)
-        sb.pack(side="right", fill="y"); self._idlog_tree.pack(side="left", fill="both", expand=True)
-        self._idlog_tree.bind("<<TreeviewSelect>>", self._idlog_show_reason)
-        self._idlog_detail = tk.Text(parent, height=3, font=("Consolas", 10), relief="flat",
-                                     bg="#1f2126", fg="#e8edf7", wrap="word")
-        self._idlog_detail.pack(fill="x", padx=6, pady=(0, 6))
-        self._idlog_detail.insert("1.0", T("Click a row to see the full reason / error for that ID.",
-                                           "Kisi row par click karo — us ID ki poori wajah / error yahan."))
-        self._idlog_detail.config(state="disabled")
+        tk.Button(bar, text="⟳", command=self._idlogs_refresh, bg="#3a4258", fg="white", relief="flat",
+                  font=("Segoe UI", 12, "bold"), padx=8, cursor="hand2").pack(side="left", padx=4)
+        self._idlog_count = tk.Label(bar, text="", bg="#23272f", fg="#9fb0cc", font=("Segoe UI", 10))
+        self._idlog_count.pack(side="left", padx=8)
+        tk.Button(bar, text=T("Full ID History", "Poori ID History"), command=self._show_id_history, bg="#2d7de0",
+                  fg="white", relief="flat", font=("Segoe UI", 10, "bold"), padx=10, cursor="hand2").pack(side="right", padx=10)
+        self._idlog_checked = set()
+        t_ = LVTable(parent, self._IDLOG_COLS, checkbox=True, select=True, font_size=11,
+                     on_check=lambda sel: None, on_menu=self._idlog_menu,
+                     on_double=lambda row, *a: self._idlog_show_reason(row),
+                     on_sort=lambda k: self._idlogs_refresh())
+        t_.SEL_BG = "#22a447"
+        t_.checked = self._idlog_checked
+        t_.pack(fill="both", expand=True)
+        self._idlog_tree = t_
         self._idlog_rowmap = {}
         self._idlogs_refresh()
 
     def _idlogs_refresh(self):
-        tree = getattr(self, "_idlog_tree", None)
-        if tree is None:
+        tbl = getattr(self, "_idlog_tree", None)
+        if tbl is None:
             return
         import datetime as _dt
 
@@ -13296,27 +13290,21 @@ class ProUIMixin:
                     runs[r["run"]] = r.get("run_label") or r["run"]
         order = sorted(runs, reverse=True)
         LATEST = T("Latest run", "Latest run"); ALLR = T("All runs", "Saare runs")
-        vals = [LATEST, ALLR] + [runs[k] for k in order]
         try:
-            self._idlog_cb["values"] = vals
+            self._idlog_cb["values"] = [LATEST, ALLR] + [runs[k] for k in order]
         except Exception:
             pass
         pick = self._idlog_run.get()
-        if pick == LATEST:
-            want = order[0] if order else "*"
-        elif pick == ALLR:
-            want = "*"
-        else:
-            want = next((k for k in order if runs[k] == pick), "*")
+        want = (order[0] if order else "*") if pick == LATEST else ("*" if pick == ALLR else
+                                                                  next((k for k in order if runs[k] == pick), "*"))
         recs = []
         for k, lst in data.items():
             for r in lst:
                 if want == "*" or r.get("run", "") == want:
                     recs.append((str(r.get("time", "")), k, accs.get(k, {}), r))
         recs.sort(key=lambda x: x[0], reverse=True)
-        tree.delete(*tree.get_children())
         self._idlog_rowmap = {}
-        ok = 0
+        out, ok = [], 0
         for i, (t, k, a, r) in enumerate(recs, 1):
             g = lambda key, akey=None: r.get(key) or a.get(akey or key, "") or ""
             who = r.get("name") or ("" if a.get("_noname") else a.get("name", "")) or r.get("email") or a.get("email") or k
@@ -13325,39 +13313,92 @@ class ProUIMixin:
             ii = a.get("ip_info") or {}
             ipt = r.get("ip") or ", ".join(x for x in (ii.get("city", ""), ii.get("countryCode", "")) if x)
             evl = ev.lower()
-            tag = "fail" if any(w in evl for w in ("error", "fail", "suspend", "checkpoint")) else (
-                "done" if "done" in evl else "ok")
-            if tag != "fail":
-                ok += 1
-            iid = tree.insert("", "end", values=(i, t12(t), who, via, ev, r.get("issue", ""), g("uid"),
-                              ipt or "-", g("primary_loc"), g("status"), r.get("vpn", ""), g("group"),
-                              g("country"), g("dob"), g("gender")), tags=(tag,))
-            self._idlog_rowmap[iid] = {"id": k, "who": who, "ev": ev, "issue": r.get("issue", ""), "via": via, "time": t12(t)}
+            bad = any(w in evl for w in ("error", "fail", "suspend", "checkpoint"))
+            ok += 0 if bad else 1
+            key = f"i{i}|{k}"
+            iss = r.get("issue", "")
+            out.append((key, [i, t12(t), who, via, ev, lv_short_err(iss) or ("" if not bad else iss[:40]), g("uid"),
+                              ipt or "", g("primary_loc"), g("status"), r.get("vpn", ""), g("group"),
+                              g("country"), g("dob"), g("gender")], "fail" if bad else "ok"))
+            self._idlog_rowmap[key] = {"id": k, "who": who, "ev": ev, "issue": iss, "via": via, "time": t12(t)}
+        out = table_sort_rows(tbl, out, {"no": "low", "t": "date", "id": "text", "src": "text", "ev": "text",
+                                         "issue": "text", "uid": "text", "ip": "text", "pl": "text", "st": "status",
+                                         "vpn": "text", "gr": "text", "co": "text", "dob": "text", "ge": "text"})
+        tbl.checked = self._idlog_checked
+        tbl.set_rows(out)
         try:
             self._idlog_count.config(text=T(f"{len(recs)} ID(s)  ·  ✔ {ok}  ✖ {len(recs) - ok}",
                                             f"{len(recs)} IDs  ·  ✔ {ok}  ✖ {len(recs) - ok}"))
         except Exception:
             pass
 
-    def _idlog_show_reason(self, _e=None):
-        tree = getattr(self, "_idlog_tree", None)
-        if tree is None:
+    def _idlog_menu(self, row, ev):
+        tbl = self._idlog_tree
+        here = (set(tbl.selected) | {row[0]}) if row[0] in tbl.selected else {row[0]}
+        if row[0] not in tbl.selected:
+            tbl._sel_set([row[0]])
+
+        def tick(keys, on):
+            for k_ in keys:
+                (self._idlog_checked.add if on else self._idlog_checked.discard)(k_)
+            tbl._draw()
+
+        def picked():
+            ks = set(self._idlog_checked) if (self._idlog_checked and row[0] in self._idlog_checked) else here
+            ids = []
+            for k_ in ks:
+                i_ = self._idlog_rowmap.get(k_, {}).get("id")
+                if i_ and i_ not in ids:
+                    ids.append(i_)
+            return [a for a in load_accounts() if a["id"] in ids and not a.get("empty")]
+
+        def run_again():
+            accs = picked()
+            if not accs:
+                return
+            if not messagebox.askyesno("Run again", T(f"Run the activity again on {len(accs)} ID(s)?",
+                                                      f"{len(accs)} ID(s) par Activity dobara chalayein?")):
+                return
+            ld = [a for a in accs if str(a.get("ld_index") or "").strip().isdigit()]
+            br = [a for a in accs if a not in ld]
+            if br:
+                self._start_active_batch(br)
+            if ld:
+                self._ldp_start([(int(a["ld_index"]), [("active", None)]) for a in ld])
+
+        def relogin():
+            accs = [a for a in picked() if not str(a.get("ld_index") or "").strip().isdigit()]
+            if accs:
+                self._start_login_job(accs, self._open_at_once(), bool(self.login_detect.get()))
+        m = tk.Menu(self, tearoff=0, **{k: MENU_STYLE[k] for k in ("bg", "fg", "activebackground", "activeforeground")})
+        m.add_command(label="✔  Select", command=lambda: tick(here, True))
+        m.add_command(label="☐  Unselect", command=lambda: tick(here, False))
+        m.add_command(label="✔✔  " + T("Select all failed", "Saari failed select"),
+                      command=lambda: tick([k for k, _v, tg in tbl.rows if tg == "fail"], True))
+        m.add_command(label="✔✔  " + T("Select all", "Sab select"), command=lambda: tick([k for k, _v, _t in tbl.rows], True))
+        m.add_command(label="☐☐  " + T("Unselect all", "Sab unselect"), command=lambda: (self._idlog_checked.clear(), tbl._draw()))
+        m.add_separator()
+        m.add_command(label="▶  " + T("Run again (activity)", "Run again (Activity dobara)"), command=run_again)
+        m.add_command(label="🔑  " + T("Login again", "Dobara login"), command=relogin)
+        m.add_command(label="🌐  " + T("Open browser", "Browser kholo"),
+                      command=lambda: [self._open_browser_for(a) for a in picked()[:5]
+                                       if not str(a.get("ld_index") or "").strip().isdigit()])
+        m.add_separator()
+        m.add_command(label="📄  " + T("Full reason", "Poori wajah"), command=lambda: self._idlog_show_reason(row))
+        try:
+            m.tk_popup(ev.x_root, ev.y_root)
+        finally:
+            m.grab_release()
+
+    def _idlog_show_reason(self, row=None):
+        info = self._idlog_rowmap.get(row[0] if row else "", {})
+        if not info:
             return
-        sel = tree.selection()
-        if not sel:
-            return
-        info = self._idlog_rowmap.get(sel[0], {})
         msg = T(f"ID: {info.get('who','')}\nVia: {info.get('via','')}   Time: {info.get('time','')}\n"
                 f"Result: {info.get('ev','')}\nReason / Error: {info.get('issue','') or '—'}",
                 f"ID: {info.get('who','')}\nVia: {info.get('via','')}   Waqt: {info.get('time','')}\n"
                 f"Natija: {info.get('ev','')}\nWajah / Error: {info.get('issue','') or '—'}")
-        try:
-            self._idlog_detail.config(state="normal")
-            self._idlog_detail.delete("1.0", "end")
-            self._idlog_detail.insert("1.0", msg)
-            self._idlog_detail.config(state="disabled")
-        except Exception:
-            pass
+        messagebox.showinfo("ID Logs", msg)
 
     # ---- Logs Viewer (Bob jaisa): run dropdown, checkbox, delete, export, folder, pop-out ----
     _LV_COLS = (("no", "No.", 5), ("acc", "ID", 4), ("t", "Timestamp", 19), ("page", "Account/Page", 20),
@@ -13449,6 +13490,7 @@ class ProUIMixin:
                                                   self._logs_refresh()),
                      on_menu=lambda row, e: self._lv_menu(v, row, e))
         tv.checked = self._lv_checked
+        tv.SEL_BG = "#22a447"            # mouse se chuni rows hari (Danish 17-Dec); right-click Select = tick
         tv.pack(fill="both", expand=True)
         tv.bind("<Configure>", lambda e, t=tv: _debounce(t, lambda: t.set_rows(t.rows)) if t.rows else None)
         v["tv"] = tv
@@ -13697,8 +13739,30 @@ class ProUIMixin:
         finally:
             m.grab_release()
 
+    _LV_ID_ACTS = ("active", "check ip", "start", "error", "login", "id info")
+
     def _lv_run_again(self, entries):
-        """Chuni hui rows ke pages par dobara posting — naya run, pehle wale run ke neeche alag patti mein."""
+        """Chuni hui rows dobara: page wali rows par dobara posting; ID wali rows (Active / Check IP / Login ...)
+        par dobara Activity — Browser IDs ke liye Active, LDPlayer ke liye us LD par Active (Danish 17-Dec)."""
+        id_rows = [e for e in entries if str(e.get("activity", "")).strip().lower() in self._LV_ID_ACTS]
+        entries = [e for e in entries if e not in id_rows]
+        if id_rows:
+            ld_idx = sorted({int(e["acc"]) for e in id_rows if e.get("via") == "LDPlayer" and str(e.get("acc", "")).isdigit()})
+            br = []
+            for e in id_rows:
+                if e.get("via") != "LDPlayer":
+                    a = self._lv_entry_acc(e)
+                    if a and a not in br:
+                        br.append(a)
+            n = len(ld_idx) + len(br)
+            if n and messagebox.askyesno("Run again", T(f"Run the activity again on {n} ID(s)?",
+                                                        f"{n} ID(s) par Activity dobara chalayein?")):
+                if br:
+                    self._start_active_batch(br)
+                if ld_idx:
+                    self._ldp_start([(i, [("active", None)]) for i in ld_idx])
+            if not entries:
+                return
         only, accs = {}, {}
         parent = ""
         for e in entries:
@@ -15451,7 +15515,7 @@ class LVTable(tk.Frame):
                 continue
             bg, fg = self.COLORS.get(tag, self.COLORS["ok"])
             if key in self.selected:
-                bg = "#1f5fae"
+                bg = getattr(self, "SEL_BG", "#1f5fae")
             b.create_rectangle(0, y0, total_w, y0 + rh, fill=bg, outline="")
             x = 0
             if self.checkbox:
@@ -18664,8 +18728,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         tabs = tk.Frame(right, bg=B["bg"]); tabs.pack(fill="x")
         self._ldp_tabs, self._ldp_tabbtn = {}, {}
         holder = tk.Frame(right, bg=B["panel"]); holder.pack(fill="both", expand=True)
-        for key, title in (("dev", "Devices"), ("act", "Active"), ("post", "Auto Post"), ("am", "Accounts"), ("pm", "Page Manager"),
-                           ("rep", "Logs")):          # Report -> Logs (Danish 17-Dec): sirf LDPlayer ke logs
+        # Report/Logs tab hata diya (Danish 17-Dec) — LDPlayer ke saare logs left side wale bade Logs mein hain
+        for key, title in (("dev", "Devices"), ("act", "Active"), ("post", "Auto Post"), ("am", "Accounts"), ("pm", "Page Manager")):
             fr = tk.Frame(holder, bg=B["panel"]); fr.place(relx=0, rely=0, relwidth=1, relheight=1)
             self._ldp_tabs[key] = fr
             b = tk.Label(tabs, text=f"   {title}   ", bg=B["bg"], fg=B["text"], font=("Segoe UI", 11, "bold"),
@@ -18676,7 +18740,6 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._ldp_build_devices(self._ldp_tabs["dev"], cfg)
         self._ldp_build_active(self._ldp_tabs["act"], cfg)
         self._ldp_build_post(self._ldp_tabs["post"], cfg)
-        self._ldp_build_report(self._ldp_tabs["rep"])
         self._ldp_build_pm(self._ldp_tabs["pm"])
         self._ldp_build_am(self._ldp_tabs["am"])
         self._ldp_tab("dev")
