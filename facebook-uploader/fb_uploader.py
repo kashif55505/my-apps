@@ -3126,6 +3126,12 @@ def table_sort_rows(tbl, rows, kinds):
     if kind == "mon":
         good = lambda r: str(val(r) or "").strip() not in _LV_BAD_MON
         return sorted(rows, key=lambda r: 0 if good(r) else 1, reverse=rev)
+    if kind == "bad_first":                      # Suspended / Checkpoint / Locked ... pehle upar, 2nd click neeche
+        def bad(r):
+            x = str(val(r) or "").strip().lower()
+            return bool(x) and x not in ("live", "good", "ok", "active", "-")
+        return sorted(rows, key=lambda r: (0 if bad(r) else (1 if str(val(r) or "").strip() else 2)) if not rev
+                      else (1 if bad(r) else (0 if str(val(r) or "").strip() else 2)))
     if kind == "status":
         def rank(r):
             x = str(val(r) or "").strip().lstrip("⚠ ").strip()
@@ -13212,8 +13218,10 @@ class ProUIMixin:
         self._lv_checked = set()
         self._lg_err_top = False
         self._lv_build(lv, popup=False)
-        # 'Activity Log' tab hata diya (Danish 17-Dec) — wahi cheez neeche Live log mein hai
         self.lg_act = tk.Text(f)              # chhupa hua (purana code is mein likhta hai)
+        actf = ttk.Frame(nb)
+        nb.add(actf, text="  Activity Log  ")
+        self._build_actlog_tab(actf)
         # ID Logs — pages se ALAG: har ID ki Active/Login history (OK / All done / Error + wajah),
         # saare khaane bhar kar — browser se ho ya LDPlayer se. Row par click = poori wajah. Danish
         idf = ttk.Frame(nb)
@@ -13230,6 +13238,8 @@ class ProUIMixin:
                     self._lv_mtime = m
                     if vis:
                         self._logs_refresh()
+                if getattr(self, "_cur_page", "") == "Logs":
+                    self._actlog_refresh()
                 im = os.path.getmtime(ID_HISTORY_FILE) if os.path.exists(ID_HISTORY_FILE) else 0
                 if im != self._idlog_mtime and getattr(self, "_cur_page", "") == "Logs":
                     self._idlog_mtime = im
@@ -13238,6 +13248,107 @@ class ProUIMixin:
                 pass
             self.after(4000, _tick)
         self.after(4000, _tick)
+
+    def _build_actlog_tab(self, parent):
+        """Activity Log — Live log ki har line table mein (Time / Kaun / Type / Kaam), sort + select (Danish 17-Dec)."""
+        bar = tk.Frame(parent, bg="#23272f"); bar.pack(fill="x")
+        self._act_q = tk.StringVar()
+        e_ = tk.Entry(bar, textvariable=self._act_q, width=24, font=("Segoe UI", 12), bg="#e9edf5", fg="#111", relief="flat")
+        e_.pack(side="left", padx=(10, 6), pady=8, ipady=4)
+        self._act_q.trace_add("write", lambda *_: self._actlog_refresh(force=True))
+        self._act_kind = tk.StringVar(value="All")
+        cb = ttk.Combobox(bar, textvariable=self._act_kind, values=["All", "Error", "OK", "Info"], width=8,
+                          state="readonly", font=("Segoe UI", 11))
+        cb.pack(side="left", padx=4); cb.bind("<<ComboboxSelected>>", lambda e: self._actlog_refresh(force=True))
+        tk.Button(bar, text="⟳", command=lambda: self._actlog_refresh(force=True), bg="#3a4258", fg="white", relief="flat",
+                  font=("Segoe UI", 12, "bold"), padx=8, cursor="hand2").pack(side="left", padx=4)
+        tk.Button(bar, text="🗑", command=lambda: (setattr(self, "_act_rows", []), self._actlog_refresh(force=True)),
+                  bg="#2d7de0", fg="white", relief="flat", font=("Segoe UI", 12, "bold"), padx=8,
+                  cursor="hand2").pack(side="left", padx=4)
+        self._act_count = tk.Label(bar, text="", bg="#23272f", fg="#9fb0cc", font=("Segoe UI", 10))
+        self._act_count.pack(side="left", padx=8)
+        self._act_checked = set()
+        t_ = LVTable(parent, [("no", "No."), ("t", "Time"), ("who", "ID / LD"), ("ty", "Type"), ("msg", "Activity")],
+                     checkbox=True, select=True, font_size=11, row_scale=1.9, align="w",
+                     widths={"no": 60, "t": 170, "who": 220, "ty": 80}, fixed=("no", "t", "ty"),
+                     on_sort=lambda k: self._actlog_refresh(force=True),
+                     on_double=lambda row, *a: messagebox.showinfo("Activity", str(row[1][4])),
+                     on_menu=self._actlog_menu)
+        t_.SEL_BG = "#22a447"
+        t_.checked = self._act_checked
+        t_.pack(fill="both", expand=True)
+        self._act_tbl = t_
+        self._act_n = -1
+
+    @staticmethod
+    def _act_split(msg):
+        m = str(msg)
+        who, rest = "", m
+        if m.startswith("[") and "]" in m:
+            who, rest = m[1:m.index("]")], m[m.index("]") + 1:].strip()
+        lo = m.lower()
+        if any(w in lo for w in ("error", "fail", "✘", "✖", "⚠", "⛔", "not done", "timeout", "checkpoint")):
+            ty = "Error"
+        elif any(w in lo for w in (" ok", "✔", "done", "published", "uploaded", "posted", "ho gaya", "khatam", "finished")):
+            ty = "OK"
+        else:
+            ty = "Info"
+        return who, ty, rest
+
+    def _actlog_refresh(self, force=False):
+        tbl = getattr(self, "_act_tbl", None)
+        rows_ = getattr(self, "_act_rows", [])
+        if tbl is None or (not force and len(rows_) == self._act_n):
+            return
+        self._act_n = len(rows_)
+        q = self._act_q.get().strip().lower()
+        kind = self._act_kind.get()
+        out = []
+        for i, (t, m) in enumerate(rows_[-3000:], 1):
+            who, ty, rest = self._act_split(m)
+            if kind != "All" and ty != kind:
+                continue
+            if q and q not in m.lower():
+                continue
+            out.append((f"a{i}", [i, t, who, ty, rest], "fail" if ty == "Error" else "ok"))
+        out.reverse()                                          # naya upar
+        if tbl.sort_key:
+            out = table_sort_rows(tbl, out, {"no": "low", "t": "date", "who": "text", "ty": "text", "msg": "text"})
+        tbl.checked = self._act_checked
+        tbl.set_rows(out)
+        try:
+            ne = sum(1 for _k, _v, tg in out if tg == "fail")
+            self._act_count.config(text=f"{len(out)} lines  ·  ✖ {ne}")
+        except Exception:
+            pass
+
+    def _actlog_menu(self, row, ev):
+        tbl = self._act_tbl
+        here = (set(tbl.selected) | {row[0]}) if row[0] in tbl.selected else {row[0]}
+        if row[0] not in tbl.selected:
+            tbl._sel_set([row[0]])
+
+        def tick(keys, on):
+            for k_ in keys:
+                (self._act_checked.add if on else self._act_checked.discard)(k_)
+            tbl._draw()
+
+        def copy():
+            ks = set(self._act_checked) or here
+            txt = "\n".join(f"{v[1]}  [{v[2]}]  {v[4]}" for k, v, _t in tbl.rows if k in ks)
+            self.clipboard_clear(); self.clipboard_append(txt)
+        m = tk.Menu(self, tearoff=0, **{k: MENU_STYLE[k] for k in ("bg", "fg", "activebackground", "activeforeground")})
+        m.add_command(label="✔  Select", command=lambda: tick(here, True))
+        m.add_command(label="☐  Unselect", command=lambda: tick(here, False))
+        m.add_command(label="✔✔  " + T("Select all errors", "Saare error select"),
+                      command=lambda: tick([k for k, _v, tg in tbl.rows if tg == "fail"], True))
+        m.add_command(label="☐☐  " + T("Unselect all", "Sab unselect"), command=lambda: (self._act_checked.clear(), tbl._draw()))
+        m.add_separator()
+        m.add_command(label="⧉  Copy", command=copy)
+        try:
+            m.tk_popup(ev.x_root, ev.y_root)
+        finally:
+            m.grab_release()
 
     # bilkul 'Full ID History' popup jaise khaane (Danish 17-Dec)
     _IDLOG_COLS = [("no", "No."), ("t", "Time"), ("id", "ID"), ("ev", "Result"), ("issue", "Issue"), ("uid", "UID"),
@@ -13257,8 +13368,7 @@ class ProUIMixin:
                   font=("Segoe UI", 12, "bold"), padx=8, cursor="hand2").pack(side="left", padx=4)
         self._idlog_count = tk.Label(bar, text="", bg="#23272f", fg="#9fb0cc", font=("Segoe UI", 10))
         self._idlog_count.pack(side="left", padx=8)
-        tk.Button(bar, text=T("Full ID History", "Poori ID History"), command=self._show_id_history, bg="#2d7de0",
-                  fg="white", relief="flat", font=("Segoe UI", 10, "bold"), padx=10, cursor="hand2").pack(side="right", padx=10)
+        # 'Full ID History' button hata diya (Danish 17-Dec) — sab kuch isi table mein hai
         self._idlog_checked = set()
         t_ = LVTable(parent, self._IDLOG_COLS, checkbox=True, select=True, align="center", font_size=11, row_scale=1.9,
                      widths={"no": 50, "t": 175, "id": 190, "ev": 110, "issue": 300, "uid": 160, "ip": 150, "pl": 160,
@@ -13327,7 +13437,7 @@ class ProUIMixin:
                         "fail" if bad else ("mon" if ev == "All done" else "ok")))
             self._idlog_rowmap[key] = {"id": k, "who": who, "ev": ev, "issue": iss, "via": via, "time": t12(t)}
         out = table_sort_rows(tbl, out, {"no": "low", "t": "date", "id": "text", "ev": "text", "cr": "text",
-                                         "issue": "text", "uid": "text", "ip": "text", "pl": "text", "st": "status",
+                                         "issue": "text", "uid": "text", "ip": "text", "pl": "text", "st": "bad_first",
                                          "vpn": "text", "gr": "text", "co": "text", "dob": "text", "ge": "text"})
         tbl.checked = self._idlog_checked
         tbl.set_rows(out)
@@ -21599,6 +21709,12 @@ downloads and replaces itself, then restarts. No manual download needed.
                     self.log_text.see(tk.END)
                     self.log_text.config(state="disabled")
                 sm = str(msg)
+                try:                                   # Activity Log table (Danish 17-Dec): har line waqt ke saath
+                    self._act_rows.append((time.strftime("%Y-%m-%d %H:%M:%S"), sm))
+                    if len(self._act_rows) > 5000:
+                        self._act_rows = self._act_rows[-4000:]
+                except AttributeError:
+                    self._act_rows = [(time.strftime("%Y-%m-%d %H:%M:%S"), sm)]
                 self.log_buffer.append(sm)
                 if len(self.log_buffer) > 300:
                     self.log_buffer = self.log_buffer[-300:]
