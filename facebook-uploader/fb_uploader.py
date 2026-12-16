@@ -13748,8 +13748,10 @@ class ProUIMixin:
                 pst = str(ps.get("status") or "")
                 bad_st = pst and pst not in ("Good", "Unknown", "OK")
                 tag = "ok"
-                # Bob jaisa: monetized page hamesha hari patti (fail ho tab bhi) — Danish 17-Dec
-                if ps.get("monetization") and ps.get("monetization") not in ("No", "Unknown", "Not eligible", "-"):
+                # Bob jaisa: 'Upload error' peeli patti; monetized page hari patti (fail ho tab bhi) — Danish 17-Dec
+                if lv_short_err(e.get("err", "")) == "Upload error":
+                    tag = "issue"
+                elif ps.get("monetization") and ps.get("monetization") not in ("No", "Unknown", "Not eligible", "-"):
                     tag = "mon"
                 elif not e.get("ok"):
                     tag = "fail"
@@ -19056,18 +19058,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             vals = [p.get("ld"), p.get("name", ""), p.get("status", ""), ", ".join(s["time"] for s in p.get("slots", [])),
                     p.get("reel_dir", "") or "—", files, p.get("post_num", 1), p.get("upload_wait", 30),
                     "✔" if p.get("delete") else "", days, "✔" if p.get("enabled") else "", hist.get(p.get("name"), "")]
-            # Danish 17-Dec: sab hare nahi — hara sirf monetized page, peela = masla / folder nahi
-            _st = _ps.get(p.get("name", ""), {})
-            _m = str(_st.get("monetization") or "").strip()
-            _x = str(_st.get("status") or "").strip()
-            if _x and _x not in ("Good", "Unknown", "OK"):
-                tag = "issue"
-            elif _m and _m not in ("No", "Unknown", "Not eligible", "-"):
-                tag = "mon"
-            elif not p.get("reel_dir"):
-                tag = "issue"
-            else:
-                tag = "ok"
+            tag = "ok"          # Danish 17-Dec: Auto Post mein kisi page ka rang nahi (sirf posting list)
             rows.append((p["id"], vals, tag))
         self._ldp_ptbl.set_rows(rows)
         self._ldp_pfoot.config(text=f"Total: {len(pages)}   Enabled: {sum(1 for p in pages if p.get('enabled'))}   "
