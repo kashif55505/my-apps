@@ -3029,7 +3029,6 @@ _LV_ERR_SHORT = (            # (dhoondo, chhota naam) — Browser aur LDPlayer d
     (("checkpoint", "logged out", "login"), "Login / checkpoint"),
     (("blocked ip",), "Blocked IP"),
     (("same ip",), "Same IP"),
-    (("not found",), "Not found"),
     (("timeout", "timed out"), "Timeout"),
     (("run time",), "Run time"),
 )
@@ -3038,8 +3037,8 @@ _LV_ERR_SHORT = (            # (dhoondo, chhota naam) — Browser aur LDPlayer d
 def lv_short_err(err):
     """Error khaane ke liye chhota saaf lafz (poora error double-click par)."""
     t = str(err or "").strip()
-    if not t:
-        return ""
+    if not t or t.lower().strip(" .-") in ("", "none", "null", "n/a", "not found", "ok", "see log"):
+        return ""                                  # Danish 17-Dec: koi asal error nahi -> khaana khaali
     lo = t.lower()
     for keys, lab in _LV_ERR_SHORT:
         if any(k in lo for k in keys):
@@ -5344,10 +5343,10 @@ class LDRunner:
                             pass
                     ok = ld_active(idx, cfg.get("active") or {}, _alog, self.is_stopped)
                     # Logs me har Active kaam dikhe (Danish 15-Dec)
-                    _bad = [x for x in _steps if any(w in x.lower() for w in ("not done", "not found", "error", "saved)"))]
+                    _bad = [x for x in _steps if any(w in x.lower() for w in ("not done", "error"))]
                     ld_report_add({"ld": idx, "account": nm, "ip": iploc, "activity": "Active",
                                    "status": "OK" if ok else "-", "posted": " | ".join(_steps)[:900],
-                                   "error": (" | ".join(_bad)[:400]) if _bad else ("" if ok else "see log")})
+                                   "error": (" | ".join(_bad)[:400]) if _bad else ""})
             n = int(cfg.get("runs", 0)) + 1
             ld_save_cfg(runs=n)
             if cfg.get("clear_cache_n") and n % int(cfg["clear_cache_n"]) == 0:
@@ -13444,7 +13443,7 @@ class ProUIMixin:
                     vv["tv"].checked = self._lv_checked
                 except Exception:
                     pass
-        tv = LVTable(parent, cols, on_check=_chk,
+        tv = LVTable(parent, cols, on_check=_chk, select=True,      # mouse se kai rows chunein (drag / Shift / Ctrl) — Bob jaisa
                      on_double=lambda row, col=None, ev=None: self._lv_double(v, row, col, ev),
                      font_size=12, on_sort=lambda k: (v.__setitem__("sort", k), v.__setitem__("sort_rev", tv.sort_rev),
                                                   self._logs_refresh()),
@@ -13467,7 +13466,7 @@ class ProUIMixin:
             return
         ci = [c for c, _t, _w in self._LV_COLS].index(col) if col in [c for c, _t, _w in self._LV_COLS] else -1
         full = e.get("err", "") if col == "err" else (str(row[1][ci]) if ci >= 0 else "")
-        if not full:
+        if not full or (col == "err" and not lv_short_err(full)):
             return
         win = v.get("win") or self
         pop = tk.Toplevel(win)
@@ -13658,8 +13657,12 @@ class ProUIMixin:
         F = ("Segoe UI", 11)
         m = tk.Menu(tv, tearoff=0, font=F, bg=MENU_STYLE["bg"], fg=MENU_STYLE["fg"], activebackground=MENU_STYLE["activebackground"], activeforeground=MENU_STYLE["activeforeground"])
 
+        here = set(tv.selected) | {row[0]} if row[0] in tv.selected else {row[0]}
+
         def sel(on):
-            (self._lv_checked.add if on else self._lv_checked.discard)(row[0]); self._logs_refresh()
+            for k_ in here:                                   # mouse se chuni saari rows
+                (self._lv_checked.add if on else self._lv_checked.discard)(k_)
+            self._logs_refresh()
 
         def sel_fail(on):
             for k, _vals, tag, *_ in tv.rows:
@@ -13668,7 +13671,10 @@ class ProUIMixin:
             self._logs_refresh()
 
         def picked():
-            ks = self._lv_checked if (self._lv_checked and row[0] in self._lv_checked) else {row[0]}
+            if self._lv_checked and row[0] in self._lv_checked:
+                ks = set(self._lv_checked)
+            else:
+                ks = here                                     # mouse se chuni rows (ya sirf yahi row)
             return [by_key[k] for k in ks if k in by_key]
         m.add_command(label="✔  Select", command=lambda: sel(True))
         m.add_command(label="☐  Unselect", command=lambda: sel(False))
