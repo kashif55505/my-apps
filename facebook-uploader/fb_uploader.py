@@ -3107,6 +3107,19 @@ def lv_sort_rows(rows, sk, rev, colkeys):
     return main + sys_rows
 
 
+def status_rank(st, cyc):
+    """Account status sort: cyc 1 = Live upar, 2 = Suspend/Checkpoint upar, 3 = Not login upar."""
+    x = str(st or "").strip().lower()
+    bad = any(k in x for k in ("checkpoint", "suspend", "die", "lock", "disabled", "restrict"))
+    live = x == "live" or x.startswith("live")
+    nolog = (not x) or any(k in x for k in ("not login", "logged out", "login failed", "not logged", "empty"))
+    order = {1: (live, bad, nolog), 2: (bad, live, nolog), 3: (nolog, live, bad)}.get(cyc, (live, bad, nolog))
+    for i, f in enumerate(order):
+        if f:
+            return i
+    return len(order)
+
+
 def table_sort_rows(tbl, rows, kinds):
     """LVTable heading click sort (Logs jaisa) — rows = [(key, vals, tag)], vals mein No. bhi.
     kinds: colkey -> 'high' (zyada upar) / 'low' (chhota upar) / 'mon' / 'status' / 'date' / 'text'.
@@ -16551,7 +16564,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             w.geometry("900x600+80+60"); w.minsize(640, 360)
         except Exception:
             pass
-        tk.Label(w, text="  ✚  Edit Account", bg="#0b5cb8", fg="white", font=("Segoe UI", 16), anchor="w").pack(fill="x", ipady=8)
+        _adding = a is None and not many
+        tk.Label(w, text="  ✚  " + ("Add Account" if _adding else "Edit Account"), bg="#0b5cb8", fg="white",
+                 font=("Segoe UI", 16), anchor="w").pack(fill="x", ipady=8)
         tb = tk.Frame(w, bg="#23272f"); tb.pack(fill="x", padx=12, pady=10)
         F = ("Segoe UI", 12); FB = ("Segoe UI", 12, "bold")
         rows = []
@@ -16562,7 +16577,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                          "password": x.get("password", "") or "", "twofa": x.get("twofa", "") or "", "dirty": False})
         sepv = tk.StringVar(value="|")
         fmt = [tk.StringVar(value="Email"), tk.StringVar(value="Pass"), tk.StringVar(value="2FA")]
-        cols = [("no", "No."), ("browser", "Browser"), ("uid", "UID"), ("email", "Email"), ("password", "Pass"), ("twofa", "2FA")]
+        cols = [("no", "No."), ("browser", "PRO"), ("uid", "UID"), ("email", "Email"), ("password", "Pass"), ("twofa", "2FA")]
+        if _adding and len(rows) < 10:          # Danish 17-Dec: ✚ par hamesha bharne wali table (Bob jaisa)
+            rows += [{"acc": None, "browser": "", "uid": "", "email": "", "password": "", "twofa": "", "dirty": False}
+                     for _ in range(10 - len(rows))]
         status = tk.Label(w, text="", bg="#23272f", fg="#9fb0cc", font=("Segoe UI", 10), anchor="w")
 
         def draw():
@@ -16949,6 +16967,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             r = getattr(self, "_ldp_runner", None)
             if r and (r.running or any(t.is_alive() for t in getattr(r, "threads", []) or [])):
                 return True
+            if any(t.is_alive() for t in getattr(self, "_ldp_threads", []) or []):
+                return True                       # LDPlayer run chal raha hai — auto update baad mein
         except Exception:
             pass
         return False
@@ -17790,7 +17810,23 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         tf = tk.Frame(w, bg="#1e2229"); tf.pack(fill="both", expand=True, padx=10)
         tbl = LVTable(tf, [(c, h) for c, h, _ in cols], checkbox=True, select=True, align="center", font_size=12,
                       widths={c: wd for c, _, wd in cols}, fixed=tuple(c for c, _, _ in cols), row_scale=2.3)
-        tbl.COLORS = dict(LVTable.COLORS, cp=("#2b2f3b", "#ff8a8a"), live=("#2b2f3b", "#8dffa8"), empty=("#2b2f3b", "#7c879a"))
+        tbl.COLORS = dict(LVTable.COLORS, cp=("#2b2f3b", "#ff8a8a"), live=("#2b2f3b", "#ffffff"), empty=("#2b2f3b", "#7c879a"))
+        tbl.SEL_BG = "#22a447"
+        tbl.st_cycle = 0
+        _hc0 = tbl._hclick
+
+        def _hclick(e, _hc0=_hc0):
+            ci_ = tbl._col_at(tbl.head.canvasx(e.x))
+            if ci_ is not None and ci_ >= 0 and tbl.cols[ci_][0] == "status":
+                tbl.st_cycle = (tbl.st_cycle + 1) % 4          # 4 click: Live / Suspend / Not login / pehle jaisa
+                tbl.sort_key = "status" if tbl.st_cycle else None
+                tbl.sort_rev = tbl.st_cycle == 2
+                return reload()
+            tbl.st_cycle = 0
+            _hc0(e)
+        tbl._hclick = _hclick
+        tbl.head.bind("<Button-1>", _hclick)
+        tbl.on_sort = lambda k: reload()
         tbl.pack(fill="both", expand=True)
         foot = tk.Label(w, text="", bg="#1e2229", fg="#e8edf5", font=("Segoe UI", 12), anchor="w")
         foot.pack(fill="x", padx=14, pady=6)
@@ -17828,12 +17864,23 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 rows.sort(key=lambda r: str(r[1][12]), reverse=True)  # last_update ab index 12
             elif key == "Sort by IP location":
                 rows.sort(key=lambda r: str(r[1][8]))                # ip ab index 8
+            # Status heading: 1st Live upar, 2nd Suspend/Checkpoint upar, 3rd Not login upar, 4th pehle jaisa
+            cyc = getattr(tbl, "st_cycle", 0)
+            if tbl.sort_key == "status" and cyc:
+                rows.sort(key=lambda r: status_rank(r[0].get("status", ""), cyc))
+            elif tbl.sort_key and tbl.sort_key != "status":
+                ci_ = [c for c, _, _ in cols].index(tbl.sort_key)
+                tmp = table_sort_rows(tbl, [(i_, r[1], "") for i_, r in enumerate(rows)],
+                                      {c: ("low" if c == "no" else ("date" if c in ("created", "last_update") else "text"))
+                                       for c, _, _ in cols})
+                rows = [rows[i_] for i_, _v, _t in tmp]
             shown.clear()
             out = []
             for a, row in rows:
                 st = str(a.get("status", "")).lower()
+                # Danish 17-Dec: rang sirf masle wali (suspend / checkpoint) ID par; Live hari nahi
                 tag = "empty" if a.get("empty") else ("cp" if any(k in st for k in ("checkpoint", "die", "lock", "disabled", "suspend"))
-                                                      else ("live" if st == "live" else "ok"))
+                                                      else "ok")
                 out.append((a["id"], row, tag)); shown[a["id"]] = a
             tbl.checked.intersection_update(shown); tbl.selected.intersection_update(shown)
             tbl.set_rows(out)
@@ -19525,7 +19572,24 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._ldp_am_foot = lab(top, "", fg=B["muted"]); self._ldp_am_foot.pack(side="right")
         self._ldp_am = LVTable(f, self._LDP_ACC_COLS, checkbox=True, select=True, font_size=10, row_scale=1.9,
                                widths=self._LDP_ACC_W, fixed=("ld", "pg", "run", "pf", "gen", "ctry"),
-                               on_menu=self._ldp_am_menu, on_double=lambda row: self._ldp_edit_acc(int(row[0])))
+                               on_menu=self._ldp_am_menu, on_double=lambda row, *a: self._ldp_edit_acc(int(row[0])),
+                               on_sort=lambda k: self._ldp_am_refresh())
+        t_ = self._ldp_am
+        t_.st_cycle = 0
+        t_.SEL_BG = "#22a447"
+        _hc0 = t_._hclick
+
+        def _hclick(e, _hc0=_hc0, t_=t_):
+            ci_ = t_._col_at(t_.head.canvasx(e.x))
+            if ci_ is not None and ci_ >= 0 and t_.cols[ci_][0] == "st":
+                t_.st_cycle = (t_.st_cycle + 1) % 4        # Live / Suspend / Not login / pehle jaisa (Danish 17-Dec)
+                t_.sort_key = "st" if t_.st_cycle else None
+                t_.sort_rev = t_.st_cycle == 2
+                return self._ldp_am_refresh()
+            t_.st_cycle = 0
+            _hc0(e)
+        t_._hclick = _hclick
+        t_.head.bind("<Button-1>", _hclick)
         self._ldp_am.pack(fill="both", expand=True, padx=10, pady=(0, 10))
         self._ldp_am_refresh()
 
@@ -19557,6 +19621,13 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             tag = "fail" if any(w in st for w in ("checkpoint", "suspend", "die", "lock", "disabled")) else "ok"
             bad += tag == "fail"
             rows.append((k, vals, tag))
+        t_ = self._ldp_am
+        if t_.sort_key == "st" and getattr(t_, "st_cycle", 0):
+            ci_ = [c for c, _ in t_.cols].index("st")
+            rows.sort(key=lambda r: status_rank(r[1][ci_], t_.st_cycle))
+        elif t_.sort_key:
+            rows = table_sort_rows(t_, rows, {c: ("low" if c in ("ld", "pg", "fol") else
+                                                  ("date" if c in ("cr", "lu") else "text")) for c, _ in t_.cols})
         self._ldp_am.set_rows(rows)
         self._ldp_am_foot.config(text=f"Total: {len(rows)}    Checkpoint/Suspended: {bad}    Selected: {len(self._ldp_am.checked)}")
 
