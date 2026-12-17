@@ -23249,7 +23249,13 @@ downloads and replaces itself, then restarts. No manual download needed.
                         # Danish 18-Dec: pehle se post hui video folder mein na pari rahe — 'Posted' folder mein
                         if is_uploaded(page, h):
                             try:
-                                ld_move_failed(path, lambda m: log(f"[{account['name']}] {page}:{m}"), sub="Posted")
+                                if cfg.get("delete_after", True):      # Danish: pehle lag chuki video -> delete
+                                    for _f in (path, os.path.splitext(path)[0] + ".txt"):
+                                        if os.path.exists(_f):
+                                            os.remove(_f)
+                                    log(f"[{account['name']}] {page}: already posted — deleted {os.path.basename(path)}")
+                                else:
+                                    ld_move_failed(path, lambda m: log(f"[{account['name']}] {page}:{m}"), sub="Posted")
                             except Exception:
                                 pass
                         continue
