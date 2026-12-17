@@ -2059,9 +2059,11 @@ class App(ctk.CTk):
         srcs = self.selected()
         if not srcs:
             return messagebox.showinfo(core.APP_NAME, "Select pages first (tick or right-click a row).")
-        if not messagebox.askyesno("Fix videos", f"Check {len(srcs)} page folder(s) and convert H.265 videos to "
-                                   "H.264 so they show and play in LDPlayer?\n\nNames stay the same. It can take "
-                                   "some time (about 10–30 seconds per video).", parent=self):
+        names = [os.path.basename(os.path.normpath(x["folder"])) for x in srcs]
+        shown = "\n".join("• " + n for n in names[:12]) + (f"\n… and {len(names) - 12} more" if len(names) > 12 else "")
+        if not messagebox.askyesno("Fix videos", f"Fix videos in these {len(srcs)} page(s)?\n\n{shown}\n\n"
+                                   "Only videos that don't play in LDPlayer are converted. Names stay the same.\n"
+                                   "(To fix only some pages: untick the others first.)", parent=self):
             return
         self._user_task(lambda: self.engine.fix_videos(srcs), "Fix videos")
 

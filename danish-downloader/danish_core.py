@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.94"
+VERSION = "1.95"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -2177,6 +2177,7 @@ class Engine:
         Saare folders ki videos ek saath ek hi qataar mein - jitna PC sambhal sake utni ek waqt mein."""
         from concurrent.futures import ThreadPoolExecutor
         self.running = True
+        self.current_job = None                      # rukne ke baad koi purana kaam khud dobara na chale
         self.stop_event.clear()
         self.on_change()
         try:
