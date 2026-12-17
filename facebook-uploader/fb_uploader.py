@@ -1035,9 +1035,13 @@ def _tile_rect(slot, n):
     try:
         if load_settings().get("fbb_mobile_strip", True):
             # mobile jaisa: patla aur chhota (poori screen ki lambai nahi) — Danish
-            bw = 440                                  # zoom 0.8 par FB ko 550px milte hain (layout theek)
-            per_row = max(1, W // bw)
-            rows = max(1, math.ceil(n / per_row))
+            # Danish 18-Dec: jitne zyada browsers, utne chhote — sab ek taraf (screen ka ~65%), baqi jagah khali
+            rows = 1 if n <= 4 else (2 if n <= 8 else 3)
+            per_row = max(1, math.ceil(n / rows))
+            bw = max(340, min(440, int(W * 0.65 / per_row)))
+            if bw * per_row > W:
+                per_row = max(1, W // bw)
+                rows = max(1, math.ceil(n / per_row))
             bh = max(420, min(int(H * 0.8), 760, int(H / rows)))
             i = slot % (per_row * rows)
             c, r = i % per_row, i // per_row
