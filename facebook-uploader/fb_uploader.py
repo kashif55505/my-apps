@@ -4853,13 +4853,21 @@ class LD:
         pn = _fold(page_name)
         if not pn:
             return True
-        LD.open_url(index, "fb://profile"); time.sleep(4.5)
-        x = LD.ui_xml(index)
+        LD.open_url(index, "fb://profile")
         H = LD.screen_size(index)[1]
         def _m(v):
             v = _fold(v)
             return v == pn or (v.startswith(pn) and len(v) <= len(pn) + 30)
-        ok = any((_m(t) or _m(d)) and y < H * 0.6 for t, d, _x, y, _e in LD._node_list(x))
+        # Danish 17-Dec: switch ke baad profile der se khulta hai — ek dafa dekh kar 'NO' nahi; 12s tak dekho
+        ok, end = False, time.time() + 12
+        time.sleep(2.5)
+        while True:
+            x = LD.ui_xml(index)
+            ok = any((_m(t) or _m(d)) and y < H * 0.6 for t, d, _x, y, _e in LD._node_list(x))
+            loaded = "followers" in x.lower() or "Open profile switcher" in x
+            if ok or (loaded and time.time() > end - 6) or time.time() > end:
+                break
+            time.sleep(1.5)
         if not ok:
             LD.save_dump(index, f"profile_check_{page_name}")
         LD.back(index); time.sleep(2)
