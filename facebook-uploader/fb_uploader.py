@@ -6016,13 +6016,13 @@ def _ld_video_files(folder):
     return sorted([os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(ex)])
 
 
-def ld_move_failed(path, log=print):
+def ld_move_failed(path, log=print, sub="Failed"):
     """Danish 17-Dec: jo video upload na ho sake wo delete nahi — usi folder ke 'Failed' folder mein (wahan se
     wapas main folder mein rakh kar dobara chala sakte hain). Saath wali .txt bhi."""
     try:
         base = os.path.dirname(path)
         fd = next((os.path.join(base, d) for d in os.listdir(base)
-                   if d.lower() == "failed" and os.path.isdir(os.path.join(base, d))), os.path.join(base, "Failed"))
+                   if d.lower() == sub.lower() and os.path.isdir(os.path.join(base, d))), os.path.join(base, sub))
         os.makedirs(fd, exist_ok=True)
         import shutil
         for src in (path, os.path.splitext(path)[0] + ".txt"):
@@ -6032,7 +6032,7 @@ def ld_move_failed(path, log=print):
                     b_, e_ = os.path.splitext(dst)
                     dst = f"{b_}_{int(time.time())}{e_}"
                 shutil.move(src, dst)
-        log(f"  moved to Failed folder: {os.path.basename(path)}")
+        log(f"  moved to {sub} folder: {os.path.basename(path)}")
     except Exception as e:
         log(f"  could not move to Failed: {e}")
 
@@ -6345,7 +6345,10 @@ class LDRunner:
                                    "error": "", "posted": f"{done}|{want}", "files": len(files) - done})
                 except Exception:
                     pass
-                if page.get("delete"):
+                if sched_list:
+                    # Danish 17-Dec: schedule wali video delete nahi — 'Scheduled' folder mein (pata rahe ke lag chuki)
+                    ld_move_failed(f, lambda m: self.log(f"{tag} {m}"), sub="Scheduled")
+                elif page.get("delete"):
                     try:
                         os.remove(f)
                         t_ = os.path.splitext(f)[0] + ".txt"
