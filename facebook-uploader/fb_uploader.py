@@ -4750,6 +4750,16 @@ class LD:
         try:
             x = x if x is not None else LD.ui_xml(index)
             lx = x.lower()
+            # Danish 17-Dec (LD 31): neeche se sheet 'Try again / Save to device / Discard reel' -> Discard reel
+            if "try again" in lx and ("discard reel" in lx or "discard post" in lx):
+                n = [(xx, y) for t, d, xx, y, _e in LD._node_list(x)
+                     if (t.strip() or d.strip()).lower() in ("discard reel", "discard post", "discard")]
+                if n:
+                    LD.tap(index, n[0][0], n[0][1]); time.sleep(1)
+                    log("  upload sheet -> Discard reel")
+                    x = LD.ui_xml(index); lx = x.lower()
+                    if not ("discard reel?" in lx or "discard post?" in lx):
+                        return True
             if not ("discard reel?" in lx or "discard post?" in lx or "discard video?" in lx
                     or "discard draft?" in lx or "discard changes?" in lx):
                 return False
@@ -4905,6 +4915,9 @@ class LD:
             if LD.fb_discard_dialog(index, x, log) or LD.fb_upload_err(x):
                 LD.fb_clear_dialogs(index, log)
                 x = LD.ui_xml(index)
+            if "Go to Meta Account settings" in x:        # switcher sheet khula reh gaya -> band, phir dekho
+                LD.back(index); time.sleep(1.2)
+                x = LD.ui_xml(index)
             ok = any((_m(t) or _m(d)) and y < H * 0.6 for t, d, _x, y, _e in LD._node_list(x))
             loaded = "followers" in x.lower() or "Open profile switcher" in x
             if ok or (loaded and time.time() > end - 6) or time.time() > end:
@@ -4984,7 +4997,12 @@ class LD:
                         act(f"Switching to {page_name}")
                         LD.fb_switch_page(index, page_name, page_url, log=log)
                         if not LD.fb_on_page(index, page_name, log):
-                            return False, f"Could not switch to page {page_name} (stopped, nothing posted)"
+                            # Danish 17-Dec: ek dafa na ho to dialogs saaf kar ke dobara switch
+                            log("  switch retry")
+                            LD.fb_clear_dialogs(index, log)
+                            LD.fb_switch_page(index, page_name, page_url, log=log)
+                            if not LD.fb_on_page(index, page_name, log):
+                                return False, f"Could not switch to page {page_name} (stopped, nothing posted)"
                     LD.open_facebook(index); LD.fb_wait_home(index, 40)
                     time.sleep(1.5)
                     LD.fb_clear_dialogs(index, log)               # page par switch ke baad bhi
@@ -5018,12 +5036,12 @@ class LD:
 
             def _via_home():
                 # Danish 17-Dec: 'Create reel' story-tray ke bilkul kinare (x 0-15) chhupa hota hai -> tray ko daayen khiskao
-                try:
-                    LD.swipe(index, int(W * 0.15), int(H * 0.37), int(W * 0.95), int(H * 0.37), 250); time.sleep(1)
-                except Exception:
-                    pass
                 x = LD.ui_xml(index)
                 direct = [(xx, y) for t, d, xx, y, _e in nodes(x) if (t.strip() == "Create reel" or d.strip() == "Create reel") and y < H * 0.6]
+                if direct and direct[0][0] < 40:      # sirf jab kinare par chhupa ho -> tray ko daayen (Danish 17-Dec)
+                    LD.swipe(index, int(W * 0.15), direct[0][1], int(W * 0.95), direct[0][1], 300); time.sleep(2)
+                    x = LD.ui_xml(index)
+                    direct = [(xx, y) for t, d, xx, y, _e in nodes(x) if (t.strip() == "Create reel" or d.strip() == "Create reel") and y < H * 0.6]
                 mind = [y for t, d, _x, y, _e in nodes(x) if "What's on your mind" in t or "What's on your mind" in d]
                 y_min = mind[0] if mind else 0
                 def _is_reels(t, d):
@@ -5045,8 +5063,15 @@ class LD:
                 cr = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() == "Create reel" or d.strip() == "Create reel"]
                 if not cr:
                     return False
-                LD.tap(index, cr[0][0], cr[0][1]); time.sleep(3)
-                return bool(_gallery_open())
+                LD.tap(index, cr[0][0], cr[0][1]); time.sleep(2)
+                if _gallery_open(7):
+                    return True
+                x = LD.ui_xml(index)                 # tap zaya gaya (screen hil rahi thi) -> dobara tap
+                cr = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() == "Create reel" or d.strip() == "Create reel"]
+                if cr:
+                    LD.tap(index, cr[0][0], cr[0][1]); time.sleep(2)
+                    return bool(_gallery_open(10))
+                return False
 
             def _via_plus():
                 # Danish 17-Dec: Home par na mile to upar wala '+' (Create) -> 'Reel'
