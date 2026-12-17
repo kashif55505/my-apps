@@ -6216,7 +6216,22 @@ class LDRunner:
             if cfg.get("adv"):
                 ld_apply_hw(idx, cfg)
             LD.launch(idx)
-            if not ld_wait_boot(idx, 240, self.is_stopped):
+            booted = ld_wait_boot(idx, 180, self.is_stopped)
+            # Danish 17-Dec: 'Emulator startup timeout' -> LD band kar ke dobara chalao (2 dafa), phir kaam wahin se
+            for _rb in range(2):
+                if booted or self.is_stopped():
+                    break
+                self.log(f"{tag} " + T(f"boot stuck — restarting LDPlayer ({_rb + 1}/2)",
+                                       f"boot atka — LDPlayer dobara chala raha hoon ({_rb + 1}/2)"))
+                self.set_act(idx, f"Restarting LDPlayer ({_rb + 1}/2)")
+                try:
+                    LD.quit(idx)
+                except Exception:
+                    pass
+                self.stop.wait(10)
+                LD.launch(idx)
+                booted = ld_wait_boot(idx, 180, self.is_stopped)
+            if not booted:
                 self.log(f"{tag} " + T("did not boot", "boot nahi hua"))
                 ld_report_add({"ld": idx, "account": nm, "activity": "Start", "status": "-", "error": "Boot timeout"})
                 return
