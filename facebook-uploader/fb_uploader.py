@@ -4782,6 +4782,10 @@ class LD:
                 x = LD.ui_xml(index)
                 if LD.fb_discard_dialog(index, x, log):
                     continue
+                if "switch to:" in x.lower() or "To view the content from this notification" in x:
+                    LD.back(index); time.sleep(1)        # Danish 17-Dec: kisi aur profile par switch ka sheet -> band
+                    log("  'switch to' sheet closed")
+                    continue
                 if LD.fb_upload_err(x):
                     LD.fb_discard_upload_error(index, log)
                     continue
