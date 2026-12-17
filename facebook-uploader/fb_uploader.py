@@ -20163,6 +20163,24 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         except Exception:
             pass
         self.log_q.put(T("[LDPlayer] Stopping…", "[LDPlayer] Ruk raha hai…"))
+        # Danish 17-Dec: Stop ke baad bhi koi LD 'Starting…' mein atka dikhe to 5s baad sab saaf kar do,
+        # aur atke thread ka intezaar na karo (warna naya Run / auto-update rukta rahe)
+        def _force_clear(r=self._ldp_runner):
+            try:
+                if r:
+                    r.running.clear()
+                self._ldp_threads = []
+                self._ldp_run_tbl.set_rows([])
+                self._ldp_pcount.config(text="")
+                self._ldp_psum.config(text="")
+                self._ldp_timer.config(text="00:00:00")
+                self._ldp_play.config(bg=self._B["blue"])
+            except Exception:
+                pass
+        try:
+            self.after(5000, _force_clear)        # Danish: Stop ke baad sab kuch saaf
+        except Exception:
+            pass
 
     def _ldp_done(self):
         q = getattr(self, "_ldp_queue", [])
