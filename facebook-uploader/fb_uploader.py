@@ -6130,8 +6130,9 @@ class LDRunner:
                 except Exception:
                     break
             self.log(f"{tag} {pname}: {os.path.basename(f)} → {'OK' if ok else 'ERROR'} — {msg}")
-            if not ok and not self.is_stopped() and not (lv_short_err(msg) in PAGE_ISSUE_LABELS or "switch" in msg.lower()
-                                                          or "00:00" in msg):
+            # Danish 17-Dec: 00:00 aksar gallery ka purana/adhoora record hota hai (Bob bhi atakta hai) ->
+            # video dobara daal kar (naya naam) ek dafa aur; tab bhi na chale to Failed folder
+            if not ok and not self.is_stopped() and not (lv_short_err(msg) in PAGE_ISSUE_LABELS or "switch" in msg.lower()):
                 # Danish 17-Dec: 3 video lazmi — atki to Facebook dobara khol kar usi video ko ek dafa aur
                 self.log(f"{tag} {pname}: " + T("retrying this video once more", "yehi video ek dafa aur"))
                 LD.fb_clear_dialogs(idx, lambda m: self.log(f"{tag} {m}"))
