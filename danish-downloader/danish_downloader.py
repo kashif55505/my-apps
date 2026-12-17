@@ -57,9 +57,10 @@ except Exception:
 
 
 def btn(parent, text, cmd, color=ACCENT, hover=ACCENT_H, width=150):
+    # Chhote buttons (Danish): kam jagah, saaf look
     tc = SEC_TEXT if color == SEC else "#FFFFFF"
     return ctk.CTkButton(parent, text=text, command=cmd, fg_color=color, hover_color=hover, text_color=tc,
-                         corner_radius=10, height=38, width=width, font=(FONT, 13, "bold"))
+                         corner_radius=8, height=30, width=max(60, int(width * 0.78)), font=(FONT, 12, "bold"))
 
 
 class SourceDialog(ctk.CTkToplevel):
