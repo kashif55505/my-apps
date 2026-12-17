@@ -18144,6 +18144,14 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         res = tk.Listbox(w, height=5, bg=PAL.get("field", "#1b2740"), fg=PAL.get("text", "white"),
                          selectbackground="#1565c0", font=("Segoe UI", 11))
         res.pack(fill="x", padx=8, pady=4)
+        lst_lab = ttk.Label(w, style="Muted.TLabel")
+        lst_lab.pack(anchor="w", padx=8, pady=(6, 0))
+
+        def _lab(*_):
+            lst_lab.config(text=T("BLOCKED countries (only these stop):", "BLOCK mulk (sirf yehi rukenge):")
+                           if mode.get() == "block" else
+                           T("ALLOWED countries (only these run):", "ALLOW mulk (sirf yehi chalenge):"))
+        mode.trace_add("write", _lab); _lab()
         tv = ttk.Treeview(w, columns=("no", "country"), show="headings", height=6)
         tv.heading("no", text="No."); tv.heading("country", text="Country")
         tv.column("no", width=60, anchor="center", stretch=False); tv.column("country", width=300, anchor="w")
@@ -18159,6 +18167,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             if t == "search country...":
                 t = ""
             res.delete(0, "end")
+            if not t:                      # Danish 17-Dec: khaali search par poori duniya na dikhe (lagta tha sab block hain)
+                return
             for c, n in COUNTRIES:
                 if not t or t in n.lower() or t == c.lower():
                     res.insert("end", f"{n} ({c})")
