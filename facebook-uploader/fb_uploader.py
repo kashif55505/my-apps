@@ -4906,109 +4906,134 @@ class LD:
 
     @staticmethod
     def fb_set_schedule(index, when, log=print):
-        """Danish 17-Dec: Reel Settings par 'Scheduling options' -> 'Schedule for later' -> date + time.
-        Har qadam ki screen ld_dumps mein save hoti hai. True = schedule set ho gaya (ab neeche 'Schedule' dabana hai).
-        Kuch bhi na mile to False — reel ko kabhi 'Share now' nahi kiya jata."""
+        """Danish 17-Dec (LD 39 ki asal screens dekh kar): Reel Settings -> 'Scheduling options' ->
+        'Schedule for later' -> calendar (din tap + OK) -> ghari (keyboard mode, ghanta/minute/AM-PM + OK) -> Done.
+        True = schedule set. Kuch na mile to False — 'Share now' kabhi nahi."""
         import re as _re
         W, H = LD.screen_size(index)
 
-        def find(words, x=None):
-            x = x if x is not None else LD.ui_xml(index)
-            for t, d, xx, y, _e in LD._node_list(x):
-                lab = (t.strip() or d.strip()).lower()
-                if any(lab == w or lab.startswith(w) for w in words):
-                    return xx, y
+        def nl(x):
+            return LD._node_list(x)
+
+        def by_label(x, *words, exact=False):
+            for t, d, xx, y, _e in nl(x):
+                for lab in (t.strip(), d.strip()):
+                    ll = lab.lower()
+                    for w in words:
+                        if (ll == w) if exact else (ll == w or ll.startswith(w)):
+                            return xx, y
             return None
-        # (1) 'Scheduling options' dhoondo (neeche scroll kar ke)
+
+        def by_rid(x, rid):
+            m = _re.search(r'<node[^>]*resource-id="' + _re.escape(rid) + r'"[^>]*>', x)
+            if not m:
+                return None
+            b = _re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', m.group(0))
+            if not b:
+                return None
+            x1, y1, x2, y2 = map(int, b.groups())
+            return (x1 + x2) // 2, (y1 + y2) // 2
+
+        # (1) Reel Settings par 'Scheduling options' (neeche scroll)
         pos = None
         for _s in range(5):
             x = LD.ui_xml(index)
-            pos = find(("scheduling options", "schedule", "scheduling", "publish options"), x)
+            pos = by_label(x, "scheduling options")
             if pos:
                 break
             LD.swipe(index, W // 2, int(H * 0.75), W // 2, int(H * 0.35), 300); time.sleep(1)
-        LD.save_dump(index, "sched_1_settings")
         if not pos:
+            LD.save_dump(index, "sched_1_no_option")
             log("  schedule: 'Scheduling options' not found")
             return False
         LD.tap(index, pos[0], pos[1]); time.sleep(2)
+        # (2) 'Schedule for later' -> calendar khulta hai
         x = LD.ui_xml(index)
-        LD.save_dump(index, "sched_2_options")
-        # (2) 'Schedule for later'
-        p2 = find(("schedule for later", "schedule", "later"), x)
-        if p2 and p2 != pos:
-            LD.tap(index, p2[0], p2[1]); time.sleep(2)
+        p2 = by_label(x, "schedule for later")
+        if not p2:
+            LD.save_dump(index, "sched_2_no_later")
+            return False
+        LD.tap(index, p2[0], p2[1]); time.sleep(2)
+        # (3) Calendar: sahi mahina (Next month) -> din -> OK
+        want = when.strftime("%d %B %Y")            # '18 December 2026'
+        x = LD.ui_xml(index)
+        for _m in range(13):
+            if f'content-desc="{want}"' in x:
+                break
+            nx = by_label(x, "next month")
+            if not nx:
+                break
+            LD.tap(index, nx[0], nx[1]); time.sleep(1)
             x = LD.ui_xml(index)
-            LD.save_dump(index, "sched_3_later")
-        # (3) Date: field tap -> picker -> keyboard mode -> type
-        mon = when.strftime("%b")
-        dnode = None
-        for t, d, xx, y, _e in LD._node_list(x):
-            lab = (t + " " + d)
-            if _re.search(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}", lab) or \
-                    lab.strip().lower() in ("date", "today", "tomorrow") or lab.lower().startswith("date"):
-                dnode = (xx, y); break
-        if dnode:
-            LD.tap(index, dnode[0], dnode[1]); time.sleep(1.5)
-            xd = LD.ui_xml(index)
-            LD.save_dump(index, "sched_4_datepicker")
-            kb = find(("switch to text input", "switch to input", "edit"), xd)
-            if kb:
-                LD.tap(index, kb[0], kb[1]); time.sleep(1)
-            ed = [(xx, y) for t, d, xx, y, _e in LD._node_list(LD.ui_xml(index)) if "/" in t or t.lower().startswith("date")]
-            if ed:
-                LD.tap(index, ed[0][0], ed[0][1]); time.sleep(0.5)
-                LD.adb(index, "shell input keyevent KEYCODE_MOVE_END")
-                for _ in range(12):
-                    LD.adb(index, "shell input keyevent KEYCODE_DEL")
-                LD.adb(index, f"shell input text {when.strftime('%m/%d/%Y')}")
-                time.sleep(0.5)
-            LD.save_dump(index, "sched_5_date_typed")
-            ok_ = find(("ok", "set", "done", "save"))
-            if ok_:
-                LD.tap(index, ok_[0], ok_[1]); time.sleep(1.5)
-        # (4) Time
+        d_ = [(xx, y) for t, d, xx, y, _e in nl(x) if d.strip() == want]
+        if not d_:
+            LD.save_dump(index, "sched_3_no_day")
+            log(f"  schedule: day {want} not in calendar")
+            return False
+        LD.tap(index, d_[0][0], d_[0][1]); time.sleep(0.8)
+        ok_ = by_rid(x, "android:id/button1") or by_label(x, "ok", exact=True)
+        if ok_:
+            LD.tap(index, ok_[0], ok_[1]); time.sleep(2)
+        # (4) Ghari: keyboard mode -> ghanta, minute, AM/PM
         x = LD.ui_xml(index)
-        tnode = None
-        for t, d, xx, y, _e in LD._node_list(x):
-            lab = (t + " " + d)
-            if _re.search(r"\b\d{1,2}:\d{2}\s*(AM|PM|am|pm)?\b", lab) or lab.strip().lower() in ("time",):
-                tnode = (xx, y); break
-        if tnode:
-            LD.tap(index, tnode[0], tnode[1]); time.sleep(1.5)
-            xt = LD.ui_xml(index)
-            LD.save_dump(index, "sched_6_timepicker")
-            kb = find(("switch to text input", "switch to input", "keyboard"), xt)
-            if kb:
-                LD.tap(index, kb[0], kb[1]); time.sleep(1)
-            xt = LD.ui_xml(index)
-            eds = [(xx, y) for t, d, xx, y, _e in LD._node_list(xt) if t.strip().isdigit() and len(t.strip()) <= 2]
-            if len(eds) >= 2:
-                h12 = when.strftime("%I").lstrip("0") or "12"
-                for (ex, ey), val in ((eds[0], h12), (eds[1], when.strftime("%M"))):
-                    LD.tap(index, ex, ey); time.sleep(0.3)
+        tg = by_rid(x, "android:id/toggle_mode") or by_label(x, "switch to text input mode")
+        h12 = str(int(when.strftime("%I")))
+        mi = when.strftime("%M")
+        ampm = when.strftime("%p").upper()
+        typed = False
+        if tg:
+            LD.tap(index, tg[0], tg[1]); time.sleep(1.2)
+            x = LD.ui_xml(index)
+            ih, im = by_rid(x, "android:id/input_hour"), by_rid(x, "android:id/input_minute")
+            if ih and im:
+                for (ex, ey), val in ((ih, h12), (im, mi)):
+                    LD.tap(index, ex, ey); time.sleep(0.4)
+                    LD.adb(index, "shell input keyevent KEYCODE_MOVE_END")
                     for _ in range(3):
                         LD.adb(index, "shell input keyevent KEYCODE_DEL")
-                    LD.adb(index, f"shell input text {val}")
-                ap = find((when.strftime("%p").lower(),))
+                    LD.adb(index, f"shell input text {val}"); time.sleep(0.3)
+                sp = by_rid(x, "android:id/am_pm_spinner")
+                if sp:
+                    cur = ""
+                    m_ = _re.search(r'resource-id="android:id/am_pm_spinner".*?text="(AM|PM)"', x, _re.S)
+                    cur = m_.group(1) if m_ else ""
+                    if cur != ampm:
+                        LD.tap(index, sp[0], sp[1]); time.sleep(1)
+                        pk = by_label(LD.ui_xml(index), ampm.lower(), exact=True)
+                        if pk:
+                            LD.tap(index, pk[0], pk[1]); time.sleep(0.6)
+                typed = True
+        if not typed:
+            # ghari wala tareeqa: ghanta tap -> minute (5 ke hisaab se) tap -> AM/PM
+            x = LD.ui_xml(index)
+            hp = [(xx, y) for t, d, xx, y, _e in nl(x) if d.strip() == h12]
+            if hp:
+                LD.tap(index, hp[0][0], hp[0][1]); time.sleep(1)
+                x = LD.ui_xml(index)
+                m5 = str(int(round(int(mi) / 5.0) * 5) % 60)
+                mp = [(xx, y) for t, d, xx, y, _e in nl(x) if d.strip() in (m5, m5.zfill(2))]
+                if mp:
+                    LD.tap(index, mp[0][0], mp[0][1]); time.sleep(0.6)
+                ap = by_rid(x, "android:id/am_label" if ampm == "AM" else "android:id/pm_label")
                 if ap:
                     LD.tap(index, ap[0], ap[1]); time.sleep(0.5)
-            LD.save_dump(index, "sched_7_time_typed")
-            ok_ = find(("ok", "set", "done", "save"))
-            if ok_:
-                LD.tap(index, ok_[0], ok_[1]); time.sleep(1.5)
+                typed = True
+        LD.save_dump(index, "sched_4_time")
         x = LD.ui_xml(index)
-        LD.save_dump(index, "sched_8_after")
-        if not (dnode or tnode):
-            log("  schedule: date/time fields not found")
+        ok_ = by_rid(x, "android:id/button1") or by_label(x, "ok", exact=True)
+        if not (typed and ok_):
+            log("  schedule: time picker not handled")
             return False
-        # options screen se wapas Reel Settings (agar alag screen thi)
-        dn = find(("done", "save", "set schedule", "next"), x)
-        if dn and "Reel Settings" not in x:
-            LD.tap(index, dn[0], dn[1]); time.sleep(1.5)
+        LD.tap(index, ok_[0], ok_[1]); time.sleep(2)
+        # (5) Options screen: 'Done'
+        x = LD.ui_xml(index)
+        LD.save_dump(index, "sched_5_options_done")
+        dn = by_label(x, "done", exact=True)
+        if dn:
+            LD.tap(index, dn[0], dn[1]); time.sleep(2)
         if "Reel Settings" not in LD.ui_xml(index):
             LD.back(index); time.sleep(1.5)
-        log(f"  schedule set for {when.strftime('%d %b %H:%M')}")
+        log(f"  schedule set for {when.strftime('%d %b %I:%M %p')}")
         return True
 
     @staticmethod
@@ -5449,7 +5474,9 @@ class LD:
                     return False, "Schedule option not found — nothing posted (screens saved in ld_dumps)"
                 x = LD.ui_xml(index)
                 sh = [(xx, y, en) for t, d, xx, y, en in nodes(x)
-                      if t.strip().lower().startswith("schedule") and y > H * 0.7]
+                      if ((t.strip().lower().startswith("schedule") or d.strip().lower().startswith("schedule"))
+                          and not (t + d).lower().startswith("scheduling") and y > H * 0.85)]
+                LD.save_dump(index, "sched_6_reel_settings")
                 if not sh:      # 'Share now' kabhi nahi — warna abhi post ho jati
                     LD.save_dump(index, "sched_9_no_schedule_button")
                     return False, "'Schedule' button not shown after setting time — nothing posted (screen saved)"
