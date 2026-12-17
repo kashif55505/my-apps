@@ -5373,7 +5373,7 @@ class LD:
             try:
                 import re as _re0, datetime as _dt0
                 it1 = []
-                for _p in range(4):          # Danish 17-Dec: '00:00 / 0 seconds' = video abhi tayyar nahi -> thora ruko
+                for _p in range(10):         # Danish 17-Dec: '00:00 / 0 seconds' = video abhi tayyar nahi -> 15s tak ruko
                     it1 = [(xx, y, d) for t, d, xx, y, _e in nodes(x) if d.startswith("Create reel with Video, item 1,")]
                     if it1 and not (", 00:00," in it1[0][2] or "0 seconds" in it1[0][2].split(",")[-1]):
                         break
