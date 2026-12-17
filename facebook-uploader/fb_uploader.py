@@ -5938,7 +5938,19 @@ def ld_read_dashboard(idx, page, log=print):
         LD.tap_text(idx, desc="Professional dashboard") or LD.tap_text(idx, text="Professional dashboard"); time.sleep(8)
         x = LD.ui_xml(idx)
     texts = [t for t in _re.findall(r'(?:text|content-desc)="([^"]+)"', x) if t.strip()]
+    try:      # Danish 17-Dec: Engagement / Interactions neeche hote hain — 2 dafa scroll kar ke bhi parho
+        W_, H_ = LD.screen_size(idx)
+        for _s in range(2):
+            LD.swipe(idx, W_ // 2, int(H_ * 0.75), W_ // 2, int(H_ * 0.35), 400); time.sleep(2)
+            texts += [t for t in _re.findall(r'(?:text|content-desc)="([^"]+)"', LD.ui_xml(idx)) if t.strip()]
+    except Exception:
+        pass
     blob = " | ".join(texts)
+    try:
+        d_ = os.path.join(DATA_DIR, "ld_dumps"); os.makedirs(d_, exist_ok=True)
+        open(os.path.join(d_, f"{time.strftime('%Y%m%d-%H%M%S')}_LD{idx}_dashboard.txt"), "w", encoding="utf-8").write(blob)
+    except Exception:
+        pass
     res = {}
     m = _re.search(r"([\d.,]+\s*[KM]?)\s*\|?\s*followers", blob, _re.I) or \
         _re.search(r"([\d.,]+)\s+(thousand|million)\s+followers", blob, _re.I)
@@ -5946,7 +5958,7 @@ def ld_read_dashboard(idx, page, log=print):
         res["followers"] = m.group(1).replace(" ", "") + ({"thousand": "K", "million": "M"}.get(
             (m.group(2) if m.lastindex and m.lastindex > 1 else "").lower(), ""))
     iss_ = LD.fb_screen_issue(x)
-    for key, lab_ in (("reach", "Views|Reach"), ("engage", "Engagement|Interactions")):
+    for key, lab_ in (("reach", "Views|Reach"), ("engage", "Engagement|Content interactions|Interactions|Post engagements")):
         mm = _re.search(r"(?:" + lab_ + r")\s*\|\s*([\d.,]+[KM]?)", blob, _re.I) or \
              _re.search(r"([\d.,]+[KM]?)\s*\|\s*(?:" + lab_ + r")", blob, _re.I)
         if mm:
@@ -14326,9 +14338,16 @@ class ProUIMixin:
         def f(k):
             x = ps.get(k, "")
             return f"{int(x):,}" if str(x).isdigit() else (x if x not in (None,) else "")
+        # Danish 17-Dec: Error mein sirf video upload ki wajah; page ka masla (Recommendation suspended ...) Page Status mein
+        er = lv_short_err(e.get("err", ""))
+        if er in PAGE_ISSUE_LABELS:
+            er = ""
+        mon = ps.get("monetization", "")
+        if str(mon).strip() in ("[Setup]", "-", "No", "Unknown", "Not eligible"):
+            mon = ""                     # monetized nahi -> khaana khaali
         return [e.get("acc", ""), e.get("t", ""), e.get("page", ""), e.get("ip", ""), act,
-                "OK" if e.get("ok") else "FAIL", lv_short_err(e.get("err", "")), e.get("posted", ""), e.get("files", ""),
-                ps.get("monetization", ""), f("reach"), f("followers"), f("engage"), ps.get("status", "")]
+                "OK" if e.get("ok") else "FAIL", er, e.get("posted", ""), e.get("files", ""),
+                mon, f("reach"), f("followers"), f("engage"), ps.get("status", "")]
 
     def _lv_entry_acc(self, e):
         a = get_account(e.get("acc_id")) if e.get("acc_id") else None
