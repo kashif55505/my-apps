@@ -13822,7 +13822,8 @@ class ProUIMixin:
                     pass
         tv = LVTable(parent, cols, on_check=_chk, select=True,      # mouse se kai rows chunein (drag / Shift / Ctrl) — Bob jaisa
                      on_double=lambda row, col=None, ev=None: self._lv_double(v, row, col, ev),
-                     font_size=12, on_sort=lambda k: (v.__setitem__("sort", k), v.__setitem__("sort_rev", tv.sort_rev),
+                     font_size=10, row_scale=1.45,      # Danish 17-Dec: patli pattiyan, slim table
+                     on_sort=lambda k: (v.__setitem__("sort", k), v.__setitem__("sort_rev", tv.sort_rev),
                                                   self._logs_refresh()),
                      on_menu=lambda row, e: self._lv_menu(v, row, e))
         tv.checked = self._lv_checked
