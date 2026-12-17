@@ -6231,11 +6231,27 @@ def ld_read_dashboard(idx, page, log=print):
         LD.tap(idx, tab[0][0], tab[0][1])
     else:
         LD.open_url(idx, "fb://professional_dashboard")
-    x = _wait(lambda x_: "Dashboard" in x_ and ("followers" in x_.lower() or "Views" in x_), 10)
-    if "Dashboard" not in x:
-        LD.open_facebook(idx); LD.fb_wait_home(idx, 20)
-        LD.tap_text(idx, desc="Professional dashboard") or LD.tap_text(idx, text="Professional dashboard")
-        x = _wait(lambda x_: "Dashboard" in x_, 8)
+    _dash = lambda x_: ("Dashboard" in x_ or "Analytics" in x_) and ("followers" in x_.lower() or "Views" in x_)
+    x = _wait(_dash, 10)
+    if not _dash(x):
+        # Danish 17-Dec (LD 28): home par neeche ki tab-bar chhupi thi, link ne bhi kuch na khola ->
+        # page ki profile par 'Creator Dashboard' button (hamesha hota hai)
+        LD.open_url(idx, "fb://profile")
+        xp = _wait(lambda x_: "Creator Dashboard" in x_ or "Professional dashboard" in x_, 10)
+        b_ = [(xx, y) for t, d, xx, y, _e in LD._node_list(xp)
+              if (t.strip() or d.strip()) in ("Creator Dashboard", "Professional dashboard") and y < LD.screen_size(idx)[1] * 0.85]
+        if b_:
+            LD.tap(idx, b_[0][0], b_[0][1])
+            x = _wait(_dash, 10)
+        if not _dash(x):
+            LD.open_facebook(idx); LD.fb_wait_home(idx, 20)
+            LD.swipe(idx, 270, 300, 270, 700, 250); time.sleep(1)      # upar scroll -> tab-bar wapas
+            xh = LD.ui_xml(idx)
+            tab = [(xx, y) for t, d, xx, y, _e in LD._node_list(xh)
+                   if d.lower().startswith(("creator dashboard, tab", "professional dashboard, tab"))]
+            if tab:
+                LD.tap(idx, tab[0][0], tab[0][1])
+                x = _wait(_dash, 10)
     texts = [t for t in _re.findall(r'(?:text|content-desc)="([^"]+)"', x) if t.strip()]
     try:      # Danish 17-Dec: Engagement / Interactions neeche hote hain — 2 dafa scroll kar ke bhi parho
         W_, H_ = LD.screen_size(idx)
