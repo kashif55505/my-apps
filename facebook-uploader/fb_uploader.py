@@ -6102,6 +6102,10 @@ class LDRunner:
         self.log(T(f"=== LDPlayer START: {len(jobs)} LD, {limit} at once ===", f"=== LDPlayer START: {len(jobs)} LD, {limit} ek saath ==="))
         while (pending or threads) and not self.is_stopped():
             threads = [t for t in threads if t.is_alive()]
+            try:            # chalte run mein 'Number of running' badla ho to foran lagu
+                limit = max(1, int(ld_cfg().get("running", limit) or limit))
+            except Exception:
+                pass
             while pending and len(threads) < limit and not self.is_stopped():
                 idx, tasks = pending.pop(0)
                 t = threading.Thread(target=self._one, args=(idx, tasks, cfg), daemon=True)
@@ -6225,6 +6229,13 @@ class LDRunner:
                 LD.quit(idx)          # Danish 17-Dec: kaam (post + dashboard check) ke baad hamesha band
 
     def _post_page(self, idx, page, tag, iploc):
+        # Danish 17-Dec: chalte run mein page edit kiya ho to wahi naya setup lo
+        try:
+            _p2 = next((x for x in ld_pages() if x.get("id") == page.get("id")), None)
+            if _p2:
+                page = _p2
+        except Exception:
+            pass
         pname = page.get("name", "")
         self.p_started += 1
         self.set_act(idx, f"Scanning for {pname}")
@@ -6372,7 +6383,11 @@ class LDRunner:
                         pass
                 if done < want and not sched_list:    # page ka 'Wait' (sec); schedule mein waqfa nahi
                     try:
-                        _w = max(0, int(page.get("upload_wait", 3) or 0))
+                        try:
+                            _w = int(next((x for x in ld_pages() if x.get("id") == page.get("id")), page).get("upload_wait", 3) or 0)
+                        except Exception:
+                            _w = int(page.get("upload_wait", 3) or 0)
+                        _w = max(0, _w)
                     except Exception:
                         _w = 3
                     self.set_act(idx, f"Wait {_w}s ({pname})")
@@ -20339,6 +20354,31 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         kw["active_on2"] = self._ldp_act_on.get()
         return kw
 
+    def _ldp_autosave_hook(self):
+        """Danish 17-Dec: koi bhi setting badlo (chalte run mein bhi) — khud save, agle page/LD par foran lagu."""
+        if getattr(self, "_ldp_hooked", False):
+            return
+        self._ldp_hooked = True
+        self._ldp_as_job = None
+
+        def _fire(*_a):
+            try:
+                if self._ldp_as_job:
+                    self.after_cancel(self._ldp_as_job)
+            except Exception:
+                pass
+            self._ldp_as_job = self.after(700, lambda: self._ldp_save_all(quiet=True))
+        vs = list(getattr(self, "_ldp_v", {}).values())
+        for n in ("_ldp_fbs", "_ldp_fbs_days", "_ldp_fbs_per", "_ldp_fbs_from", "_ldp_fbs_to", "_ldp_sched", "_ldp_pwr",
+                  "_ldp_act_on"):
+            if hasattr(self, n):
+                vs.append(getattr(self, n))
+        for v in vs:
+            try:
+                v.trace_add("write", _fire)
+            except Exception:
+                pass
+
     def _ldp_save_all(self, quiet=False):
         try:
             ld_save_cfg(**self._ldp_collect())
@@ -20605,6 +20645,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         spin(top, self._ldp_fbs_from, 0, 23).pack(side="left")
         lab(top, " to:").pack(side="left")
         spin(top, self._ldp_fbs_to, 1, 24).pack(side="left")
+        self.after(1500, self._ldp_autosave_hook)
         # 'Post ticked pages now' hata diya (Danish 17-Dec) — upar wala ▶ (Play) hi sab chalata hai
         # Danish 17-Dec: ek click — saare Enabled (posting wale) pages upar
         self._ldp_en_top = False
