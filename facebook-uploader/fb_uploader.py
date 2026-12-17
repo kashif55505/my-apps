@@ -23246,6 +23246,12 @@ downloads and replaces itself, then restarts. No manual download needed.
                     h = file_hash(path)
                     if not allow_dup and (is_uploaded(page, h) or h in seen):
                         n_done += 1
+                        # Danish 18-Dec: pehle se post hui video folder mein na pari rahe — 'Posted' folder mein
+                        if is_uploaded(page, h):
+                            try:
+                                ld_move_failed(path, lambda m: log(f"[{account['name']}] {page}:{m}"), sub="Posted")
+                            except Exception:
+                                pass
                         continue
                     seen.add(h); todo.append((path, h))
                     _pp = cfg.get("per_page")
