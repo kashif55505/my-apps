@@ -4988,6 +4988,11 @@ class LD:
                 return wait_for(lambda x_: "Select multiple" in x_ or "Select album" in x_, secs)
 
             def _via_home():
+                # Danish 17-Dec: 'Create reel' story-tray ke bilkul kinare (x 0-15) chhupa hota hai -> tray ko daayen khiskao
+                try:
+                    LD.swipe(index, int(W * 0.15), int(H * 0.37), int(W * 0.95), int(H * 0.37), 250); time.sleep(1)
+                except Exception:
+                    pass
                 x = LD.ui_xml(index)
                 direct = [(xx, y) for t, d, xx, y, _e in nodes(x) if (t.strip() == "Create reel" or d.strip() == "Create reel") and y < H * 0.6]
                 mind = [y for t, d, _x, y, _e in nodes(x) if "What's on your mind" in t or "What's on your mind" in d]
@@ -5022,7 +5027,9 @@ class LD:
                     return False
                 LD.tap(index, pl[0][0], pl[0][1]); time.sleep(3)
                 x = LD.ui_xml(index)
-                r_ = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip().lower() == "reel" or d.strip().lower() in ("reel", "create reel")]
+                r_ = [(xx, y) for t, d, xx, y, _e in nodes(x)
+                      if t.strip().lower() in ("reel", "create reel", "reels") or d.strip().lower() in ("reel", "create reel", "reels")
+                      or d.strip().lower().startswith("reel,") or d.strip().lower().startswith("create reel")]
                 if not r_:
                     LD.back(index); time.sleep(1)
                     return False
@@ -5161,10 +5168,27 @@ class LD:
                     LD.save_dump(index, "gallery_item1_not_ours")
                     return False, "DKVIDEO album not found and newest gallery video is not ours — stopped (screen saved)"
             act("Select a video file")
-            LD.tap(index, vids[0][0], vids[0][1])
-            # Editor: Audio / Edit / Effects / Text / Stickers + neela teer 'Next'
-            x = wait_for(lambda x_: "Stickers" in x_ or "Effects" in x_ or 'content-desc="Next"' in x_
-                         or 'text="Next"' in x_, 25, step=1)
+            # Danish 17-Dec: thumbnail par '00:00' = video abhi tayyar nahi -> tap kaam nahi karta. 15s tak ruko.
+            for _z in range(10):
+                if ", 00:00," not in vids[0][2] or stop():
+                    break
+                time.sleep(1.5)
+                x_z = LD.ui_xml(index)
+                v_z = [(xx, y, d) for t, d, xx, y, _e in nodes(x_z) if d.startswith("Create reel with Video, item 1,")]
+                if v_z:
+                    vids = v_z
+            if ", 00:00," in vids[0][2]:
+                LD.save_dump(index, "video_00_00")
+                LD.back(index)
+                return False, "Video not readable in gallery (00:00) — next video"
+            x = ""
+            for _tp in range(2):             # pehla tap kabhi zaya ho jata hai -> ek dafa aur
+                LD.tap(index, vids[0][0], vids[0][1])
+                # Editor: Audio / Edit / Effects / Text / Stickers + neela teer 'Next'
+                x = wait_for(lambda x_: "Stickers" in x_ or "Effects" in x_ or 'content-desc="Next"' in x_
+                             or 'text="Next"' in x_, 12, step=1)
+                if x or stop():
+                    break
             if not x:
                 LD.save_dump(index, "editor_not_open")
                 return False, "Video editor did not open (screen saved)"
@@ -6005,7 +6029,8 @@ class LDRunner:
                 except Exception:
                     break
             self.log(f"{tag} {pname}: {os.path.basename(f)} → {'OK' if ok else 'ERROR'} — {msg}")
-            if not ok and not self.is_stopped() and not (lv_short_err(msg) in PAGE_ISSUE_LABELS or "switch" in msg.lower()):
+            if not ok and not self.is_stopped() and not (lv_short_err(msg) in PAGE_ISSUE_LABELS or "switch" in msg.lower()
+                                                          or "00:00" in msg):
                 # Danish 17-Dec: 3 video lazmi — atki to Facebook dobara khol kar usi video ko ek dafa aur
                 self.log(f"{tag} {pname}: " + T("retrying this video once more", "yehi video ek dafa aur"))
                 LD.fb_clear_dialogs(idx, lambda m: self.log(f"{tag} {m}"))
