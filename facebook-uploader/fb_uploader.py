@@ -5739,10 +5739,15 @@ class LDRunner:
                                        "status": "!", "error": f"Same IP as LD {', '.join(map(str, _ips))}"})
                     if idx not in _ips:
                         _ips.append(idx)
-                if cfg.get("block_ip") and ipinfo and ipinfo.get("cc") == "PK":
-                    self.log(f"{tag} ⛔ " + T("Pakistan IP — skipped (VPN off?)", "Pakistan IP — chhor diya (VPN band?)"))
-                    ld_report_add({"ld": idx, "account": nm, "ip": "PK", "activity": "Check IP", "status": "-",
-                                   "error": "Blocked IP (PK)"})
+                _st = load_settings()
+                _why = ip_filter_verdict(ipinfo.get("cc"), _st if _st.get("ipf_on") is None else dict(_st, ipf_on=True)) \
+                    if (cfg.get("block_ip") and ipinfo) else ""
+                if _why:
+                    _cc = ipinfo.get("cc", "")
+                    self.log(f"{tag} ⛔ " + T(f"IP {_cc} {_why} (Block IP) — skipped (VPN off?)",
+                                             f"IP {_cc} {_why} (Block IP) — chhor diya (VPN band?)"))
+                    ld_report_add({"ld": idx, "account": nm, "ip": _cc, "activity": "Check IP", "status": "-",
+                                   "error": f"Blocked IP ({_cc})"})
                     return
             iploc = (f"{ipinfo['city']}, {ipinfo['cc']}" if ipinfo else acc.get("ip_loc", ""))
             for kind, obj in tasks:
@@ -18116,9 +18121,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         sel = list(st.get("ipf_list") if st.get("ipf_on") is not None else ["PK"]) or []
         w = tk.Toplevel(self); w.title("Block IP Settings"); w.configure(bg=PAL["bg"]); w.transient(self)
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        ww, wh = min(760, int(sw * 0.6)), min(760, int(sh * 0.85))
+        ww, wh = min(660, int(sw * 0.55)), min(760, int(sh * 0.85))
         w.geometry(f"{ww}x{wh}+{max(0, (sw - ww) // 2)}+{max(0, (sh - wh) // 3)}")
-        w.minsize(520, 520)
+        w.minsize(480, 420)
         hdr = tk.Frame(w, bg="#1565c0"); hdr.pack(fill="x")
         tk.Label(hdr, text="  Block IP Settings", bg="#1565c0", fg="white", font=("Segoe UI", 15, "bold")).pack(side="left", pady=8)
         top = ttk.Frame(w); top.pack(fill="x", padx=8, pady=8)
@@ -18127,17 +18132,19 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         ttk.Radiobutton(top, text="Allow", value="allow", variable=mode).pack(side="left", padx=8)
         q = tk.StringVar()
         ent = ttk.Entry(top, textvariable=q, width=22); ent.pack(side="left", padx=6, fill="x", expand=True)
-        ent.insert(0, ""); ent.focus_set()
+        _ph = T("Search country...", "Search country...")
+        ent.insert(0, _ph)
+        ent.bind("<FocusIn>", lambda e: ent.get() == _ph and ent.delete(0, "end"))
         info = ttk.Label(w, text=T("Type to search → double-click a country to add it. Double-click in the list below to remove.\n"
                                    "Block = these countries' IPs are stopped.  Allow = ONLY these countries run.",
                                    "Search mein likho → mulk par double-click se add. Neeche list mein double-click se hatao.\n"
                                    "Block = in mulkon ke IP band.  Allow = SIRF yehi mulk chalenge."),
-                         style="Muted.TLabel", justify="left")
+                         style="Muted.TLabel", justify="left", wraplength=560)
         info.pack(anchor="w", padx=8)
-        res = tk.Listbox(w, height=8, bg=PAL.get("field", "#1b2740"), fg=PAL.get("text", "white"),
+        res = tk.Listbox(w, height=5, bg=PAL.get("field", "#1b2740"), fg=PAL.get("text", "white"),
                          selectbackground="#1565c0", font=("Segoe UI", 11))
         res.pack(fill="x", padx=8, pady=4)
-        tv = ttk.Treeview(w, columns=("no", "country"), show="headings", height=8)
+        tv = ttk.Treeview(w, columns=("no", "country"), show="headings", height=6)
         tv.heading("no", text="No."); tv.heading("country", text="Country")
         tv.column("no", width=60, anchor="center", stretch=False); tv.column("country", width=300, anchor="w")
         tv.pack(fill="both", expand=True, padx=8, pady=4)
@@ -18149,6 +18156,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
         def search(*_):
             t = q.get().strip().lower()
+            if t == "search country...":
+                t = ""
             res.delete(0, "end")
             for c, n in COUNTRIES:
                 if not t or t in n.lower() or t == c.lower():
@@ -18177,7 +18186,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                              f"BLOCK IP save: {mode.get().upper()} — {', '.join(names.get(c, c) for c in sel) or '(khaali)'}"))
             w.destroy()
         ttk.Button(top, text="Save", style="Accent.TButton", command=save).pack(side="left")
-        bot_ = ttk.Frame(w); bot_.pack(fill="x", side="bottom", padx=8, pady=8)
+        bot_ = ttk.Frame(w); bot_.pack(fill="x", side="bottom", padx=8, pady=8, before=info)
         ttk.Button(bot_, text=T("Add selected ↓", "Chuna hua add ↓"), command=add).pack(side="left")
         ttk.Button(bot_, text=T("Remove selected", "Chuna hua hatao"), command=remove).pack(side="left", padx=6)
         ttk.Button(bot_, text="Save", style="Accent.TButton", command=save).pack(side="right")
@@ -19620,7 +19629,11 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         def sc(text, k, default):
             c = chk(side, text, bv(k, default), bg=B["panel2"])
             c.pack(fill="x", padx=10, pady=3); return c
-        sc("Check IP", "check_ip", cfg["check_ip"]); sc("Block IP (Pakistan)", "block_ip", cfg["block_ip"])
+        # Danish 17-Dec (Bob jaisa): 'Check IP'  +  [✓] 'Block IP' button -> Block IP Settings popup (mulk chuno)
+        ipr_ = tk.Frame(side, bg=B["panel2"]); ipr_.pack(fill="x", padx=10, pady=3)
+        chk(ipr_, "Check IP", bv("check_ip", cfg["check_ip"]), bg=B["panel2"]).pack(side="left")
+        chk(ipr_, "", bv("block_ip", cfg["block_ip"]), bg=B["panel2"]).pack(side="left", padx=(14, 0))
+        btn(ipr_, "Block IP", self._ipf_dialog).pack(side="left", padx=2)
         sc("Auto Advanced Config (540x960)", "adv", cfg["adv"])
         rr = tk.Frame(side, bg=B["panel2"]); rr.pack(fill="x", padx=26)
         tk.Label(rr, text="CPU", bg=B["panel2"], fg=B["muted"]).pack(side="left"); spin(rr, iv("cpu", cfg["cpu"]), 1, 8, 3).pack(side="left", padx=4)
