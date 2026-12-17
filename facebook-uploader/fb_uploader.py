@@ -5141,7 +5141,7 @@ class LD:
             try:
                 import re as _re0, datetime as _dt0
                 it1 = []
-                for _p in range(8):          # Danish 17-Dec: '00:00 / 0 seconds' = video abhi tayyar nahi -> thora ruko
+                for _p in range(4):          # Danish 17-Dec: '00:00 / 0 seconds' = video abhi tayyar nahi -> thora ruko
                     it1 = [(xx, y, d) for t, d, xx, y, _e in nodes(x) if d.startswith("Create reel with Video, item 1,")]
                     if it1 and not (", 00:00," in it1[0][2] or "0 seconds" in it1[0][2].split(",")[-1]):
                         break
@@ -5223,7 +5223,7 @@ class LD:
                     return False, "DKVIDEO album not found and newest gallery video is not ours — stopped (screen saved)"
             act("Select a video file")
             # Danish 17-Dec: thumbnail par '00:00' = video abhi tayyar nahi -> tap kaam nahi karta. 15s tak ruko.
-            for _z in range(10):
+            for _z in range(6):
                 if ", 00:00," not in vids[0][2] or stop():
                     break
                 time.sleep(1.5)
