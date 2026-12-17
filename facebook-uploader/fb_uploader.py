@@ -6003,17 +6003,33 @@ def ld_monet_label(xml):
 def ld_read_dashboard(idx, page, log=print):
     """Bob: 'Load dashboard' + 'Load monetize' — page par switch ho chuka ho. Followers/Reach/Engage/Monetize."""
     import re as _re
-    LD.open_url(idx, "fb://professional_dashboard"); time.sleep(8)
+
+    def _wait(pred, secs):
+        end = time.time() + secs
+        x_ = ""
+        while time.time() < end:
+            time.sleep(1.5)
+            x_ = LD.ui_xml(idx)
+            if pred(x_):
+                return x_
+        return x_
+    # Danish 17-Dec: TEZ — Bob ki tarah neeche wala 'Creator Dashboard' tab (warna link), fixed 8s ki jagah jaise hi khule
     x = LD.ui_xml(idx)
+    tab = [(xx, y) for t, d, xx, y, _e in LD._node_list(x) if d.lower().startswith(("creator dashboard, tab", "professional dashboard, tab"))]
+    if tab:
+        LD.tap(idx, tab[0][0], tab[0][1])
+    else:
+        LD.open_url(idx, "fb://professional_dashboard")
+    x = _wait(lambda x_: "Dashboard" in x_ and ("followers" in x_.lower() or "Views" in x_), 10)
     if "Dashboard" not in x:
-        LD.open_facebook(idx); LD.fb_wait_home(idx, 30)
-        LD.tap_text(idx, desc="Professional dashboard") or LD.tap_text(idx, text="Professional dashboard"); time.sleep(8)
-        x = LD.ui_xml(idx)
+        LD.open_facebook(idx); LD.fb_wait_home(idx, 20)
+        LD.tap_text(idx, desc="Professional dashboard") or LD.tap_text(idx, text="Professional dashboard")
+        x = _wait(lambda x_: "Dashboard" in x_, 8)
     texts = [t for t in _re.findall(r'(?:text|content-desc)="([^"]+)"', x) if t.strip()]
     try:      # Danish 17-Dec: Engagement / Interactions neeche hote hain — 2 dafa scroll kar ke bhi parho
         W_, H_ = LD.screen_size(idx)
-        for _s in range(2):
-            LD.swipe(idx, W_ // 2, int(H_ * 0.75), W_ // 2, int(H_ * 0.35), 400); time.sleep(2)
+        for _s in range(1):
+            LD.swipe(idx, W_ // 2, int(H_ * 0.8), W_ // 2, int(H_ * 0.3), 300); time.sleep(1)
             texts += [t for t in _re.findall(r'(?:text|content-desc)="([^"]+)"', LD.ui_xml(idx)) if t.strip()]
     except Exception:
         pass
@@ -6035,8 +6051,8 @@ def ld_read_dashboard(idx, page, log=print):
              _re.search(r"([\d.,]+[KM]?)\s*\|\s*(?:" + lab_ + r")", blob, _re.I)
         if mm:
             res[key] = mm.group(1)
-    LD.open_url(idx, "fb://professional_dashboard/monetization"); time.sleep(7)
-    mxr = LD.ui_xml(idx)
+    LD.open_url(idx, "fb://professional_dashboard/monetization")
+    mxr = _wait(lambda x_: "Monetiz" in x_ or "earn" in x_.lower(), 8)
     try:      # sirf XML (tez) — baad mein monetize ke alfaaz pakke karne ke liye
         d_ = os.path.join(DATA_DIR, "ld_dumps"); os.makedirs(d_, exist_ok=True)
         open(os.path.join(d_, f"{time.strftime('%Y%m%d-%H%M%S')}_LD{idx}_monetize.xml"), "w", encoding="utf-8").write(mxr or "")
