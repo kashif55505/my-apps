@@ -4905,6 +4905,113 @@ class LD:
             return False
 
     @staticmethod
+    def fb_set_schedule(index, when, log=print):
+        """Danish 17-Dec: Reel Settings par 'Scheduling options' -> 'Schedule for later' -> date + time.
+        Har qadam ki screen ld_dumps mein save hoti hai. True = schedule set ho gaya (ab neeche 'Schedule' dabana hai).
+        Kuch bhi na mile to False — reel ko kabhi 'Share now' nahi kiya jata."""
+        import re as _re
+        W, H = LD.screen_size(index)
+
+        def find(words, x=None):
+            x = x if x is not None else LD.ui_xml(index)
+            for t, d, xx, y, _e in LD._node_list(x):
+                lab = (t.strip() or d.strip()).lower()
+                if any(lab == w or lab.startswith(w) for w in words):
+                    return xx, y
+            return None
+        # (1) 'Scheduling options' dhoondo (neeche scroll kar ke)
+        pos = None
+        for _s in range(5):
+            x = LD.ui_xml(index)
+            pos = find(("scheduling options", "schedule", "scheduling", "publish options"), x)
+            if pos:
+                break
+            LD.swipe(index, W // 2, int(H * 0.75), W // 2, int(H * 0.35), 300); time.sleep(1)
+        LD.save_dump(index, "sched_1_settings")
+        if not pos:
+            log("  schedule: 'Scheduling options' not found")
+            return False
+        LD.tap(index, pos[0], pos[1]); time.sleep(2)
+        x = LD.ui_xml(index)
+        LD.save_dump(index, "sched_2_options")
+        # (2) 'Schedule for later'
+        p2 = find(("schedule for later", "schedule", "later"), x)
+        if p2 and p2 != pos:
+            LD.tap(index, p2[0], p2[1]); time.sleep(2)
+            x = LD.ui_xml(index)
+            LD.save_dump(index, "sched_3_later")
+        # (3) Date: field tap -> picker -> keyboard mode -> type
+        mon = when.strftime("%b")
+        dnode = None
+        for t, d, xx, y, _e in LD._node_list(x):
+            lab = (t + " " + d)
+            if _re.search(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}", lab) or \
+                    lab.strip().lower() in ("date", "today", "tomorrow") or lab.lower().startswith("date"):
+                dnode = (xx, y); break
+        if dnode:
+            LD.tap(index, dnode[0], dnode[1]); time.sleep(1.5)
+            xd = LD.ui_xml(index)
+            LD.save_dump(index, "sched_4_datepicker")
+            kb = find(("switch to text input", "switch to input", "edit"), xd)
+            if kb:
+                LD.tap(index, kb[0], kb[1]); time.sleep(1)
+            ed = [(xx, y) for t, d, xx, y, _e in LD._node_list(LD.ui_xml(index)) if "/" in t or t.lower().startswith("date")]
+            if ed:
+                LD.tap(index, ed[0][0], ed[0][1]); time.sleep(0.5)
+                LD.adb(index, "shell input keyevent KEYCODE_MOVE_END")
+                for _ in range(12):
+                    LD.adb(index, "shell input keyevent KEYCODE_DEL")
+                LD.adb(index, f"shell input text {when.strftime('%m/%d/%Y')}")
+                time.sleep(0.5)
+            LD.save_dump(index, "sched_5_date_typed")
+            ok_ = find(("ok", "set", "done", "save"))
+            if ok_:
+                LD.tap(index, ok_[0], ok_[1]); time.sleep(1.5)
+        # (4) Time
+        x = LD.ui_xml(index)
+        tnode = None
+        for t, d, xx, y, _e in LD._node_list(x):
+            lab = (t + " " + d)
+            if _re.search(r"\b\d{1,2}:\d{2}\s*(AM|PM|am|pm)?\b", lab) or lab.strip().lower() in ("time",):
+                tnode = (xx, y); break
+        if tnode:
+            LD.tap(index, tnode[0], tnode[1]); time.sleep(1.5)
+            xt = LD.ui_xml(index)
+            LD.save_dump(index, "sched_6_timepicker")
+            kb = find(("switch to text input", "switch to input", "keyboard"), xt)
+            if kb:
+                LD.tap(index, kb[0], kb[1]); time.sleep(1)
+            xt = LD.ui_xml(index)
+            eds = [(xx, y) for t, d, xx, y, _e in LD._node_list(xt) if t.strip().isdigit() and len(t.strip()) <= 2]
+            if len(eds) >= 2:
+                h12 = when.strftime("%I").lstrip("0") or "12"
+                for (ex, ey), val in ((eds[0], h12), (eds[1], when.strftime("%M"))):
+                    LD.tap(index, ex, ey); time.sleep(0.3)
+                    for _ in range(3):
+                        LD.adb(index, "shell input keyevent KEYCODE_DEL")
+                    LD.adb(index, f"shell input text {val}")
+                ap = find((when.strftime("%p").lower(),))
+                if ap:
+                    LD.tap(index, ap[0], ap[1]); time.sleep(0.5)
+            LD.save_dump(index, "sched_7_time_typed")
+            ok_ = find(("ok", "set", "done", "save"))
+            if ok_:
+                LD.tap(index, ok_[0], ok_[1]); time.sleep(1.5)
+        x = LD.ui_xml(index)
+        LD.save_dump(index, "sched_8_after")
+        if not (dnode or tnode):
+            log("  schedule: date/time fields not found")
+            return False
+        # options screen se wapas Reel Settings (agar alag screen thi)
+        dn = find(("done", "save", "set schedule", "next"), x)
+        if dn and "Reel Settings" not in x:
+            LD.tap(index, dn[0], dn[1]); time.sleep(1.5)
+        if "Reel Settings" not in LD.ui_xml(index):
+            LD.back(index); time.sleep(1.5)
+        log(f"  schedule set for {when.strftime('%d %b %H:%M')}")
+        return True
+
+    @staticmethod
     def fb_on_page(index, page_name, log=print):
         """Pakka check: apni profile kholo (jo bhi abhi active hai) aur dekho upar page ka naam hai ya nahi."""
         pn = _fold(page_name)
@@ -4939,7 +5046,7 @@ class LD:
 
     @staticmethod
     def fb_post_reel_bob(index, local_file, caption, log=print, page_name="", page_url=None, set_act=None, stop=None,
-                         title=None, first=True):
+                         title=None, first=True, sched_at=None):
         """Bob ke EXACT kadam (14-Dec dobara dekh kar): FB home -> page pakka -> video DKVIDEO album ->
         Home 'Reels' tab -> 'Create reel' -> album DKVIDEO -> video -> neela teer 'Next' -> Reel Settings
         (Share now neela hona chahiye) -> Title + Description -> Share now -> 'Your reel is published/uploaded'.
@@ -5336,6 +5443,16 @@ class LD:
                     sh = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"] or sh
             except Exception:
                 pass
+            if sched_at is not None:
+                act(f"Schedule {sched_at.strftime('%d %b %H:%M')}")
+                if not LD.fb_set_schedule(index, sched_at, log):
+                    return False, "Schedule option not found — nothing posted (screens saved in ld_dumps)"
+                x = LD.ui_xml(index)
+                sh = [(xx, y, en) for t, d, xx, y, en in nodes(x)
+                      if t.strip().lower().startswith("schedule") and y > H * 0.7]
+                if not sh:      # 'Share now' kabhi nahi — warna abhi post ho jati
+                    LD.save_dump(index, "sched_9_no_schedule_button")
+                    return False, "'Schedule' button not shown after setting time — nothing posted (screen saved)"
             act("Share reel")
             left = ""
             for _try in range(6):                          # na chale to dobara tap (button der se neela hota hai)
@@ -5376,7 +5493,8 @@ class LD:
                         return False, "LDPlayer closed by itself during upload (" + LD.why_closed(index) + ")"
                     continue
                 n_empty = 0
-                if "reel is published" in lx or "reel is uploaded" in lx or "your reel is live" in lx:
+                if ("reel is published" in lx or "reel is uploaded" in lx or "your reel is live" in lx
+                        or "reel is scheduled" in lx or "scheduled for" in lx):
                     try:      # Danish: post ho chuki video LD se hata do — dobara select na ho
                         LD.adb(index, f"shell rm -rf /sdcard/{LD.REEL_ALBUM}", timeout=30)
                         LD.adb(index, "shell content call --method scan_volume --uri content://media --arg external_primary",
@@ -6087,6 +6205,22 @@ class LDRunner:
         files = _ld_video_files(folder)
         want = max(1, int(page.get("post_num", 1)))
         done = 0
+        # Danish 17-Dec: 'Facebook mein schedule' — PC band ho tab bhi FB khud post kare. Kal se N din, har din ke waqt
+        sched_list = []
+        _c = ld_cfg()
+        if _c.get("fbsched_on"):
+            import datetime as _dtm
+            tms = [s_["time"] for s_ in page.get("slots", []) if s_.get("time")]
+            if not tms:
+                tms = (["10:00", "15:00", "20:00"][:max(1, want)] if want <= 3
+                       else ["09:00", "12:00", "15:00", "18:00", "21:00"][:want])
+            day0 = _dtm.date.today() + _dtm.timedelta(days=1)
+            for dd in range(max(1, int(_c.get("fbsched_days", 10) or 10))):
+                for tm in sorted(tms):
+                    hh, mm = (int(v) for v in tm.split(":")[:2])
+                    sched_list.append(_dtm.datetime.combine(day0 + _dtm.timedelta(days=dd), _dtm.time(hh, mm)))
+            want = len(sched_list)
+            self.log(f"{tag} {pname}: " + f"Facebook schedule — {want} reels, {sched_list[0]:%d %b} → {sched_list[-1]:%d %b}")
         if not files:
             self.log(f"{tag} {pname}: " + T(f"no files in {folder}", f"{folder} mein files nahi"))
             ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "-",
@@ -6118,7 +6252,8 @@ class LDRunner:
                 _t0 = time.time()
                 ok, msg = LD.fb_post_reel_bob(idx, f, cap, log=lambda m: self.log(f"{tag} {m}"), page_name=pname,
                                               page_url=purl, set_act=lambda t: self.set_act(idx, f"{t} ({pname})"),
-                                              stop=self.is_stopped, first=(done == 0 or _att > 0))
+                                              stop=self.is_stopped, first=(done == 0 or _att > 0),
+                                              sched_at=(sched_list[done] if sched_list else None))
                 # Danish 17-Dec: LDPlayer HANG (screen ka jawab nahi / khud band) -> band kar ke dobara chalao,
                 # phir jo video baaqi hai wahi dobara (post ho chuki dobara nahi)
                 hung = (not ok) and not self.is_stopped() and _att == 0 and (
@@ -6146,7 +6281,8 @@ class LDRunner:
                 LD.fb_clear_dialogs(idx, lambda m: self.log(f"{tag} {m}"))
                 ok, msg = LD.fb_post_reel_bob(idx, f, cap, log=lambda m: self.log(f"{tag} {m}"), page_name=pname,
                                               page_url=purl, set_act=lambda t: self.set_act(idx, f"{t} ({pname})"),
-                                              stop=self.is_stopped, first=True)
+                                              stop=self.is_stopped, first=True,
+                                              sched_at=(sched_list[done] if sched_list else None))
                 self.log(f"{tag} {pname}: {os.path.basename(f)} (retry) → {'OK' if ok else 'ERROR'} — {msg}")
             if not ok:
                 err = msg
@@ -6157,7 +6293,8 @@ class LDRunner:
                     page_stats_set(pname, status=_lab)
                     page_issue = _lab
                     break                 # page hi band hai — aur koshish bekaar
-                if "switch" in msg.lower() or self.is_stopped():
+                if "switch" in msg.lower() or self.is_stopped() or "Schedule option not found" in msg \
+                        or "'Schedule' button not shown" in msg:
                     break
                 # Danish 17-Dec: sirf VIDEO ki wajah se fail (00:00 / editor na khula / FB ne reel reject ki) -> Failed folder.
                 # Facebook / LD ke masle (home na khula, Create reel na mila ...) mein video achhi hai — wahin rahe.
@@ -6186,7 +6323,7 @@ class LDRunner:
                             os.remove(t_)
                     except Exception:
                         pass
-                if done < want:            # Danish 17-Dec: page ka 'Wait' (sec) — utne second baad agli video
+                if done < want and not sched_list:    # page ka 'Wait' (sec); schedule mein waqfa nahi
                     try:
                         _w = max(0, int(page.get("upload_wait", 3) or 0))
                     except Exception:
@@ -20105,6 +20242,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         a["loop"] = self._ldp_loop.get()
         kw["active"] = a
         kw["schedule_on"] = self._ldp_sched.get(); kw["post_when_run"] = self._ldp_pwr.get()
+        try:
+            kw["fbsched_on"] = bool(self._ldp_fbs.get()); kw["fbsched_days"] = int(self._ldp_fbs_days.get() or 10)
+        except Exception:
+            pass
         kw["active_on2"] = self._ldp_act_on.get()
         return kw
 
@@ -20360,6 +20501,11 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._ldp_pwr = tk.BooleanVar(value=cfg.get("post_when_run", False))
         chk(top, "Enable Schedule Post", self._ldp_sched).pack(side="left")
         chk(top, "Enable Post When Run (▶)", self._ldp_pwr).pack(side="left", padx=12)
+        # Danish 17-Dec: Facebook ke andar schedule (PC band ho tab bhi FB khud post kare)
+        self._ldp_fbs = tk.BooleanVar(value=cfg.get("fbsched_on", False))
+        self._ldp_fbs_days = tk.IntVar(value=int(cfg.get("fbsched_days", 10) or 10))
+        chk(top, "Schedule in Facebook — days:", self._ldp_fbs).pack(side="left", padx=(12, 2))
+        spin(top, self._ldp_fbs_days, 1, 30).pack(side="left")
         # 'Post ticked pages now' hata diya (Danish 17-Dec) — upar wala ▶ (Play) hi sab chalata hai
         # Danish 17-Dec: ek click — saare Enabled (posting wale) pages upar
         self._ldp_en_top = False
