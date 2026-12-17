@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.86"
+VERSION = "1.87"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -509,6 +509,9 @@ class Engine:
     def _format_sort(self):
         q = str(self.store.settings.get("quality") or "1080p").lower()
         cap = {"1080p": "res:1080", "720p": "res:720", "480p": "res:480"}.get(q, "res")
+        if self.store.settings.get("h264", True):
+            # H.264 pehle: har jagah chalti hai (LDPlayer, purane phone, Facebook). H.265 kai jagah 00:00 / kaali dikhti hai
+            return ["vcodec:h264", cap, "fps", "acodec:aac"]
         return [cap, "fps", "vcodec:h264", "acodec:aac"]
 
     @staticmethod

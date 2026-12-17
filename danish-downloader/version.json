@@ -1,5 +1,5 @@
 {
-  "version": "1.86",
+  "version": "1.87",
   "files": [
     "danish_cloud.py",
     "ed25519_min.py",
@@ -9,14 +9,14 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Check All now fills EVERY folder up to its full stock (45), emptiest first (3 days, 7 days, then full). Auto Check still only refills low folders.",
+  "notes": "Videos are now downloaded in H.264 first (plays everywhere: LDPlayer, phones, Facebook). Fixes grey 00:00 thumbnails caused by H.265 videos.",
   "sizes": {
     "danish_cloud.py": 10809,
     "ed25519_min.py": 2429,
     "danish_license.py": 9727,
     "danish.ico": 30094,
     "danish_ai.py": 9281,
-    "danish_core.py": 110744,
+    "danish_core.py": 110980,
     "danish_downloader.py": 123538
   }
 }
