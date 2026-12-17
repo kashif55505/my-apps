@@ -19940,7 +19940,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.p_story_after = tk.IntVar(value=1 if load_settings().get("post_story_after") else 0)
         self.p_scroll_between = tk.IntVar(value=0)
         self.p_allow_dup = tk.IntVar(value=0)
-        self.p_delete_after = tk.IntVar(value=0)
+        # Danish 18-Dec: 'Delete posted video' hamesha tick rahe (default ON, aur jo chuna wo yaad rahe)
+        self.p_delete_after = tk.IntVar(value=1 if load_settings().get("post_delete_after", True) else 0)
+        self.p_delete_after.trace_add("write", lambda *a: save_settings({"post_delete_after": bool(self.p_delete_after.get())}))
         for var, txt in ((self.p_story_after, T("After a reel, also put the same video on the page story", "Reel ke baad wahi video page ki story par bhi")),
                          (self.p_scroll_between, T("Keep the ID active between posts (scroll feed)", "Posts ke beech ID active rakhein (feed scroll)")),
                          (self.p_allow_dup, T("Allow duplicate video posting", "Same video dobara lagane dein")),
