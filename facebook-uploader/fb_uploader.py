@@ -13490,8 +13490,8 @@ class ProUIMixin:
         self._act_count.pack(side="left", padx=8)
         self._act_checked = set()
         t_ = LVTable(parent, [("no", "No."), ("t", "Time"), ("who", "ID / LD"), ("ty", "Type"), ("msg", "Activity")],
-                     checkbox=True, select=True, font_size=11, row_scale=1.9, align="w",
-                     widths={"no": 60, "t": 170, "who": 220, "ty": 80}, fixed=("no", "t", "ty"),
+                     checkbox=True, select=True, font_size=10, row_scale=1.35, align="w",   # Danish: chhoti lines
+                     widths={"no": 50, "t": 150, "who": 200, "ty": 70}, fixed=("no", "t", "ty"),
                      on_sort=lambda k: self._actlog_refresh(force=True),
                      on_double=lambda row, *a: messagebox.showinfo("Activity", str(row[1][4])),
                      on_menu=self._actlog_menu)
