@@ -19675,7 +19675,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         a["loop"] = self._ldp_loop.get()
         kw["active"] = a
         kw["schedule_on"] = self._ldp_sched.get(); kw["post_when_run"] = self._ldp_pwr.get()
-        kw["active_on"] = self._ldp_act_on.get()
+        kw["active_on2"] = self._ldp_act_on.get()
         return kw
 
     def _ldp_save_all(self, quiet=False):
@@ -19916,7 +19916,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         fd = tk.StringVar(value=v[2] if len(v) > 2 else ""); vs.append(fd)
         ent(R, fd, 10).grid(row=r2, column=3, sticky="w"); folder(R, fd).grid(row=r2, column=4, padx=4); r2 += 1
         lab(R, "Post in groups: text  |  photo folder", fg=B["muted"]).grid(row=r2, column=0, columnspan=5, sticky="w"); r2 += 1
-        self._ldp_act_on = tk.BooleanVar(value=cfg.get("active_on", True))
+        self._ldp_act_on = tk.BooleanVar(value=cfg.get("active_on2", False))   # Danish: Active sirf jab khud on karein
         chk(R, "Enable Active when ▶ Play (ticked LDs in Devices)", self._ldp_act_on).grid(
             row=r2, column=0, columnspan=5, sticky="w", pady=(24, 3)); r2 += 1
         btn(R, "▶ Run Active on ticked LDs now", lambda: self._ldp_start([(i, [("active", None)]) for i in self._ldp_ticked()]),
@@ -20466,7 +20466,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
             for p in ld_pages():
                 if p.get("enabled") and p.get("reel_dir"):
                     jobs.setdefault(int(p["ld"]), []).append(("post", p))
-        if cfg.get("active_on"):
+        if cfg.get("active_on2", False):         # Danish 17-Dec: Active sirf jab Active tab mein Enable ho
             for i in self._ldp_ticked():
                 jobs.setdefault(i, []).append(("active", None))
         if not jobs:
