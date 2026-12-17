@@ -4295,7 +4295,7 @@ class LD:
         LD.adb(index, "shell mkdir -p /sdcard/DCIM/Camera")
         LD._run(["adb", "--index", str(index), "--command", f"push \"{local}\" {remote}"])
         # media scan — poore DCIM par (taake gallery turant dekhe)
-        LD.adb(index, f"shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{remote}")
+        LD.adb(index, f"shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{remote.replace('/sdcard/', '/storage/emulated/0/', 1)}")
         LD.adb(index, "shell am broadcast -a android.intent.action.MEDIA_MOUNTED -d file:///sdcard")
         time.sleep(2)
         return remote
@@ -4561,7 +4561,7 @@ class LD:
         remote = f"{alb}/VID_{time.strftime('%Y%m%d_%H%M%S')}{ext}"
         LD._run(["adb", "--index", str(index), "--command", f'push "{local}" {remote}'], timeout=600)
         LD.adb(index, f"shell touch {remote}", timeout=15)      # abhi ka waqt -> Gallery mein sab se upar
-        LD.adb(index, f"shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{remote}")
+        LD.adb(index, f"shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{remote.replace('/sdcard/', '/storage/emulated/0/', 1)}")
         LD.adb(index, "shell content call --method scan_volume --uri content://media --arg external_primary", timeout=30)
         # Danish 17-Dec (Bob jaisa): phone ki Gallery ek dafa kholo -> nayi video foran gallery mein aa jaye
         try:
@@ -6992,7 +6992,7 @@ def _lda_push_photo(idx, local):
     LD.adb(idx, f"shell rm -rf {alb}"); LD.adb(idx, f"shell mkdir -p {alb}")
     remote = f"{alb}/IMG_{time.strftime('%Y%m%d_%H%M%S')}{os.path.splitext(local)[1].lower() or '.jpg'}"
     LD._run(["adb", "--index", str(idx), "--command", f'push "{local}" {remote}'], timeout=300)
-    LD.adb(idx, f"shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{remote}")
+    LD.adb(idx, f"shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{remote.replace('/sdcard/', '/storage/emulated/0/', 1)}")
     time.sleep(3)
     return remote
 
