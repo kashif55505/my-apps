@@ -4524,7 +4524,7 @@ class LD:
         for d in ("Menu", "Profile", "Your profile"):
             n = LD._nodes(x, desc=d)
             if n:
-                LD.tap(index, n[0][0], n[0][1]); time.sleep(4); break
+                LD.tap(index, n[0][0], n[0][1]); time.sleep(2.5); break
         x = LD.ui_xml(index)
         # pehle hi page par ho? (menu mein upar page ka naam)
         # 2) profile switcher kholo (neeche teer / 'See all profiles' / 'Switch profile')
@@ -4533,7 +4533,7 @@ class LD:
                    dict(desc="profile switcher"), dict(desc="Show profiles"), dict(desc="Switch")):
             n = LD._nodes(x, **kw)
             if n:
-                LD.tap(index, n[0][0], n[0][1]); time.sleep(4); opened = True; break
+                LD.tap(index, n[0][0], n[0][1]); time.sleep(2.5); opened = True; break
         log(f"  scanning for {pn}")
         for _ in range(4):
             x = LD.ui_xml(index)
@@ -4542,7 +4542,7 @@ class LD:
                 LD.save_dump(index, f"switcher_{pn}")
                 LD.tap(index, n[-1][0], n[-1][1])
                 log(f"  switching to {pn}")
-                time.sleep(6)
+                time.sleep(4)
                 x2 = LD.ui_xml(index)
                 if "Go to Meta Account settings" in x2 or "notifications" in x2:
                     # sheet abhi bhi khula = ye page pehle se chuna hua tha
@@ -4553,7 +4553,7 @@ class LD:
                 for t_ in ("Switch", "Switch now", "Continue", "OK"):
                     m = LD._nodes(x, text=t_, contains=False)
                     if m:
-                        LD.tap(index, m[0][0], m[0][1]); time.sleep(8); break
+                        LD.tap(index, m[0][0], m[0][1]); time.sleep(5); break
                 LD.fb_wait_home(index, 40)
                 return True
             if not opened:
@@ -4794,7 +4794,7 @@ class LD:
         pn = _fold(page_name)
         if not pn:
             return True
-        LD.open_url(index, "fb://profile"); time.sleep(7)
+        LD.open_url(index, "fb://profile"); time.sleep(4.5)
         x = LD.ui_xml(index)
         H = LD.screen_size(index)[1]
         def _m(v):
