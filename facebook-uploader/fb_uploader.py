@@ -5828,6 +5828,27 @@ def _ld_video_files(folder):
     return sorted([os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(ex)])
 
 
+def ld_move_failed(path, log=print):
+    """Danish 17-Dec: jo video upload na ho sake wo delete nahi — usi folder ke 'Failed' folder mein (wahan se
+    wapas main folder mein rakh kar dobara chala sakte hain). Saath wali .txt bhi."""
+    try:
+        base = os.path.dirname(path)
+        fd = next((os.path.join(base, d) for d in os.listdir(base)
+                   if d.lower() == "failed" and os.path.isdir(os.path.join(base, d))), os.path.join(base, "Failed"))
+        os.makedirs(fd, exist_ok=True)
+        import shutil
+        for src in (path, os.path.splitext(path)[0] + ".txt"):
+            if os.path.exists(src):
+                dst = os.path.join(fd, os.path.basename(src))
+                if os.path.exists(dst):
+                    b_, e_ = os.path.splitext(dst)
+                    dst = f"{b_}_{int(time.time())}{e_}"
+                shutil.move(src, dst)
+        log(f"  moved to Failed folder: {os.path.basename(path)}")
+    except Exception as e:
+        log(f"  could not move to Failed: {e}")
+
+
 def ld_caption_for(page, path):
     """Bob jaisa: 'caption from file' = video ke naam wali .txt; warna caption box (spintax) + hashtags."""
     cap = ""
@@ -6094,6 +6115,7 @@ class LDRunner:
                     break                 # page hi band hai — aur koshish bekaar
                 if "switch" in msg.lower() or self.is_stopped():
                     break
+                ld_move_failed(f, lambda m: self.log(f"{tag} {m}"))      # Danish 17-Dec: na lagi video -> 'Failed' folder
                 fails += 1
                 if fails >= 3:
                     break
@@ -6115,7 +6137,13 @@ class LDRunner:
                             os.remove(t_)
                     except Exception:
                         pass
-                self.stop.wait(3)          # Bob jaisa: upload ke baad foran agli video
+                if done < want:            # Danish 17-Dec: page ka 'Wait' (sec) — utne second baad agli video
+                    try:
+                        _w = max(0, int(page.get("upload_wait", 3) or 0))
+                    except Exception:
+                        _w = 3
+                    self.set_act(idx, f"Wait {_w}s ({pname})")
+                    self.stop.wait(_w)
         # Danish 17-Dec: upload ke baad hamesha dashboard: monetize / reach / followers / engage / page status
         if not self.is_stopped() and LD.is_running(idx) and "Could not switch" not in (err or ""):
             try:
@@ -20401,7 +20429,13 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         # Danish 17-Dec: Times sirf tab chalti hain jab Auto Post mein 'Enable Schedule Post' on ho
         ent(3, "times", "Schedule times (only if 'Enable Schedule Post')", ", ".join(s["time"] for s in p.get("slots", [])))
         ent(4, "post_num", "Reels per run", p.get("post_num", 1), 8)
-        v["upload_wait"] = tk.StringVar(value=str(p.get("upload_wait", 30)))      # purana khaana — ab istemal nahi
+        # Danish 17-Dec: ek video ke baad agli video kitne second baad (Auto Post ka 'Wait' khaana)
+        v["upload_wait"] = tk.StringVar(value=str(p.get("upload_wait", 30)))
+        _wf = tk.Frame(w, bg=B["panel"]); _wf.grid(row=4, column=1, sticky="e", padx=10)
+        tk.Label(_wf, text=T("Wait between videos (sec)", "Videos ke beech waqfa (sec)"), bg=B["panel"], fg=B["text"],
+                 font=("Segoe UI", 10)).pack(side="left", padx=(0, 6))
+        tk.Entry(_wf, textvariable=v["upload_wait"], width=6, bg=B["panel2"], fg="white", insertbackground="white",
+                 relief="flat").pack(side="left", ipady=3)
         tk.Button(w, text=T("Clear schedule times", "Schedule times hatao"), command=lambda: v["times"].set(""),
                   bg=B["panel2"], fg="white", relief="flat").grid(row=5, column=1, sticky="w", padx=10, pady=3)
         ent(6, "caption", "Caption {a|b}", p.get("caption", ""))
