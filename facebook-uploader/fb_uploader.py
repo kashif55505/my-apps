@@ -6034,6 +6034,73 @@ def bob_import(bob_dir, log=print):
 
 
 # ---------- LD runtime helpers ----------
+def ld_recreate(idx, log=print):
+    """Danish 17-Dec (Bob ki tarah, us ke kehne par): LD restart ke baad bhi boot na ho -> DELETE kar ke usi number
+    par naya LD (Add instance). Facebook baad mein app khud install + Devices ki email/password/2FA se login karta hai.
+    True = naya LD usi index par ban gaya."""
+    try:
+        insts = LD.list_instances()
+        old = next((i for i in insts if i["index"] == idx), None)
+        if not old:
+            log(f"  recreate: LD {idx} not found in LDPlayer list")
+            return False
+        name = old.get("title") or f"LD{idx}"
+        log(f"  recreate: deleting stuck LD {idx} ({name}) and creating a new one…")
+        try:
+            LD.quit(idx)
+        except Exception:
+            pass
+        time.sleep(6)
+        LD._run(["remove", "--index", str(idx)], timeout=180)
+        time.sleep(6)
+        if any(i["index"] == idx for i in LD.list_instances()):
+            log("  recreate: delete did not work — left as it is")
+            return False
+        LD._run(["add", "--name", name], timeout=300)
+        time.sleep(8)
+        now = LD.list_instances()
+        mine = [i for i in now if i.get("title") == name]
+        if any(i["index"] == idx for i in now):
+            log(f"  recreate: new LD {idx} created")
+            return True
+        log(f"  recreate: new LD got number {[i['index'] for i in mine]} instead of {idx} — check LDPlayer")
+        return False
+    except Exception as e:
+        log(f"  recreate error: {e}")
+        return False
+
+
+def ld_copy_pkg(dst, pkg, log=print):
+    """Naye LD mein zaroori app (ADB Keyboard waghaira) kisi doosre LD se copy kar do."""
+    try:
+        if LD.has_pkg(dst, pkg):
+            return True
+        d = os.path.join(DATA_DIR, "apk_" + pkg.replace(".", "_"))
+        if not (os.path.isdir(d) and any(f.endswith(".apk") for f in os.listdir(d))):
+            src = None
+            for i in LD.list_instances():
+                if i["index"] != dst and i.get("running") and LD.has_pkg(i["index"], pkg):
+                    src = i["index"]; break
+            if src is None:
+                return False
+            out = LD.adb(src, f"shell pm path {pkg}", timeout=20) or ""
+            paths = [l.split(":", 1)[1].strip() for l in out.splitlines() if l.startswith("package:")]
+            os.makedirs(d, exist_ok=True)
+            for k, pth in enumerate(paths):
+                LD._run(["adb", "--index", str(src), "--command", f'pull {pth} "{os.path.join(d, f"{k:02d}.apk")}"'], timeout=300)
+        fs = sorted(os.path.join(d, f) for f in os.listdir(d) if f.endswith(".apk"))
+        if not fs:
+            return False
+        cmd = ("install-multiple -r " if len(fs) > 1 else "install -r ") + " ".join(f'"{f}"' for f in fs)
+        LD._run(["adb", "--index", str(dst), "--command", cmd], timeout=300)
+        ok = LD.has_pkg(dst, pkg)
+        log(f"  {pkg} {'installed' if ok else 'install failed'} on new LD")
+        return ok
+    except Exception as e:
+        log(f"  copy {pkg}: {e}")
+        return False
+
+
 def ld_wait_boot(idx, timeout=180, stop=None):
     end = time.time() + timeout
     while time.time() < end:
@@ -6289,6 +6356,17 @@ class LDRunner:
                 self.stop.wait(10)
                 LD.launch(idx)
                 booted = ld_wait_boot(idx, 180, self.is_stopped)
+            if not booted and not self.is_stopped() and cfg.get("recreate_ld", True):
+                # Danish 17-Dec: restart ke baad bhi nahi -> delete + naya LD (usi number par), phir kaam wahin se
+                self.set_act(idx, "Re-creating LDPlayer")
+                if ld_recreate(idx, lambda m: self.log(f"{tag} {m}")):
+                    if cfg.get("adv"):
+                        ld_apply_hw(idx, cfg)
+                    LD.launch(idx)
+                    booted = ld_wait_boot(idx, 300, self.is_stopped)
+                    if booted:
+                        self.stop.wait(15)
+                        ld_copy_pkg(idx, "com.android.adbkeyboard", lambda m: self.log(f"{tag} {m}"))
             if not booted:
                 self.log(f"{tag} " + T("did not boot", "boot nahi hua"))
                 ld_report_add({"ld": idx, "account": nm, "activity": "Start", "status": "-", "error": "Boot timeout"})
@@ -20449,6 +20527,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         lab(r2, "Number of running").pack(side="left"); spin(r2, iv("running", cfg["running"]), 1, 64).pack(side="left", padx=6)
         lab(r2, "   Wait after Boot").pack(side="left"); spin(r2, iv("wait_boot", cfg["wait_boot"]), 0, 600).pack(side="left", padx=6)
         chk(r2, "Between Start", bv("between_on", cfg["between_on"])).pack(side="left", padx=(12, 0))
+        chk(r2, "Re-create stuck LD", bv("recreate_ld", cfg.get("recreate_ld", True))).pack(side="left", padx=(12, 0))
         spin(r2, iv("between", cfg["between"]), 0, 600).pack(side="left", padx=6)
         lab(r2, "   Group").pack(side="left")
         self._ldp_group = tk.StringVar(value="All Groups")
