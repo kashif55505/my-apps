@@ -12182,11 +12182,28 @@ class Automation:
                             pass
         except Exception:
             pass
-        # 2) 'Publish now / Share now / Post now' radio pakka chuno
-        for lbl in ("Publish now", "Share now", "Post now", "Now"):
+        # 2) Danish 18-Dec: 'Scheduling options' mein jana hi nahi. Sirf tab kuch karo jab neeche ka button
+        #    'Schedule' ban chuka ho (yani schedule on hai); warna seedha Share now / Publish.
+        try:
+            sched_btn = False
+            for el in self.page.query_selector_all("[role='button'], button"):
+                try:
+                    t_ = (el.inner_text() or "").strip().lower()
+                except Exception:
+                    continue
+                if t_ in ("schedule", "schedule reel", "schedule post") and el.is_visible():
+                    sched_btn = True
+                    break
+            if not sched_btn:
+                return
+        except Exception:
+            return
+        for lbl in ("Publish now", "Share now", "Post now"):
             try:
-                for el in self.page.query_selector_all(f"[role='radio']:has-text('{lbl}'), label:has-text('{lbl}'), "
+                for el in self.page.query_selector_all(f"[role='radio']:has-text('{lbl}'), "
                                                        f"[role='menuitemradio']:has-text('{lbl}')"):
+                    if "scheduling options" in (el.inner_text() or "").lower():
+                        continue
                     if el.is_visible() and (el.get_attribute("aria-checked") or "") != "true":
                         el.click(timeout=3000); time.sleep(1)
                         self.log(T(f"Selected '{lbl}' (not schedule).", f"'{lbl}' chuna (schedule nahi)."))
