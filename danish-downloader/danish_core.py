@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.95"
+VERSION = "1.96"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -232,10 +232,10 @@ def best_h264_encoder():
     return _ENC
 
 
-def to_h264(path, log=None):
+def to_h264(path, log=None, enc=None):
     """Video ko H.264 (yuv420p) mein badlo - naam aur waqt wahi rahe. LDPlayer/phone/Facebook sab mein chale."""
     tmp = path + ".h264.mp4"
-    enc = best_h264_encoder()
+    enc = enc or best_h264_encoder()
     if enc == "libx264":
         vopt = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "21", "-threads", "2"]
     elif enc == "h264_nvenc":
@@ -244,7 +244,8 @@ def to_h264(path, log=None):
         vopt = ["-c:v", enc, "-global_quality", "21"]
     else:
         vopt = ["-c:v", enc, "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "21"]
-    cmd = [FFMPEG_PATH, "-y", "-hide_banner", "-loglevel", "error", "-i", path, "-map", "0:v:0", "-map", "0:a?",
+    hw = ["-hwaccel", "auto"] if enc != "libx264" else []     # padhna bhi graphics card se (tez)
+    cmd = [FFMPEG_PATH, "-y", "-hide_banner", "-loglevel", "error", *hw, "-i", path, "-map", "0:v:0", "-map", "0:a?",
            *vopt, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", tmp]
     r = subprocess.run(cmd, capture_output=True, text=True, errors="ignore", timeout=3600,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -2201,9 +2202,12 @@ class Engine:
                 return
             enc = best_h264_encoder()
             cores = os.cpu_count() or 2
-            workers = 3 if enc != "libx264" else max(2, min(8, cores - 1))
-            self.log(f"⚙ Converting {len(jobs)} videos — {'graphics card (' + enc + ')' if enc != 'libx264' else 'CPU'}"
-                     f", {workers} at a time...")
+            gpu_n = 6 if enc != "libx264" else 0          # graphics card + CPU dono ek saath
+            cpu_n = max(2, min(8, cores // 2 if gpu_n else cores - 1))
+            workers = gpu_n + cpu_n
+            gpu_sem = threading.Semaphore(gpu_n) if gpu_n else None
+            self.log(f"⚙ Converting {len(jobs)} videos — {workers} at a time"
+                     + (f" ({gpu_n} on graphics card {enc} + {cpu_n} on CPU)" if gpu_n else " on CPU") + "...")
             lk = threading.Lock()
             cnt = [0, 0]
             t_all = time.time()
@@ -2212,8 +2216,9 @@ class Engine:
                 if self.stop_event.is_set():
                     return
                 t0 = time.time()
+                use_gpu = bool(gpu_sem) and gpu_sem.acquire(blocking=False)
                 try:
-                    to_h264(path)
+                    to_h264(path, enc=enc if use_gpu else "libx264")
                     with lk:
                         cnt[0] += 1
                         self.log(f"   ✓ ({cnt[0]}/{len(jobs)}) {os.path.basename(path)}  [{time.time() - t0:.0f}s]")
@@ -2221,6 +2226,9 @@ class Engine:
                     with lk:
                         cnt[1] += 1
                     self.log(f"   ✗ {os.path.basename(path)}: {e}")
+                finally:
+                    if use_gpu:
+                        gpu_sem.release()
             with ThreadPoolExecutor(max_workers=workers) as ex:
                 list(ex.map(conv, jobs))
             self.log(f"■ Fix videos done: {cnt[0]}/{len(jobs)} converted in {(time.time() - t_all) / 60:.1f} min. "
