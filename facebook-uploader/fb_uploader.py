@@ -13914,6 +13914,13 @@ class ProUIMixin:
         actf = ttk.Frame(nb)
         nb.add(actf, text="  Activity Log  ")
         self._build_actlog_tab(actf)
+        # Danish 17-Dec: Activity Log tab kholte hi khaali na dikhe — tab badalte hi dobara banao
+        nb.bind("<<NotebookTabChanged>>", lambda e: self.after(50, lambda: self._actlog_refresh(force=True)), add="+")
+        try:
+            self._act_tbl.bind("<Configure>", lambda e: self._act_tbl.set_rows(self._act_tbl.rows)
+                               if getattr(self._act_tbl, "rows", None) else None, add="+")
+        except Exception:
+            pass
         # ID Logs — pages se ALAG: har ID ki Active/Login history (OK / All done / Error + wajah),
         # saare khaane bhar kar — browser se ho ya LDPlayer se. Row par click = poori wajah. Danish
         # 'ID Logs' tab hata diya (Danish 17-Dec) — wahi sab Logs Viewer ke '👤 IDs' mein hai
@@ -13990,9 +13997,10 @@ class ProUIMixin:
     def _actlog_refresh(self, force=False):
         tbl = getattr(self, "_act_tbl", None)
         rows_ = getattr(self, "_act_rows", [])
-        if tbl is None or (not force and len(rows_) == self._act_n):
+        sig = (len(rows_), rows_[-1][0] if rows_ else "", rows_[-1][1] if rows_ else "")
+        if tbl is None or (not force and sig == self._act_n):
             return
-        self._act_n = len(rows_)
+        self._act_n = sig
         q = self._act_q.get().strip().lower()
         kind = self._act_kind.get()
         out = []
@@ -14784,10 +14792,11 @@ class ProUIMixin:
         BG, HEAD = "#262a36", "#0d2a4f"
         w = tk.Toplevel(self); w.title("Page Manager"); w.configure(bg=BG)   # transient nahi: Minimize/Maximize buttons rahen
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        ww, wh = min(1500, int(sw * 0.85)), min(820, int(sh * 0.85))
+        # Danish 17-Dec: khulte hi saare khaane nazar aayen (No..Group) — chhota font, choda window
+        ww, wh = min(int(sw * 0.92), 2000), min(int(sh * 0.85), 1000)
         w.geometry(f"{ww}x{wh}+{max(0, (sw - ww) // 2)}+{max(0, (sh - wh) // 4)}")
         hdr = tk.Frame(w, bg=HEAD); hdr.pack(fill="x")
-        tk.Label(hdr, text="  ⚑  Page Manager", bg=HEAD, fg="#ffd34d", font=("Segoe UI", 16, "bold")).pack(side="left", pady=8)
+        tk.Label(hdr, text="  ⚑  Page Manager", bg=HEAD, fg="#ffd34d", font=("Segoe UI", 12, "bold")).pack(side="left", pady=4)
         tb = tk.Frame(w, bg=BG); tb.pack(fill="x", padx=4, pady=(4, 2))
         st_ = {"tab": "pages", "rows": [], "keymap": {}}
         tabbtn = {}
@@ -14824,7 +14833,7 @@ class ProUIMixin:
                          ("cover", "Cover Photo"), ("bio", "Bio"), ("email", "Email"), ("city", "Address (City)")]}
         tbls = {}
         for k_, cols in COLS.items():
-            t_ = LVTable(holder, cols, checkbox=True, select=True, font_size=12, row_scale=2.0,
+            t_ = LVTable(holder, cols, checkbox=True, select=True, font_size=8, row_scale=1.5,
                          widths={"no": 60, "ld": 50}, fixed=("no", "ld"),
                          on_check=lambda sel: foot(), on_select=lambda sel: foot(),
                          on_menu=lambda row, e: menu(row, e), on_double=lambda row, col=None, e=None: dbl(row, col, e),
