@@ -4058,6 +4058,51 @@ class LD:
         LD.run_app(index, LD.FB_LITE_PKG if lite else LD.FB_PKG)
 
     @staticmethod
+    def fb_installed(index):
+        return "package:" in (LD.adb(index, f"shell pm path {LD.FB_PKG}", timeout=20) or "")
+
+    @staticmethod
+    def fb_cache_apk(index, log=print):
+        """Jis LD mein Facebook hai, us se APK (saare hisse) PC par ek dafa rakh lo — baad mein doosre LD mein daalne ke liye."""
+        d = os.path.join(DATA_DIR, "fb_apk")
+        try:
+            if os.path.isdir(d) and any(f.endswith(".apk") for f in os.listdir(d)):
+                return True
+            out = LD.adb(index, f"shell pm path {LD.FB_PKG}", timeout=20) or ""
+            paths = [l.split(":", 1)[1].strip() for l in out.splitlines() if l.startswith("package:")]
+            if not paths:
+                return False
+            tmp = d + "_tmp"; shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp, exist_ok=True)
+            for i, pth in enumerate(paths):
+                LD._run(["adb", "--index", str(index), "--command", f'pull {pth} "{os.path.join(tmp, f"{i:02d}_" + os.path.basename(pth))}"'],
+                        timeout=300)
+            if len([f for f in os.listdir(tmp) if f.endswith(".apk")]) == len(paths):
+                shutil.rmtree(d, ignore_errors=True); os.replace(tmp, d)
+                log(f"  Facebook APK saved on PC ({len(paths)} part(s)) — for LDs without Facebook")
+                return True
+        except Exception as e:
+            log(f"  APK save error: {e}")
+        return False
+
+    @staticmethod
+    def fb_install(index, log=print):
+        """Danish 17-Dec: LD mein Facebook nahi -> PC par rakhi APK se install."""
+        d = os.path.join(DATA_DIR, "fb_apk")
+        try:
+            fs = sorted(os.path.join(d, f) for f in os.listdir(d) if f.endswith(".apk"))
+        except Exception:
+            fs = []
+        if not fs:
+            log("  Facebook not installed and no saved APK yet (run once on an LD that has Facebook)")
+            return False
+        log("  Facebook not installed — installing…")
+        cmd = ("install-multiple -r " if len(fs) > 1 else "install -r ") + " ".join(f'"{f}"' for f in fs)
+        out = LD._run(["adb", "--index", str(index), "--command", cmd], timeout=600) or ""
+        ok = LD.fb_installed(index)
+        log("  Facebook installed" if ok else f"  Facebook install failed: {out.strip()[:200]}")
+        return ok
+
+    @staticmethod
     def fb_ensure_open(index, log=print, tries=3):
         """Danish 17-Dec: kabhi FB khulta hi nahi (LD abhi boot hua) — khula na dikhe to dobara kholo."""
         pkg = LD.FB_PKG
@@ -4121,7 +4166,14 @@ class LD:
 
     @staticmethod
     def wait_user_idle(max_wait=600):
-        """User khud LDPlayer chala raha ho to kaam ruk jaye; mouse ruke to wahin se jaari. True = ruka tha."""
+        """Danish 17-Dec (2nd): Bob ki tarah kaam KABHI na ruke — sirf yaad rakho ke user ne LDPlayer chhua
+        (koi kadam atke to post dobara). Setting 'ld_pause_on_mouse' on ho tabhi rukta hai."""
+        try:
+            if not load_settings().get("ld_pause_on_mouse", False):
+                LD.user_busy()
+                return False
+        except Exception:
+            return False
         end, waited = time.time() + max_wait, False
         while LD.user_busy() and time.time() < end:
             waited = True
@@ -4617,6 +4669,31 @@ class LD:
                 return lab
         return ""
 
+    @staticmethod
+    def fb_story_toggle_on(index, xml, log=print):
+        """Reel Settings par 'Share to story' jaisa switch band ho to on karo. True = tap kiya."""
+        import re as _re
+        for m in _re.finditer(r"<node[^>]*>", xml or ""):
+            tag = m.group(0)
+            def a(n):
+                mm = _re.search(n + r'="([^"]*)"', tag)
+                return mm.group(1) if mm else ""
+            lab = (a("text") + " " + a("content-desc")).lower()
+            if "story" not in lab or "create story" in lab:
+                continue
+            if a("checkable") != "true":
+                continue
+            if a("checked") == "true":
+                return False
+            b = _re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', tag)
+            if b:
+                x1, y1, x2, y2 = map(int, b.groups())
+                LD.tap(index, (x1 + x2) // 2, (y1 + y2) // 2); time.sleep(1)
+                log("  share to story: ON")
+                return True
+        LD.save_dump(index, "reel_settings_story")      # switch na mila — screen rakh lo
+        return False
+
     UPLOAD_ERR_KEYS = ("upload error", "couldn't upload", "couldn\u2019t upload", "upload failed",
                        "couldn't post", "couldn\u2019t post", "post failed", "reel failed", "failed to upload",
                        "unable to upload", "upload paused")
@@ -4719,8 +4796,6 @@ class LD:
         def wait_for(pred, secs, step=2):
             end = time.time() + secs
             while time.time() < end and not stop():
-                if LD.user_busy():                 # user khud chala raha hai -> waqt na ginein
-                    end += step
                 x_ = LD.ui_xml(index)
                 if pred(x_):
                     return x_
@@ -4734,12 +4809,27 @@ class LD:
             act("Open Facebook")
             LD.adb(index, f"shell am force-stop {LD.FB_PKG}")     # purani adhoori screen (story editor waghaira) saaf
             time.sleep(2)
+            if LD.fb_installed(index):
+                LD.fb_cache_apk(index, log)
+            else:
+                act("Installing Facebook")
+                if not LD.fb_install(index, log):
+                    return False, "Facebook not installed on this LD (install failed)"
             if not LD.fb_ensure_open(index, log):
                 LD.save_dump(index, "fb_not_open")
                 return False, "Facebook app did not open (3 tries) — screen saved"
             act("Facebook home")
             if not LD.fb_wait_home(index, 70):
-                return False, "Facebook home not loaded (logged out / checkpoint?)"
+                # logout ho to Devices ki email/password se dobara login (checkpoint par ruk jata hai)
+                if ld_fb_logged_out(index)[0]:
+                    act("Login")
+                    if ld_fb_login(index, log) and LD.fb_wait_home(index, 60):
+                        log("  logged in again")
+                    else:
+                        LD.save_dump(index, "post_login_failed")
+                        return False, "Logged out — login again failed (checkpoint / wrong password?)"
+                else:
+                    return False, "Facebook home not loaded (logged out / checkpoint?)"
             # Danish 17-Dec: FB khulte hi purani 'Upload error' patti -> Discard, phir post jaari
             time.sleep(3)
             if LD.fb_upload_err(LD.ui_xml(index)):
@@ -4855,9 +4945,11 @@ class LD:
             act("Select a video file")
             LD.tap(index, vids[0][0], vids[0][1])
             # Editor: Audio / Edit / Effects / Text / Stickers + neela teer 'Next'
-            x = wait_for(lambda x_: "Stickers" in x_ or "Effects" in x_, 30)
+            x = wait_for(lambda x_: "Stickers" in x_ or "Effects" in x_ or 'content-desc="Next"' in x_
+                         or 'text="Next"' in x_, 25, step=1)
             if not x:
-                return False, "Video editor did not open"
+                LD.save_dump(index, "editor_not_open")
+                return False, "Video editor did not open (screen saved)"
             act("Next")
             for _try in range(3):
                 nx = [(xx, y) for t, d, xx, y, _e in nodes(x) if d.strip() == "Next"]
@@ -4909,6 +5001,13 @@ class LD:
             iss = LD.fb_screen_issue(x)
             if iss:
                 return False, f"{iss} — Share screen par FB ka paigham (nothing posted)"
+            # Danish 17-Dec: reel hamesha story par bhi share ho
+            try:
+                if LD.fb_story_toggle_on(index, x, log):
+                    x = LD.ui_xml(index)
+                    sh = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"] or sh
+            except Exception:
+                pass
             act("Share reel")
             left = ""
             for _try in range(2):                          # na chale to ek baar dobara tap
@@ -4939,6 +5038,12 @@ class LD:
                     continue
                 n_empty = 0
                 if "reel is published" in lx or "reel is uploaded" in lx or "your reel is live" in lx:
+                    try:      # Danish: post ho chuki video LD se hata do — dobara select na ho
+                        LD.adb(index, f"shell rm -rf /sdcard/{LD.REEL_ALBUM}", timeout=30)
+                        LD.adb(index, "shell content call --method scan_volume --uri content://media --arg external_primary",
+                               timeout=30)
+                    except Exception:
+                        pass
                     return True, "published"
                 if "upload error" in lx or (seen_up and LD.fb_upload_err(raw)):
                     # Danish 17-Dec: 'Upload error' patti -> us par tap -> Discard (atki post saaf), phir agla page
