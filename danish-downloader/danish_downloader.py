@@ -2119,7 +2119,7 @@ class App(ctk.CTk):
         threading.Thread(target=worker, daemon=True).start()
 
     def check_all(self):
-        self._user_task(lambda: self.engine.run(force=False), "Check All")
+        self._user_task(lambda: self.engine.run(force=True), "Check All")   # hath se: sab ko poore stock tak
 
     def fill_selected(self):
         s = self.selected()
