@@ -4996,10 +4996,19 @@ class LD:
             LD.save_dump(index, "sched_1_no_option")
             log("  schedule: 'Scheduling options' not found")
             return False
-        LD.tap(index, pos[0], pos[1]); time.sleep(2)
-        # (2) 'Schedule for later' -> calendar khulta hai
-        x = LD.ui_xml(index)
-        p2 = by_label(x, "schedule for later")
+        LD.tap(index, pos[0], pos[1]); time.sleep(1.5)
+        # (2) 'Schedule for later' -> calendar khulta hai (screen der se khule to intezaar / dobara tap)
+        p2 = None
+        for _w in range(8):
+            x = LD.ui_xml(index)
+            p2 = by_label(x, "schedule for later")
+            if p2:
+                break
+            if _w == 3:
+                pp = by_label(x, "scheduling options")
+                if pp:
+                    LD.tap(index, pp[0], pp[1])
+            time.sleep(1)
         if not p2:
             LD.save_dump(index, "sched_2_no_later")
             return False
