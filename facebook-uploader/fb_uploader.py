@@ -5659,6 +5659,7 @@ class LDRunner:
     def run(self, jobs):
         """jobs: list of (idx, [tasks]) — task = ("post", page) / ("active", None)"""
         _LD_PAUSE_LOG[0] = self.log
+        self.job_ids = [i for i, _t in jobs]          # Stop par in sab LDs ko ek saath band karna hai
         cfg = ld_cfg()
         self.started = time.time()
         self.p_total = sum(1 for _i, ts in jobs for k_, _o in ts if k_ == "post")
@@ -20396,15 +20397,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     def _ldp_stop(self):
         if self._ldp_runner:
             self._ldp_runner.stop.set()
-            ids = list(self._ldp_runner.running.keys())
-            def _close(ids=ids):
-                for i in ids:
-                    try:
-                        LD.adb(i, f"shell am force-stop {LD.FB_PKG}", timeout=10)
-                    except Exception:
-                        pass
-                    LD.quit(i)
-            threading.Thread(target=_close, daemon=True).start()
+            # Danish 17-Dec: Stop = is Run ke SAARE LDPlayer ek saath band (ek ek kar ke nahi)
+            ids = sorted(set(list(self._ldp_runner.running.keys()) + list(getattr(self._ldp_runner, "job_ids", []) or [])))
+            for i in ids:
+                threading.Thread(target=LD.quit, args=(i,), daemon=True).start()
         self._ldp_queue = []
         # Danish 17-Dec: upar wala ■ sab kuch wahin rok de — LDPlayer + browser posting + Active
         try:
