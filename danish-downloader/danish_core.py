@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.97"
+VERSION = "1.98"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -2208,8 +2208,8 @@ class Engine:
                 return
             enc = best_h264_encoder()
             cores = os.cpu_count() or 2
-            gpu_n = 6 if enc != "libx264" else 0          # graphics card + CPU dono ek saath
-            cpu_n = max(2, min(8, cores // 2 if gpu_n else cores - 1))
+            gpu_n = 8 if enc != "libx264" else 0          # graphics card (aam card 8 tak) + CPU dono ek saath
+            cpu_n = max(4, min(22, cores + (cores // 2)))  # PC ki poori taqat (20-30 tak ek saath)
             workers = gpu_n + cpu_n
             gpu_sem = threading.Semaphore(gpu_n) if gpu_n else None
             self.log(f"⚙ Converting {len(jobs)} videos — {workers} at a time"
