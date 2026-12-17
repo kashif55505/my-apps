@@ -1,5 +1,5 @@
 {
-  "version": "1.92",
+  "version": "1.93",
   "files": [
     "danish_cloud.py",
     "ed25519_min.py",
@@ -9,14 +9,14 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Open Folder button removed from the top (right-click a page > Open Folder).",
+  "notes": "TikTok Login button removed from the top: if TikTok ever asks for a login, the app asks you itself (also in the right-click menu).",
   "sizes": {
     "danish_cloud.py": 10809,
     "ed25519_min.py": 2429,
     "danish_license.py": 9727,
     "danish.ico": 30094,
     "danish_ai.py": 9281,
-    "danish_core.py": 114928,
-    "danish_downloader.py": 124371
+    "danish_core.py": 115211,
+    "danish_downloader.py": 125088
   }
 }

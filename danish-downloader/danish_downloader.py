@@ -1246,9 +1246,8 @@ class App(ctk.CTk):
         tools.pack(fill="x", padx=18, pady=(14, 6))
         btn(tools, "📄  Import Links", self.import_files, color=GREEN, hover=GREEN_H, width=140).pack(side="left")
         btn(tools, "✎  Edit", self.edit_src, width=90).pack(side="left", padx=6)
-        self.b_ttl = btn(tools, "🔐  TikTok Login ✓" if self.store.settings.get("tiktok_logged_in") else "🔐  TikTok Login",
-                         self.tt_login, color=SEC, hover=SEC_H, width=150)
-        self.b_ttl.pack(side="left", padx=(6, 0))
+        # TikTok Login button chhupa: zaroorat padi to app khud poochegi (right-click menu mein bhi hai)
+        self.b_ttl = btn(tools, "🔐  TikTok Login", self.tt_login, color=SEC, hover=SEC_H, width=150)
         btn(tools, "✨  Rename with AI", self.rename_ai, color=PINK, hover=PINK_H, width=160).pack(side="left", padx=6)
         btn(tools, "■  Stop", self.engine.stop, color=RED, hover=RED_H, width=90).pack(side="right")
         btn(tools, "⚡  Fill Selected", self.fill_selected, color=PINK, hover=PINK_H, width=150).pack(side="right", padx=6)
@@ -1445,6 +1444,18 @@ class App(ctk.CTk):
 
     def _notify(self, kind, msg):
         """Puzzle aaye to awaaz + upar rehne wala popup; hal hone par khud band."""
+        if kind == "need_login":                     # TikTok login maang raha hai: ek dafa poocho
+            if getattr(self, "_login_asked", False):
+                return
+            self._login_asked = True
+            try:
+                self.bell()
+            except Exception:
+                pass
+            if messagebox.askyesno(core.APP_NAME, f"{msg}\n\nLog in to TikTok now? (one time — a Chrome window "
+                                                  "opens, easiest is 'Use QR code' with your phone)", parent=self):
+                self.tt_login(ask=False)
+            return
         if kind == "captcha_done":
             if self._toast is not None and self._toast.winfo_exists():
                 self._toast.destroy()
@@ -1777,6 +1788,7 @@ class App(ctk.CTk):
             m0 = tk.Menu(self, tearoff=0, font=(FONT, 11))
             m0.add_command(label="📄  Import Links", command=self.import_files)
             m0.add_command(label="+  Add one creator by hand", command=self.add_src)
+            m0.add_command(label="🔐  TikTok Login", command=self.tt_login)
             try:
                 m0.tk_popup(e.x_root, e.y_root)
             finally:
@@ -1815,6 +1827,7 @@ class App(ctk.CTk):
         m.add_command(label="📤  Export links (.txt)", command=on_row(self.export_links))
         m.add_separator()
         m.add_command(label="+  Add one creator by hand", command=self.add_src)
+        m.add_command(label="🔐  TikTok Login", command=self.tt_login)
         m.add_command(label="🎞  Fix videos for LDPlayer (H.265 → H.264)", command=on_row(self.fix_videos))
         m.add_separator()
         m.add_command(label="🗑  Delete from list", command=on_row(self.del_src))
@@ -2143,8 +2156,8 @@ class App(ctk.CTk):
         ids = [x["id"] for x in s]
         self._user_task(lambda: self.engine.run(ids=ids, force=True), "Fill Selected")
 
-    def tt_login(self):
-        if not messagebox.askyesno(core.APP_NAME, "A Chrome window will open on the TikTok login page.\n\n"
+    def tt_login(self, ask=True):
+        if ask and not messagebox.askyesno(core.APP_NAME, "A Chrome window will open on the TikTok login page.\n\n"
                                    "Log in once (easiest: 'Use QR code' and scan with the TikTok app on your phone).\n"
                                    "You can use any TikTok account — it is only used to see creators' video lists.\n\n"
                                    "Continue?"):
@@ -2152,7 +2165,7 @@ class App(ctk.CTk):
 
         def work():
             ok = self.engine.tiktok_login()
-            self.after(0, lambda: (self.b_ttl.configure(text="🔐  TikTok Login ✓" if ok else "🔐  TikTok Login"),
+            self.after(0, lambda: (self.log("✓ TikTok login saved." if ok else "✗ TikTok login not finished."),
                                    self._sync_prof_box()))
         self._user_task(work, "TikTok Login")
 

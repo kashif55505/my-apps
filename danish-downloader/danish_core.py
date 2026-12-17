@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.92"
+VERSION = "1.93"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -1362,8 +1362,8 @@ class Engine:
                         if idle >= 20:                          # neeche tak pahunch gaye (~30s kuch naya nahi)
                             return
                     elif time.time() - t0 > (150 if show else 45):
-                        raise RuntimeError("TikTok page showed no videos (login / captcha). "
-                                           "Click '🔐 TikTok Login' once and log in, then try again.")
+                        self.notify("need_login", "TikTok is asking for a login to show this creator's videos.")
+                        raise RuntimeError("TikTok page showed no videos (login / captcha).")
                     try:
                         page.mouse.move(550, 600)
                         page.mouse.wheel(0, 3000)
@@ -1673,6 +1673,9 @@ class Engine:
                                        "extractor_args": {"youtube": {"player_client": [cl]}}})
                             variants.append(yv)
                         continue
+                    if ("Log in for access" in str(e) or "not be comfortable" in str(e)) and \
+                            not os.path.exists(self.TT_COOKIES):
+                        self.notify("need_login", "Some TikTok videos are 18+/sensitive and need a TikTok login.")
                     if ("Log in for access" in str(e) or "not be comfortable" in str(e)) and \
                             not vopts.get("_login") and os.path.exists(self.TT_COOKIES):
                         lg = dict(fast)                      # 18+/sensitive post: TikTok Login wali cookies se
