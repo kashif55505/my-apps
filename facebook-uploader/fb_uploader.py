@@ -3178,6 +3178,13 @@ def table_sort_rows(tbl, rows, kinds):
     return filled + empty
 
 
+def _fmtn(v):
+    try:
+        return f"{int(v):,}"
+    except Exception:
+        return str(v) if v not in (None, "") else "—"
+
+
 def page_metric(text, labels):
     """Dashboard ke text mein label ke paas wala number (jaise 'Reach\n12.3K')."""
     import re as _re
@@ -10443,7 +10450,14 @@ class Automation:
                 if not self._dash_open(u, name, random.uniform(6, 9)):
                     continue
                 t = self._page_text()
-                r = page_metric(t, ["Reach", "Viewers", "Accounts reached", "Post reach"])
+                try:      # Danish 18-Dec: reach 0 aata tha — text sambhal lo taake dekh sakein FB kya likhta hai
+                    d_ = os.path.join(DATA_DIR, "ld_dumps"); os.makedirs(d_, exist_ok=True)
+                    open(os.path.join(d_, f"{time.strftime('%Y%m%d-%H%M%S')}_BR_{_safe_fname(name, 40)}_dashboard.txt"),
+                         "w", encoding="utf-8").write(t or "")
+                except Exception:
+                    pass
+                # FB ne 'Reach' ko 'Views' kar diya (LD par bhi 'Views' se hi milta hai)
+                r = page_metric(t, ["Views", "Reach", "Viewers", "Accounts reached", "Post reach", "Post views"])
                 e = page_metric(t, ["Content interactions", "Engagement", "Post engagements", "Engagements", "Interactions"])
                 fo = page_metric(t, ["Followers", "Total followers"])
                 if r is not None and "reach" not in res:
@@ -10481,15 +10495,16 @@ class Automation:
             except Exception:
                 pass
         res["monetization"] = self._monet_from_text(mt)
-        # dashboard par mile na mile — number na mila to 0 (Danish: zero ho to zero likho)
+        # Danish 18-Dec: number na mile to 0 nahi (ghalat lagta hai) — khaali chhoro; asal zero ho to zero
         for k in ("followers", "reach", "engage"):
-            res.setdefault(k, 0)
+            if k not in res:
+                res[k] = ""
         res["checked"] = time.strftime("%Y-%m-%d %H:%M")
         page_stats_set(name, **res)
         self.log(T(f"Page check: {name} → Status: {res['status']} | Monetize: {res['monetization']} | "
-                   f"Reach: {res['reach']:,} | Followers: {res['followers']:,} | Engage: {res['engage']:,}",
+                   f"Reach: {_fmtn(res['reach'])} | Followers: {_fmtn(res['followers'])} | Engage: {_fmtn(res['engage'])}",
                    f"Page check: {name} → Status: {res['status']} | Monetize: {res['monetization']} | "
-                   f"Reach: {res['reach']:,} | Followers: {res['followers']:,} | Engage: {res['engage']:,}"))
+                   f"Reach: {_fmtn(res['reach'])} | Followers: {_fmtn(res['followers'])} | Engage: {_fmtn(res['engage'])}"))
         return res
 
     def check_page_status(self, delete_copyright=False):
