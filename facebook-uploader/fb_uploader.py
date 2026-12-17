@@ -4532,6 +4532,8 @@ class LD:
         end = time.time() + timeout
         while time.time() < end:
             x = LD.ui_xml(index)
+            if LD.fb_discard_dialog(index, x):
+                continue
             if ("What's on your mind" in x or 'content-desc="Home' in x or "Create story" in x):
                 return x
             # beech mein aane wale popups band
@@ -4551,9 +4553,11 @@ class LD:
         # Danish 17-Dec: TEZ tareeqa — profile par naam ke saath wala (v) 'Open profile switcher' -> list -> page
         try:
             fp = _fold(pn)
-            LD.open_url(index, "fb://profile"); time.sleep(3.5)
+            LD.open_url(index, "fb://profile"); time.sleep(2.5)
             for _try in range(2):
                 x = LD.ui_xml(index)
+                if LD.fb_discard_dialog(index, x, log) or LD.fb_upload_err(x):
+                    LD.fb_clear_dialogs(index, log); x = LD.ui_xml(index)
                 sw = [(xx, y) for t, d, xx, y, _e in LD._node_list(x) if d.lower().startswith("open profile switcher")]
                 if not sw:
                     break
@@ -4734,18 +4738,34 @@ class LD:
         return ""
 
     @staticmethod
+    def fb_discard_dialog(index, x=None, log=print):
+        """Danish 17-Dec: FB khulte hi 'Discard reel?' (DISCARD / SAVE TO DEVICE) aa jata hai — foran DISCARD.
+        True = tap kiya."""
+        try:
+            x = x if x is not None else LD.ui_xml(index)
+            lx = x.lower()
+            if not ("discard reel?" in lx or "discard post?" in lx or "discard video?" in lx
+                    or "discard draft?" in lx or "discard changes?" in lx):
+                return False
+            n = [(xx, y) for t, d, xx, y, _e in LD._node_list(x)
+                 if (t.strip() or d.strip()).lower() in ("discard", "yes, discard", "discard reel", "discard post")]
+            if not n:
+                return False
+            n.sort(key=lambda h: -h[1])
+            LD.tap(index, n[0][0], n[0][1]); time.sleep(1)
+            log("  'Discard reel?' -> DISCARD")
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
     def fb_clear_dialogs(index, log=print):
         """Beech mein khula dialog (jaise 'Discard reel?') band karo — warna agla kadam nazar nahi aata."""
         try:
             for _ in range(3):
                 x = LD.ui_xml(index)
-                lx = x.lower()
-                if "discard reel?" in lx or "discard post?" in lx or "discard video?" in lx:
-                    n = [(xx, y) for t, d, xx, y, _e in LD._node_list(x) if t.strip().lower() == "discard"]
-                    if n:
-                        LD.tap(index, n[-1][0], n[-1][1]); time.sleep(2)
-                        log("  'Discard reel?' -> DISCARD")
-                        continue
+                if LD.fb_discard_dialog(index, x, log):
+                    continue
                 if LD.fb_upload_err(x):
                     LD.fb_discard_upload_error(index, log)
                     continue
@@ -4860,9 +4880,12 @@ class LD:
             return v == pn or (v.startswith(pn) and len(v) <= len(pn) + 30)
         # Danish 17-Dec: switch ke baad profile der se khulta hai — ek dafa dekh kar 'NO' nahi; 12s tak dekho
         ok, end = False, time.time() + 12
-        time.sleep(2.5)
+        time.sleep(1.5)
         while True:
             x = LD.ui_xml(index)
+            if LD.fb_discard_dialog(index, x, log) or LD.fb_upload_err(x):
+                LD.fb_clear_dialogs(index, log)
+                x = LD.ui_xml(index)
             ok = any((_m(t) or _m(d)) and y < H * 0.6 for t, d, _x, y, _e in LD._node_list(x))
             loaded = "followers" in x.lower() or "Open profile switcher" in x
             if ok or (loaded and time.time() > end - 6) or time.time() > end:
@@ -4891,6 +4914,8 @@ class LD:
                 x_ = LD.ui_xml(index)
                 if pred(x_):
                     return x_
+                if LD.fb_discard_dialog(index, x_, log):
+                    continue
                 time.sleep(step)
             return ""
 
@@ -4931,10 +4956,9 @@ class LD:
                     else:
                         return False, "Facebook home not loaded (logged out / checkpoint?)"
                 # Danish 17-Dec: FB khulte hi purani 'Upload error' patti -> Discard, phir post jaari
-                time.sleep(3)
-                if LD.fb_upload_err(LD.ui_xml(index)):
-                    act("Upload error — discard")
-                    LD.fb_discard_upload_error(index, log)
+                time.sleep(1.5)
+                act("Upload error — discard")
+                LD.fb_clear_dialogs(index, log)
                 if page_name:
                     act("Check profile")
                     if not LD.fb_on_page(index, page_name, log):
@@ -4943,10 +4967,8 @@ class LD:
                         if not LD.fb_on_page(index, page_name, log):
                             return False, f"Could not switch to page {page_name} (stopped, nothing posted)"
                     LD.open_facebook(index); LD.fb_wait_home(index, 40)
-                    time.sleep(3)
-                    if LD.fb_upload_err(LD.ui_xml(index)):        # page par switch ke baad bhi
-                        act("Upload error — discard")
-                        LD.fb_discard_upload_error(index, log)
+                    time.sleep(1.5)
+                    LD.fb_clear_dialogs(index, log)               # page par switch ke baad bhi
                 if stop():
                     return False, "stopped"
                 act("Loading files")
