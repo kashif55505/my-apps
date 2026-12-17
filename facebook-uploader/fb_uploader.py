@@ -4594,7 +4594,8 @@ class LD:
         LD._last_push[index] = os.path.basename(remote)
         LD.adb(index, f"shell touch {remote}", timeout=15)      # abhi ka waqt -> Gallery mein sab se upar
         LD.adb(index, f"shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{remote.replace('/sdcard/', '/storage/emulated/0/', 1)}")
-        LD.adb(index, "shell content call --method scan_volume --uri content://media --arg external_primary", timeout=30)
+        if not keep_old:      # poori storage ka scan dheema hai — schedule mein upar wala ek-file scan kaafi
+            LD.adb(index, "shell content call --method scan_volume --uri content://media --arg external_primary", timeout=30)
         # Danish 17-Dec (Bob jaisa): phone ki Gallery ek dafa kholo -> nayi video foran gallery mein aa jaye
         try:
             out_ = LD.adb(index, "shell am start -W -a android.intent.action.MAIN -c android.intent.category.APP_GALLERY",
@@ -5608,6 +5609,18 @@ class LD:
                 return False, (f"{iss} — 'Share now' nahi chala" if iss else
                                "'Share now' did not work (button disabled?) — stopped, nothing posted")
             act("Facebook uploading ...")
+            if sched_at:
+                # Danish 17-Dec: schedule — rukna nahi. Sirf 6s dekho koi upload error to nahi, phir foran agli video
+                end_s = time.time() + 6
+                while time.time() < end_s and not stop():
+                    time.sleep(1.5)
+                    lx = LD.ui_xml(index).lower()
+                    if "couldn't upload your reel" in lx or "couldn\u2019t upload your reel" in lx:
+                        LD.fb_discard_upload_error(index, log)
+                        return False, "Upload error — Facebook could not upload this reel (discarded)"
+                    if "reel is scheduled" in lx or "scheduled for" in lx or "uploading reel" in lx:
+                        break
+                return True, "scheduled (Facebook uploading in background)"
             # Danish 17-Dec (Bob dekh kar): Share ke baad Bob page ki PROFILE khol kar wahin 'Your reel is
             # published/uploaded' ka intezaar karta hai (~45s). Wahi.
             time.sleep(1.5)
