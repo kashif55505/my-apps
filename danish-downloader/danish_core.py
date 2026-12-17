@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.87"
+VERSION = "1.88"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -188,6 +188,48 @@ def caption_of(info):
     if not text or GENERIC_TITLE_RE.match(text) or text == vid:
         return ""
     return text
+
+
+def video_codec(path):
+    """ffmpeg se video ka codec (h264 / hevc ...) aur pixel format."""
+    if not FFMPEG_PATH:
+        return "", ""
+    try:
+        r = subprocess.run([FFMPEG_PATH, "-hide_banner", "-i", path], capture_output=True, text=True,
+                           timeout=30, errors="ignore",
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        m = re.search(r"Video: (\w+)[^,\n]*, (\w+)", r.stderr or "")
+        return (m.group(1).lower(), m.group(2).lower()) if m else ("", "")
+    except Exception:
+        return "", ""
+
+
+def needs_h264(path):
+    codec, pix = video_codec(path)
+    return bool(codec) and (codec != "h264" or "10" in pix or pix not in ("yuv420p", "yuvj420p"))
+
+
+def to_h264(path, log=None):
+    """Video ko H.264 (yuv420p) mein badlo - naam aur waqt wahi rahe. LDPlayer/phone/Facebook sab mein chale."""
+    tmp = path + ".h264.mp4"
+    cmd = [FFMPEG_PATH, "-y", "-hide_banner", "-loglevel", "error", "-i", path, "-map", "0:v:0", "-map", "0:a?",
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", tmp]
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="ignore", timeout=3600,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if r.returncode != 0 or not os.path.exists(tmp) or os.path.getsize(tmp) < 10000:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise RuntimeError((r.stderr or "ffmpeg failed").strip().splitlines()[-1][:150] if r.stderr else "ffmpeg failed")
+    st = os.stat(path)
+    os.replace(tmp, path)
+    try:
+        os.utime(path, (st.st_atime, st.st_mtime))
+    except OSError:
+        pass
+    return True
 
 
 def _find_item(o, depth=0):
@@ -1726,6 +1768,15 @@ class Engine:
                 if not name:
                     name = numbered_name(folder)
                 final = unique_path(folder, name, ext)
+            if st.get("h264", True) and ext.lower() in (".mp4", ".mov", ".mkv", ".webm") and needs_h264(path):
+                try:                                        # sirf H.265 mili: H.264 bana do (LDPlayer mein chale)
+                    t0 = time.time()
+                    to_h264(path)
+                    self.log(f"   🎞 Converted to H.264 ({time.time() - t0:.0f}s) so it plays everywhere.")
+                except Exception as e:
+                    self.log(f"   ⚠ H.264 convert failed: {e}")
+            with self.name_lock:
+                final = unique_path(folder, name, ext)
                 shutil.move(path, final)
                 self._recent.setdefault(folder, []).append(os.path.splitext(os.path.basename(final))[0])
             if title and src.get("id") != "_links_":
@@ -2081,6 +2132,40 @@ class Engine:
         return ok
 
     # ---- pehle se padi videos ke naam AI se badalna
+    def fix_videos(self, srcs):
+        """Folders ki purani H.265 / 10-bit videos ko H.264 mein badlo (LDPlayer mein 00:00 wala masla)."""
+        self.running = True
+        self.stop_event.clear()
+        self.on_change()
+        total = fixed = 0
+        try:
+            for src in srcs:
+                folder = src["folder"]
+                name = os.path.basename(os.path.normpath(folder))
+                try:
+                    files = [f for f in sorted(os.listdir(folder)) if os.path.splitext(f)[1].lower() in VIDEO_EXTS]
+                except OSError:
+                    continue
+                bad = [f for f in files if needs_h264(os.path.join(folder, f))]
+                self.log(f"🎞 {name}: {len(files)} videos checked — {len(bad)} need converting to H.264.")
+                for i, f in enumerate(bad, 1):
+                    if self.stop_event.is_set():
+                        break
+                    total += 1
+                    try:
+                        t0 = time.time()
+                        to_h264(os.path.join(folder, f))
+                        fixed += 1
+                        self.log(f"   ✓ ({i}/{len(bad)}) {f}  [{time.time() - t0:.0f}s]")
+                    except Exception as e:
+                        self.log(f"   ✗ {f}: {e}")
+                if self.stop_event.is_set():
+                    break
+            self.log(f"■ Fix videos done: {fixed}/{total} converted. They now play in LDPlayer.")
+        finally:
+            self.running = False
+            self.on_change()
+
     def import_link_file(self, path, root):
         """Notepad file (naam = page/folder): upar ki links (khaali line tak) ho chuki, neeche wali baqi.
         Creator khud ban jata hai: folder, creator link, Start/Last link, aur poori link list."""

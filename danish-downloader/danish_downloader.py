@@ -1811,6 +1811,7 @@ class App(ctk.CTk):
         m.add_command(label="⚡  Fill Selected", command=on_row(self.fill_selected))
         m.add_command(label="✨  Rename with AI", command=on_row(self.rename_ai))
         m.add_command(label="📤  Export links (.txt)", command=on_row(self.export_links))
+        m.add_command(label="🎞  Fix videos for LDPlayer (H.265 → H.264)", command=on_row(self.fix_videos))
         m.add_separator()
         m.add_command(label="🗑  Delete from list", command=on_row(self.del_src))
         m.tk_popup(e.x_root, e.y_root)
@@ -2036,6 +2037,16 @@ class App(ctk.CTk):
                     messagebox.showinfo("Import Links", msg, parent=self)
             self.after(0, show)
         threading.Thread(target=work, daemon=True).start()
+
+    def fix_videos(self):
+        srcs = self.selected()
+        if not srcs:
+            return messagebox.showinfo(core.APP_NAME, "Select pages first (tick or right-click a row).")
+        if not messagebox.askyesno("Fix videos", f"Check {len(srcs)} page folder(s) and convert H.265 videos to "
+                                   "H.264 so they show and play in LDPlayer?\n\nNames stay the same. It can take "
+                                   "some time (about 10–30 seconds per video).", parent=self):
+            return
+        self._user_task(lambda: self.engine.fix_videos(srcs), "Fix videos")
 
     def export_links(self):
         """Har page ki links Notepad file mein: upar download ho chuki, khaali line, neeche baqi (Import wala format)."""
