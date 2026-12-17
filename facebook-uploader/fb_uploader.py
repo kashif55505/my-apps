@@ -5213,11 +5213,15 @@ class LD:
                     except Exception:
                         pass
                     return True, "published"
-                if "upload error" in lx or (seen_up and LD.fb_upload_err(raw)):
-                    # Danish 17-Dec: 'Upload error' patti -> us par tap -> Discard (atki post saaf), phir agla page
+                if "couldn't upload your reel" in lx or "couldn\u2019t upload your reel" in lx:
                     act("Upload error — discard")
-                    ok_d = LD.fb_discard_upload_error(index, log)
-                    return False, "Upload error — " + ("discarded" if ok_d else "could not discard (screen saved)")
+                    LD.fb_discard_upload_error(index, log)
+                    return False, "Upload error — Facebook could not upload this reel (discarded)"
+                if "upload error" in lx:
+                    # Danish 17-Dec: 'Upload error. Retrying…' (purani atki reel) -> Discard, aur apni reel ka kaam jaari
+                    act("Upload error — discard")
+                    LD.fb_discard_upload_error(index, log)
+                    continue
                 if "couldn't upload" in lx or "upload failed" in lx or "couldn't post" in lx:
                     return False, "Facebook upload failed"
                 iss = "" if seen_up else LD.fb_screen_issue(raw)
