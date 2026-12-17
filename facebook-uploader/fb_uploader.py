@@ -4883,7 +4883,11 @@ class LD:
                         shown = True
                         LD.tap(index, more[0][0], more[0][1]); time.sleep(1)
                         continue
-                    if _round in (1, 3, 5) and alt:
+                    if "What's on your mind" not in x and ("Notifications" in x or "switch to" in x.lower()):
+                        # Danish 17-Dec: patti ne Notifications khol diya -> wahan kuch tap nahi, wapas
+                        LD.back(index); time.sleep(1)
+                        break
+                    if _round in (1, 3, 5) and alt and "What's on your mind" in x:
                         if _round == 1:
                             LD.save_dump(index, "upload_error_after_tap")
                         ax_, ay_ = alt.pop(0)
