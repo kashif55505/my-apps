@@ -4291,9 +4291,17 @@ class LD:
         LD.adb(index, f"shell am start -a android.intent.action.VIEW -d \"{url}\" {LD.FB_PKG}")
 
     # ---------- UIAutomator: screen ka UI-tree parh kar button text se dhoondo ----------
+    _empty = {}
+
     @staticmethod
     def ui_xml(index):
         """Current screen ka UI dump (XML text)."""
+        r_ = LD._ui_xml(index)
+        LD._empty[index] = 0 if (r_ or "").strip() else LD._empty.get(index, 0) + 1
+        return r_
+
+    @staticmethod
+    def _ui_xml(index):
         LD.adb(index, "shell uiautomator dump /sdcard/ui.xml", timeout=30)
         # Danish 17-Dec: ldconsole 'cat' ka output Urdu/Spanish harf (Lucía, …) bigaad deta tha -> page naam
         # match nahi hota tha. base64 sirf ASCII hai, PC par khud UTF-8 mein kholte hain.
@@ -4508,13 +4516,13 @@ class LD:
         LD.adb(index, "shell content call --method scan_volume --uri content://media --arg external_primary", timeout=30)
         # Danish 17-Dec (Bob jaisa): phone ki Gallery ek dafa kholo -> nayi video foran gallery mein aa jaye
         try:
-            gp = "com.android.gallery3d"
-            if "package:" in (LD.adb(index, f"shell pm path {gp}", timeout=15) or ""):
+            out_ = LD.adb(index, "shell am start -W -a android.intent.action.MAIN -c android.intent.category.APP_GALLERY",
+                          timeout=20) or ""
+            if "Error" in out_ or "unable" in out_.lower():
+                gp = "com.android.gallery3d"
                 LD.adb(index, f"shell monkey -p {gp} -c android.intent.category.LAUNCHER 1", timeout=20)
-                time.sleep(2.5)
-                LD.adb(index, f"shell am force-stop {gp}", timeout=15)
-            else:
-                time.sleep(2)
+            time.sleep(2.5)
+            LD.home(index); time.sleep(0.5)
         except Exception:
             time.sleep(2)
         return remote
@@ -5162,6 +5170,8 @@ class LD:
             LD.adb(index, "shell input keyevent 111"); time.sleep(1)     # keyboard band
             x = LD.ui_xml(index)
             sh = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"]
+            if sh and sh[0][1] > H * 0.93:        # button kinare par / keyboard ke peeche -> nazar mein lao
+                sh = []
             if not sh:          # Danish 17-Dec: keyboard ne chhupa diya / neeche hai -> keyboard band + scroll
                 kb = LD.adb(index, "shell dumpsys input_method | grep mInputShown", timeout=15) or ""
                 if "mInputShown=true" in kb:          # sirf keyboard khula ho tab back (warna screen hi peeche chali jati)
@@ -5938,13 +5948,24 @@ class LDRunner:
                 ok, msg = LD.fb_post_reel_bob(idx, f, cap, log=lambda m: self.log(f"{tag} {m}"), page_name=pname,
                                               page_url=purl, set_act=lambda t: self.set_act(idx, f"{t} ({pname})"),
                                               stop=self.is_stopped, first=(done == 0 or _att > 0))
-                # Danish 17-Dec: aap ne beech mein khud LDPlayer chhua aur kadam atak gaya -> band nahi, dobara
-                # Danish 17-Dec: aap LDPlayer chhuen to bhi kaam shuru se dobara nahi — chalta rahe
-                if True:
+                # Danish 17-Dec: LDPlayer HANG (screen ka jawab nahi / khud band) -> band kar ke dobara chalao,
+                # phir jo video baaqi hai wahi dobara (post ho chuki dobara nahi)
+                hung = (not ok) and not self.is_stopped() and _att == 0 and (
+                    LD._empty.get(idx, 0) >= 3 or "closed by itself" in msg or not LD.is_running(idx))
+                if not hung:
                     break
-                self.log(f"{tag} {pname}: " + T("you used LDPlayer during the post — trying again",
-                                               "aap ne post ke dauran LDPlayer chalaya — dobara try"))
-                LD.wait_user_idle()
+                self.log(f"{tag} ⚠ " + T("LDPlayer seems hung — restarting it and continuing",
+                                         "LDPlayer hang lag raha hai — band kar ke dobara chala raha hoon"))
+                self.set_act(idx, f"Restarting LDPlayer ({pname})")
+                try:
+                    LD.quit(idx); time.sleep(5)
+                    LD.launch(idx)
+                    if not ld_wait_boot(idx, 240, self.is_stopped):
+                        break
+                    self.stop.wait(int(ld_cfg().get("wait_boot", 20)))
+                    LD._empty[idx] = 0
+                except Exception:
+                    break
             self.log(f"{tag} {pname}: {os.path.basename(f)} → {'OK' if ok else 'ERROR'} — {msg}")
             if not ok:
                 err = msg
