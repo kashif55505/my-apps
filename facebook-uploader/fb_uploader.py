@@ -5347,8 +5347,10 @@ class LD:
                 return False, (f"{iss} — 'Share now' nahi chala" if iss else
                                "'Share now' did not work (button disabled?) — stopped, nothing posted")
             act("Facebook uploading ...")
-            # Bob: upload ke dauran page ki profile kholta hai, phir home — is se FB upload/scan aage badhta hai
-            time.sleep(2)
+            # Danish 17-Dec (Bob dekh kar): Share ke baad Bob page ki PROFILE khol kar wahin 'Your reel is
+            # published/uploaded' ka intezaar karta hai (~45s). Wahi.
+            time.sleep(1.5)
+            LD.open_url(index, "fb://profile")
             # Danish 17-Dec: Bob 'published' ka 10 min intezaar nahi karta — upload chalti dikhe to ~2 min baad agla kaam
             seen_up, end = False, time.time() + 600
             seen_at = None
