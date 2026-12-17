@@ -4041,7 +4041,84 @@ class LD:
         LD.run_app(index, LD.FB_LITE_PKG if lite else LD.FB_PKG)
 
     @staticmethod
+    def fb_ensure_open(index, log=print, tries=3):
+        """Danish 17-Dec: kabhi FB khulta hi nahi (LD abhi boot hua) — khula na dikhe to dobara kholo."""
+        pkg = LD.FB_PKG
+        for i in range(tries):
+            if i == 0:
+                LD.run_app(index, pkg)
+            else:
+                log(f"  Facebook did not open — trying again ({i + 1}/{tries})")
+                LD.adb(index, f"shell monkey -p {pkg} -c android.intent.category.LAUNCHER 1", timeout=30)
+            end = time.time() + 25
+            while time.time() < end:
+                time.sleep(3)
+                if f'package="{pkg}"' in (LD.ui_xml(index) or ""):
+                    return True
+            LD.home(index); time.sleep(2)
+        return False
+
+    _user_touch = 0.0          # aakhri dafa Danish ne khud LDPlayer chhua (time.time())
+    _pause_logged = 0.0
+
+    @staticmethod
+    def user_busy(idle_secs=6):
+        """Danish 17-Dec: kya user abhi khud LDPlayer window par mouse/keyboard chala raha hai?
+        (sirf tab jab saamne wali window LDPlayer ki ho aur pichle kuch second mein input aaya ho)"""
+        if os.name != "nt":
+            return False
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class LII(ctypes.Structure):
+                _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+            li = LII(); li.cbSize = ctypes.sizeof(LII)
+            if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(li)):
+                return False
+            idle = (ctypes.windll.kernel32.GetTickCount() - li.dwTime) & 0xFFFFFFFF
+            if idle > idle_secs * 1000:
+                return False
+            hwnd = ctypes.windll.user32.GetForegroundWindow()
+            pid = wintypes.DWORD()
+            ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid.value)
+            if not h:
+                return False
+            try:
+                buf = ctypes.create_unicode_buffer(520); n = wintypes.DWORD(520)
+                ctypes.windll.kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n))
+                name = os.path.basename(buf.value).lower()
+            finally:
+                ctypes.windll.kernel32.CloseHandle(h)
+            if name.startswith(("dnplayer", "ldplayer", "dnmultiplayer")):
+                LD._user_touch = time.time()
+                return True
+        except Exception:
+            pass
+        return False
+
+    @staticmethod
+    def wait_user_idle(max_wait=600):
+        """User khud LDPlayer chala raha ho to kaam ruk jaye; mouse ruke to wahin se jaari. True = ruka tha."""
+        end, waited = time.time() + max_wait, False
+        while LD.user_busy() and time.time() < end:
+            waited = True
+            if time.time() - LD._pause_logged > 30:
+                LD._pause_logged = time.time()
+                try:
+                    _LD_PAUSE_LOG[0]("⏸ " + T("You are using LDPlayer — paused, will continue when the mouse stops",
+                                             "Aap LDPlayer chala rahe hain — ruka hua, mouse rukte hi jaari"))
+                except Exception:
+                    pass
+            time.sleep(1)
+        if waited:
+            time.sleep(2)
+        return waited
+
+    @staticmethod
     def tap(index, x, y):
+        LD.wait_user_idle()
         LD.adb(index, f"shell input tap {x} {y}")
 
     @staticmethod
@@ -4061,15 +4138,18 @@ class LD:
 
     @staticmethod
     def swipe(index, x1, y1, x2, y2, ms=300):
+        LD.wait_user_idle()
         LD.adb(index, f"shell input swipe {x1} {y1} {x2} {y2} {ms}")
 
     @staticmethod
     def type_text(index, text):
         safe = text.replace(" ", "%s").replace("'", "")
+        LD.wait_user_idle()
         LD.adb(index, f"shell input text {safe}")
 
     @staticmethod
     def keyevent(index, code):
+        LD.wait_user_idle()
         LD.adb(index, f"shell input keyevent {code}")
 
     @staticmethod
@@ -4504,35 +4584,72 @@ class LD:
                 return lab
         return ""
 
+    UPLOAD_ERR_KEYS = ("upload error", "couldn't upload", "couldn\u2019t upload", "upload failed",
+                       "couldn't post", "couldn\u2019t post", "post failed", "reel failed", "failed to upload",
+                       "unable to upload", "upload paused")
+
+    @staticmethod
+    def fb_upload_err(xml):
+        """Screen par atki/fail upload ki patti hai? -> us node ka (x, y) ya None."""
+        try:
+            for t, d, xx, y, _e in LD._node_list(xml or ""):
+                s_ = (t + " " + d).lower()
+                if any(k in s_ for k in LD.UPLOAD_ERR_KEYS):
+                    return xx, y
+        except Exception:
+            pass
+        return None
+
     @staticmethod
     def fb_discard_upload_error(index, log=print):
-        """Home par 'Upload error.' patti: tap -> 'Discard' / 'Discard reel' / 'Delete' -> confirm. True = saaf ho gaya."""
+        """'Upload error' patti (FB khulte hi home par, ya upload ke baad): patti ka X / 3-dot / khud patti tap
+        -> 'Discard' / 'Discard reel' / 'Delete' -> confirm. Jab tak patti khatam na ho (zyada se zyada 3 patti).
+        True = saaf ho gaya (ya thi hi nahi)."""
+        DISC = ("discard", "discard reel", "discard post", "discard video", "discard draft", "discard upload",
+                "delete", "delete post", "delete draft", "delete reel", "remove", "remove post", "cancel upload",
+                "yes, discard", "ok")
+        CLOSE = ("dismiss", "close", "remove", "discard", "cancel", "more", "more options", "options", "menu")
         try:
-            x = LD.ui_xml(index)
-            nl = LD._node_list(x)
-            up = [(xx, y) for t, d, xx, y, _e in nl if "upload error" in (t + " " + d).lower()]
-            if not up:
-                return False
-            LD.tap(index, up[0][0], up[0][1]); time.sleep(3)
-            for _round in range(3):
+            for _banner in range(3):                 # kabhi 2-3 atki uploads hoti hain
                 x = LD.ui_xml(index)
-                nl = LD._node_list(x)
-                hit = [(xx, y) for t, d, xx, y, _e in nl
-                       if (t.strip() or d.strip()).lower() in ("discard", "discard reel", "discard post", "discard draft",
-                                                               "delete", "delete draft", "remove", "cancel upload")]
-                if not hit:
-                    # kuch versions mein 3-dot / 'More' ke andar hota hai
-                    more = [(xx, y) for t, d, xx, y, _e in nl if d.strip().lower() in ("more", "more options", "options")]
-                    if more and _round == 0:
-                        LD.tap(index, more[0][0], more[0][1]); time.sleep(2)
-                        continue
-                    break
-                LD.tap(index, hit[0][0], hit[0][1]); time.sleep(2)
-                if "upload error" not in LD.ui_xml(index).lower():
-                    log("  upload error discarded")
+                pos = LD.fb_upload_err(x)
+                if not pos:
                     return True
-            LD.save_dump(index, "upload_error_discard")
-            return "upload error" not in LD.ui_xml(index).lower()
+                log("  'Upload error' mili — discard kar raha hoon")
+                nl = LD._node_list(x)
+                # pehle patti ki usi line par X / 3-dot dhoondo, warna patti khud tap
+                row = [(xx, y, (d.strip() or t.strip()).lower()) for t, d, xx, y, _e in nl
+                       if abs(y - pos[1]) < 90 and (d.strip() or t.strip()).lower() in CLOSE]
+                tx, ty = (row[0][0], row[0][1]) if row else pos
+                LD.tap(index, tx, ty); time.sleep(3)
+                cleared = False
+                for _round in range(4):
+                    x = LD.ui_xml(index)
+                    if not LD.fb_upload_err(x) and _round > 0:
+                        cleared = True
+                        break
+                    nl = LD._node_list(x)
+                    hit = [(xx, y) for t, d, xx, y, _e in nl
+                           if not (t.strip() or d.strip()).endswith("?")
+                           and (t.strip() or d.strip()).lower() in DISC]
+                    hit.sort(key=lambda h: -h[1])        # dialog ka button neeche hota hai, title upar
+                    if not hit:
+                        more = [(xx, y) for t, d, xx, y, _e in nl
+                                if d.strip().lower() in ("more", "more options", "options")]
+                        if more and _round == 0:
+                            LD.tap(index, more[0][0], more[0][1]); time.sleep(2)
+                            continue
+                        if _round == 0 and (tx, ty) != pos:
+                            LD.tap(index, pos[0], pos[1]); time.sleep(3)   # X se kuch na khula -> patti tap
+                            continue
+                        break
+                    LD.tap(index, hit[0][0], hit[0][1]); time.sleep(2)
+                if not cleared and LD.fb_upload_err(LD.ui_xml(index)):
+                    LD.save_dump(index, "upload_error_discard")
+                    LD.back(index); time.sleep(1)
+                    return False
+                log("  upload error discarded")
+            return not LD.fb_upload_err(LD.ui_xml(index))
         except Exception as e:
             log(f"  discard error: {e}")
             return False
@@ -4569,6 +4686,8 @@ class LD:
         def wait_for(pred, secs, step=2):
             end = time.time() + secs
             while time.time() < end and not stop():
+                if LD.user_busy():                 # user khud chala raha hai -> waqt na ginein
+                    end += step
                 x_ = LD.ui_xml(index)
                 if pred(x_):
                     return x_
@@ -4582,10 +4701,17 @@ class LD:
             act("Open Facebook")
             LD.adb(index, f"shell am force-stop {LD.FB_PKG}")     # purani adhoori screen (story editor waghaira) saaf
             time.sleep(2)
-            LD.open_facebook(index)
+            if not LD.fb_ensure_open(index, log):
+                LD.save_dump(index, "fb_not_open")
+                return False, "Facebook app did not open (3 tries) — screen saved"
             act("Facebook home")
             if not LD.fb_wait_home(index, 70):
                 return False, "Facebook home not loaded (logged out / checkpoint?)"
+            # Danish 17-Dec: FB khulte hi purani 'Upload error' patti -> Discard, phir post jaari
+            time.sleep(3)
+            if LD.fb_upload_err(LD.ui_xml(index)):
+                act("Upload error — discard")
+                LD.fb_discard_upload_error(index, log)
             if page_name:
                 act("Check profile")
                 if not LD.fb_on_page(index, page_name, log):
@@ -4594,6 +4720,10 @@ class LD:
                     if not LD.fb_on_page(index, page_name, log):
                         return False, f"Could not switch to page {page_name} (stopped, nothing posted)"
                 LD.open_facebook(index); LD.fb_wait_home(index, 40)
+                time.sleep(3)
+                if LD.fb_upload_err(LD.ui_xml(index)):        # page par switch ke baad bhi
+                    act("Upload error — discard")
+                    LD.fb_discard_upload_error(index, log)
             if stop():
                 return False, "stopped"
             act("Loading files")
@@ -4758,7 +4888,7 @@ class LD:
                 n_empty = 0
                 if "reel is published" in lx or "reel is uploaded" in lx or "your reel is live" in lx:
                     return True, "published"
-                if "upload error" in lx:
+                if "upload error" in lx or (seen_up and LD.fb_upload_err(raw)):
                     # Danish 17-Dec: 'Upload error' patti -> us par tap -> Discard (atki post saaf), phir agla page
                     act("Upload error — discard")
                     ok_d = LD.fb_discard_upload_error(index, log)
@@ -5250,6 +5380,9 @@ def ld_caption_for(page, path):
     return cap[:2000]
 
 
+_LD_PAUSE_LOG = [print]
+
+
 class LDRunner:
     """Bob ka Play button: N LD ek saath, har LD par kaam (post / active), report."""
 
@@ -5272,6 +5405,7 @@ class LDRunner:
 
     def run(self, jobs):
         """jobs: list of (idx, [tasks]) — task = ("post", page) / ("active", None)"""
+        _LD_PAUSE_LOG[0] = self.log
         cfg = ld_cfg()
         self.started = time.time()
         self.p_total = sum(1 for _i, ts in jobs for k_, _o in ts if k_ == "post")
@@ -5390,7 +5524,11 @@ class LDRunner:
             except Exception:
                 pass
             if cfg.get("close_after", True):
-                LD.quit(idx)
+                if time.time() - LD._user_touch < 180:
+                    self.log(f"{tag} " + T("you were using this LDPlayer — not closing it",
+                                           "aap ye LDPlayer chala rahe the — band nahi kiya"))
+                else:
+                    LD.quit(idx)
 
     def _post_page(self, idx, page, tag, iploc):
         pname = page.get("name", "")
@@ -5425,9 +5563,17 @@ class LDRunner:
             self.set_act(idx, f"Reel → {pname} ({done + 1}/{len(todo)})")
             cap = ld_caption_for(page, f)
             purl = (f"fb://page/{page['uid']}" if page.get("uid") else None)
-            ok, msg = LD.fb_post_reel_bob(idx, f, cap, log=lambda m: self.log(f"{tag} {m}"), page_name=pname,
-                                          page_url=purl, set_act=lambda t: self.set_act(idx, f"{t} ({pname})"),
-                                          stop=self.is_stopped)
+            for _att in range(2):
+                _t0 = time.time()
+                ok, msg = LD.fb_post_reel_bob(idx, f, cap, log=lambda m: self.log(f"{tag} {m}"), page_name=pname,
+                                              page_url=purl, set_act=lambda t: self.set_act(idx, f"{t} ({pname})"),
+                                              stop=self.is_stopped)
+                # Danish 17-Dec: aap ne beech mein khud LDPlayer chhua aur kadam atak gaya -> band nahi, dobara
+                if ok or self.is_stopped() or _att or LD._user_touch < _t0 or "Upload error" in msg:
+                    break
+                self.log(f"{tag} {pname}: " + T("you used LDPlayer during the post — trying again",
+                                               "aap ne post ke dauran LDPlayer chalaya — dobara try"))
+                LD.wait_user_idle()
             self.log(f"{tag} {pname}: {os.path.basename(f)} → {'OK' if ok else 'ERROR'} — {msg}")
             if not ok:
                 err = msg
