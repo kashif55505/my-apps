@@ -5242,6 +5242,11 @@ class LD:
             if ", 00:00," in vids[0][2]:
                 LD.save_dump(index, "video_00_00")
                 LD.back(index)
+                try:      # gallery ka media record atka hai -> media service dobara chalao (agli koshish ke liye)
+                    for _pk in ("com.android.providers.media", "com.android.providers.media.module"):
+                        LD.adb(index, f"shell am force-stop {_pk}", timeout=15)
+                except Exception:
+                    pass
                 return False, "Video not readable in gallery (00:00) — next video"
             x = ""
             for _tp in range(2):             # pehla tap kabhi zaya ho jata hai -> ek dafa aur
@@ -5397,14 +5402,16 @@ class LD:
                         act("Finishing upload reel")
                     seen_up = True
                     seen_at = seen_at or time.time()
-                    if time.time() - seen_at > 30:
+                    # Danish 17-Dec (Bob dekh kar): upload POORI hone tak ruko — warna agli video daalte waqt purani
+                    # file mit jati hai aur FB "Your upload was canceled" kar deta hai
+                    if time.time() - seen_at > 300:
                         return True, "uploading (Facebook finishes it in background)"
                     if time.time() - last_kick > 90:          # atka lage to Bob ki tarah profile -> home
                         LD.open_url(index, "fb://profile"); time.sleep(12); LD.back(index); time.sleep(3)
                         last_kick = time.time()
                 elif seen_up:
                     return True, "uploaded (upload bar finished)"
-                elif time.time() - t_share > 45:
+                elif time.time() - t_share > 90:
                     # Danish 17-Dec: Bob ki tarah — Share ho gaya, koi error nahi, upload patti nazar na aaye to
                     # 10 minute intezaar nahi; aage chalo (FB background mein upload karta hai)
                     return True, "shared (Facebook uploading in background)"
@@ -5421,10 +5428,7 @@ class LD:
         except Exception as e:
             return False, f"reel error: {e}"
         finally:
-            try:
-                LD.adb(index, f"shell rm -rf /sdcard/{LD.REEL_ALBUM}", timeout=20)
-            except Exception:
-                pass
+            pass          # Danish 17-Dec: yahan file mitane se FB ki background upload cancel ho jati thi
 
     @staticmethod
     def fb_active(index, settings, log=print):
