@@ -5200,6 +5200,9 @@ class LD:
                 time.sleep(2)
                 if LD.fb_installed(index):
                     LD.fb_cache_apk(index, log)
+                elif not LD.is_running(index):
+                    # Danish 17-Dec: LD band hai (adb 'device not found') — Facebook install ki koshish faltu
+                    return False, "LDPlayer closed by itself (" + LD.why_closed(index) + ")"
                 else:
                     act("Installing Facebook")
                     if not LD.fb_install(index, log):
