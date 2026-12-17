@@ -5653,6 +5653,7 @@ class LD:
 # ======================================================================
 LD_ACC_FILE = os.path.join(DATA_DIR, "ld_accounts.json")
 LD_PAGE_FILE = os.path.join(DATA_DIR, "ld_pages.json")
+LD_SCHED_FILE = os.path.join(DATA_DIR, "ld_fb_scheduled.json")   # page -> Facebook mein lagi reels ke waqt (PC)
 LD_REPORT_FILE = os.path.join(DATA_DIR, "ld_report.json")
 LD_DEFAULTS = {
     "ld_dir": "C:/leidian/LDPlayer9", "bob_dir": "C:/Bob Prime Pro",
@@ -6311,6 +6312,24 @@ class LDRunner:
                     m_ = int(seg * k + _rnd.uniform(0, max(1, seg - 1)))
                     sched_list.append(_dtm.datetime.combine(day0 + _dtm.timedelta(days=dd), _dtm.time(0, 0))
                                       + _dtm.timedelta(minutes=h1 * 60 + m_))
+            # Danish 17-Dec: jo din pehle se lag chuke (pichhla run / roka hua run) wo dobara nahi — wahin se aage
+            try:
+                _rec = (_load(LD_SCHED_FILE, {}) or {}).get(pname) or []
+                if _rec:
+                    _last = max(_dtm.datetime.fromisoformat(x_) for x_ in _rec)
+                    sched_list = [d_ for d_ in sched_list if d_.date() > _last.date()]
+                else:
+                    _sd = next((os.path.join(folder, d) for d in (os.listdir(folder) if os.path.isdir(folder) else [])
+                                if d.lower() == "scheduled" and os.path.isdir(os.path.join(folder, d))), None)
+                    _n = len(_ld_video_files(_sd)) if _sd else 0
+                    if _n:
+                        sched_list = sched_list[_n:]
+                        self.log(f"{tag} {pname}: {_n} reel(s) already scheduled earlier — continuing after them")
+            except Exception as e:
+                self.log(f"{tag} schedule resume: {e}")
+            if not sched_list:
+                self.log(f"{tag} {pname}: all days already scheduled — nothing to do")
+                return
             # LD ki ghari ka time-zone alag hai (IP wala mulk) — PC waqt ko LD ke waqt mein badlo
             try:
                 z = (LD.adb(idx, "shell date +%z", timeout=15) or "").strip().splitlines()[-1].strip()
@@ -6419,6 +6438,12 @@ class LDRunner:
                 except Exception:
                     pass
                 if sched_list:
+                    try:
+                        _all = _load(LD_SCHED_FILE, {}) or {}
+                        _all.setdefault(pname, []).append(sched_pc[done - 1].isoformat())
+                        _save(LD_SCHED_FILE, _all)
+                    except Exception:
+                        pass
                     # Danish 17-Dec: schedule wali video delete nahi — 'Scheduled' folder mein (pata rahe ke lag chuki)
                     ld_move_failed(f, lambda m: self.log(f"{tag} {m}"), sub="Scheduled")
                 elif page.get("delete"):
