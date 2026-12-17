@@ -11212,23 +11212,34 @@ class Automation:
                 self._goto("https://www.facebook.com/reels/create/", wait_until="domcontentloaded")
             else:
                 self._go_to_page(acc.get("page_name", ""))
-            time.sleep(4)
-            file_input = self._find_file_input(media="video")
+            # Danish 17-Dec (LDPlayer jaisa tez): fixed 4s ki jagah, upload box aate hi aage
+            file_input = None
+            for _w in range(16):
+                time.sleep(0.5)
+                file_input = self._find_file_input(media="video")
+                if file_input:
+                    break
             if not file_input:
                 self.log(T(f"[{acc['name']}] Upload box not found. Choose the file in the browser, then Resume.", f"[{acc['name']}] Upload box nahi mila. Browser mein khud choose karein, phir Resume."))
                 return False
             file_input.set_input_files(video_path)
             self.log(T(f"[{acc['name']}] Video selected, processing...", f"[{acc['name']}] Video choose ho gayi, process ho rahi hai..."))
-            self._wait_after_upload(8)
+            self._wait_after_upload(5)
             filled = self._fill_caption(caption)
             if not self._click_through_publish(caption if not filled else ""):
                 self.last_error = T("Publish button not found", "Publish button nahi mila")
                 self.last_post_state = "failed"
                 return False
-            st = self._verify_posted(timeout=75)
+            st = self._verify_posted(timeout=45)
             self.last_post_state = st
             if st == "ok":
                 self.log(T(f"[{acc['name']}] {kind} PUBLISHED ✔", f"[{acc['name']}] {kind} PUBLISH ho gayi ✔"))
+                return True
+            if st not in ("failed", "scheduled"):
+                # LDPlayer/Bob jaisa: Publish dab gaya, koi error nahi -> aage chalo (FB background mein upload karta hai)
+                self.last_post_state = "ok"
+                self.log(T(f"[{acc['name']}] {kind} sent — Facebook is finishing it in background",
+                           f"[{acc['name']}] {kind} bhej di — Facebook background mein poori kar raha hai"))
                 return True
             self.last_error = {"scheduled": T("Facebook SCHEDULED it instead of publishing", "Facebook ne publish ki jagah SCHEDULE kar di"),
                                "failed": T("Facebook showed an error", "Facebook ne error diya"),
@@ -19002,7 +19013,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.pp_sp.pack(side="left", padx=6, ipady=2); _no_wheel(self.pp_sp)
         self.pp_note = ttk.Label(pgr, text="", style="Muted.TLabel", font=("Segoe UI", 10)); self.pp_note.pack(side="left", padx=4)
         self._pp_page = None
-        _iv_saved = load_settings().get("post_interval") or [40, 90, "sec"]
+        _iv_saved = load_settings().get("post_interval") or [5, 15, "sec"]
         self.p_interval = DurationRange(cfg, T("Interval between 2 posts:", "Do posts ke beech waqfa:"),
                                         _iv_saved[0], _iv_saved[1], _iv_saved[2] if len(_iv_saved) > 2 else "sec",
                                         width=22, font=BIG, pady=6)
