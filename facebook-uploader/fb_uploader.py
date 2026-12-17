@@ -5777,11 +5777,7 @@ class LDRunner:
             except Exception:
                 pass
             if cfg.get("close_after", True):
-                if time.time() - LD._user_touch < 180:
-                    self.log(f"{tag} " + T("you were using this LDPlayer — not closing it",
-                                           "aap ye LDPlayer chala rahe the — band nahi kiya"))
-                else:
-                    LD.quit(idx)
+                LD.quit(idx)          # Danish 17-Dec: kaam (post + dashboard check) ke baad hamesha band
 
     def _post_page(self, idx, page, tag, iploc):
         pname = page.get("name", "")
@@ -5810,6 +5806,7 @@ class LDRunner:
                            "files": len(files)})
             return
         err = ""
+        page_issue = ""
         for f, h in todo:
             if self.is_stopped():
                 break
@@ -5835,6 +5832,7 @@ class LDRunner:
                 _lab = lv_short_err(msg)
                 if _lab in PAGE_ISSUE_LABELS:
                     page_stats_set(pname, status=_lab)
+                    page_issue = _lab
                 break        # Danish: koi kadam atke to page wahin ruk jaye — agli video try nahi
             if ok:
                 done += 1
@@ -5849,10 +5847,13 @@ class LDRunner:
                     except Exception:
                         pass
                 self.stop.wait(max(5, int(page.get("upload_wait", 30))))
-        if done and not self.is_stopped():
+        # Danish 17-Dec: upload ke baad hamesha dashboard: monetize / reach / followers / engage / page status
+        if not self.is_stopped() and LD.is_running(idx) and "Could not switch" not in (err or ""):
             try:
                 self.set_act(idx, f"Load dashboard ({pname})")
                 ld_read_dashboard(idx, page, lambda m: self.log(f"{tag} {m}"))
+                if page_issue:                      # post ke waqt mila page ka masla 'Good' se na mite
+                    page_stats_set(pname, status=page_issue)
             except Exception as e_:
                 self.log(f"{tag} dashboard: {e_}")
         ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "OK" if done else "-",
@@ -5873,9 +5874,12 @@ def ld_read_dashboard(idx, page, log=print):
     texts = [t for t in _re.findall(r'(?:text|content-desc)="([^"]+)"', x) if t.strip()]
     blob = " | ".join(texts)
     res = {}
-    m = _re.search(r"([\d.,]+[KM]?)\s+followers", blob, _re.I)
+    m = _re.search(r"([\d.,]+\s*[KM]?)\s*\|?\s*followers", blob, _re.I) or \
+        _re.search(r"([\d.,]+)\s+(thousand|million)\s+followers", blob, _re.I)
     if m:
-        res["followers"] = m.group(1)
+        res["followers"] = m.group(1).replace(" ", "") + ({"thousand": "K", "million": "M"}.get(
+            (m.group(2) if m.lastindex and m.lastindex > 1 else "").lower(), ""))
+    iss_ = LD.fb_screen_issue(x)
     for key, lab_ in (("reach", "Views|Reach"), ("engage", "Engagement|Interactions")):
         mm = _re.search(r"(?:" + lab_ + r")\s*\|\s*([\d.,]+[KM]?)", blob, _re.I) or \
              _re.search(r"([\d.,]+[KM]?)\s*\|\s*(?:" + lab_ + r")", blob, _re.I)
@@ -5889,14 +5893,20 @@ def ld_read_dashboard(idx, page, log=print):
                       ("in-stream", "In-stream ads")):
         if nm_ in mx and ("onboarded" in mx or "eligible" in mx or "earning" in mx):
             res["monet"] = key_
+    iss_ = iss_ or LD.fb_screen_issue(LD.ui_xml(idx))
+    res["status"] = iss_ or "Good"
     res["last_update"] = time.strftime("%Y-%m-%d")
+    try:
+        log("  dashboard: " + ", ".join(f"{k}={v}" for k, v in res.items() if k != "last_update"))
+    except Exception:
+        pass
     lst = ld_pages()
     for p in lst:
         if p.get("id") == page.get("id"):
             p.update(res)
     ld_save_pages(lst)
     page_stats_set(page.get("name", ""), followers=res.get("followers"), reach=res.get("reach"),
-                   engage=res.get("engage"), monetization=res.get("monet"))
+                   engage=res.get("engage"), monetization=res.get("monet"), status=res.get("status"))
     return res
 
 
