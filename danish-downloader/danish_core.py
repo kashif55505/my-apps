@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "2.00"
+VERSION = "2.01"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -202,6 +202,20 @@ def video_codec(path):
         return (m.group(1).lower(), m.group(2).lower()) if m else ("", "")
     except Exception:
         return "", ""
+
+
+def video_quality(path):
+    """Video ka chhota side (576 / 720 / 1080...) - 0 agar pata na chale."""
+    if not FFMPEG_PATH:
+        return 0
+    try:
+        r = subprocess.run([FFMPEG_PATH, "-hide_banner", "-i", path], capture_output=True, text=True,
+                           timeout=30, errors="ignore",
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        m = re.search(r"Video: [^\n]*?, (\d{2,5})x(\d{2,5})", r.stderr or "")
+        return min(int(m.group(1)), int(m.group(2))) if m else 0
+    except Exception:
+        return 0
 
 
 def needs_h264(path):
@@ -2240,6 +2254,35 @@ class Engine:
         finally:
             self.running = False
             self.on_change()
+
+    def move_low_quality(self, srcs, min_q=720):
+        """Kam quality (720p se neeche) wali videos '_low_quality' folder mein (delete nahi) -
+        phir Fill unki jagah nayi videos poori quality (1080p) mein laata hai."""
+        from concurrent.futures import ThreadPoolExecutor
+        total = 0
+        for src in srcs:
+            folder = src["folder"]
+            name = os.path.basename(os.path.normpath(folder))
+            try:
+                files = [f for f in sorted(os.listdir(folder)) if os.path.splitext(f)[1].lower() in VIDEO_EXTS]
+            except OSError:
+                continue
+            with ThreadPoolExecutor(max_workers=12) as ex:
+                qs = list(ex.map(lambda f: video_quality(os.path.join(folder, f)), files))
+            low = [(f, q) for f, q in zip(files, qs) if 0 < q < min_q]
+            if low:
+                dest = os.path.join(folder, "_low_quality")
+                os.makedirs(dest, exist_ok=True)
+                for f, q in low:
+                    try:
+                        shutil.move(os.path.join(folder, f), unique_path(dest, os.path.splitext(f)[0],
+                                                                         os.path.splitext(f)[1]))
+                    except Exception as e:
+                        self.log(f"   ✗ {f}: {e}")
+            total += len(low)
+            self.log(f"📉 {name}: {len(files)} videos checked — {len(low)} below {min_q}p moved to "
+                     f"'_low_quality' folder" + (" (nayi 1080p videos unki jagah aayengi)." if low else "."))
+        return total
 
     def import_link_file(self, path, root):
         """Notepad file (naam = page/folder): upar ki links (khaali line tak) ho chuki, neeche wali baqi.

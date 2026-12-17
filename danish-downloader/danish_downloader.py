@@ -1829,6 +1829,7 @@ class App(ctk.CTk):
         m.add_command(label="+  Add one creator by hand", command=self.add_src)
         m.add_command(label="🔐  TikTok Login", command=self.tt_login)
         m.add_command(label="🎞  Fix videos for LDPlayer (H.265 → H.264)", command=on_row(self.fix_videos))
+        m.add_command(label="📈  Replace low quality videos with 1080p", command=on_row(self.redo_low_quality))
         m.add_separator()
         m.add_command(label="🗑  Delete from list", command=on_row(self.del_src))
         m.tk_popup(e.x_root, e.y_root)
@@ -2066,6 +2067,24 @@ class App(ctk.CTk):
                                    "(To fix only some pages: untick the others first.)", parent=self):
             return
         self._user_task(lambda: self.engine.fix_videos(srcs), "Fix videos")
+
+    def redo_low_quality(self):
+        srcs = self.selected()
+        if not srcs:
+            return messagebox.showinfo(core.APP_NAME, "Select pages first (tick or right-click a row).")
+        names = [os.path.basename(os.path.normpath(x["folder"])) for x in srcs]
+        shown = "\n".join("• " + n for n in names[:12]) + (f"\n… and {len(names) - 12} more" if len(names) > 12 else "")
+        if not messagebox.askyesno("Replace low quality", f"Pages:\n\n{shown}\n\n"
+                                   "Videos below 720p (e.g. 576p) will be moved to a '_low_quality' folder inside "
+                                   "the page folder (not deleted).\nThen the folder is filled again with new videos "
+                                   "in full quality (1080p).\n\nContinue?", parent=self):
+            return
+        ids = [x["id"] for x in srcs]
+
+        def job():
+            if self.engine.move_low_quality(srcs):
+                self.engine.run(ids=ids, force=True)
+        self._user_task(job, "Replace low quality")
 
     def export_links(self):
         """Har page ki links Notepad file mein: upar download ho chuki, khaali line, neeche baqi (Import wala format)."""
