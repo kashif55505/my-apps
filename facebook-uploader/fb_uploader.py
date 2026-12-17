@@ -4550,6 +4550,37 @@ class LD:
         log("  uploads still running after wait — leaving them to Facebook")
         return False
 
+    _last_push = {}
+
+    @staticmethod
+    def pushed_duration(index):
+        """Abhi daali video ki lambai (second) media store se — Gallery ki item 1 wahi hai ya purani, pakka karne ko."""
+        nm = LD._last_push.get(index)
+        if not nm:
+            return None
+        out = LD.adb(index, "shell content query --uri content://media/external/video/media "
+                            "--projection _display_name:duration", timeout=20) or ""
+        import re as _r
+        m = None
+        for line in out.splitlines():
+            if nm in line:
+                m = _r.search(r"duration=(\d+)", line)
+                if m:
+                    break
+        return round(int(m.group(1)) / 1000) if m else None
+
+    @staticmethod
+    def desc_is_pushed(index, desc):
+        """Gallery tile ki desc ('..., 00:15, taken on ...') ki lambai = abhi daali video? None = pata nahi."""
+        import re as _r
+        want = LD.pushed_duration(index)
+        m = _r.search(r", (\d{1,2}):(\d{2}),", desc or "")
+        if want is None or not m:
+            return None
+        got = int(m.group(1)) * 60 + int(m.group(2))
+        return abs(got - want) <= 1
+
+    @staticmethod
     def push_reel_video(index, local, keep_old=False):
         """Video ko alag album (DKVIDEO) mein daalo — gallery mein sirf yehi aik video dikhe (Bob: BOBVIDEO).
         keep_old: schedule mode — pichhli videos abhi FB background mein upload ho rahi hain, mitao mat."""
@@ -4560,6 +4591,7 @@ class LD:
         ext = os.path.splitext(local)[1].lower() or ".mp4"
         remote = f"{alb}/VID_{time.strftime('%Y%m%d_%H%M%S')}{ext}"
         LD._run(["adb", "--index", str(index), "--command", f'push "{local}" {remote}'], timeout=600)
+        LD._last_push[index] = os.path.basename(remote)
         LD.adb(index, f"shell touch {remote}", timeout=15)      # abhi ka waqt -> Gallery mein sab se upar
         LD.adb(index, f"shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{remote.replace('/sdcard/', '/storage/emulated/0/', 1)}")
         LD.adb(index, "shell content call --method scan_volume --uri content://media --arg external_primary", timeout=30)
@@ -5352,7 +5384,8 @@ class LD:
                     m0 = _re0.search(r"taken on (\w{3} \d{2}, \d{4} \d{1,2}:\d{2})", it1[0][2])
                     now0 = (LD.adb(index, "shell date +%Y-%m-%dT%H:%M", timeout=10) or "").strip()
                     if m0 and abs((_dt0.datetime.strptime(now0[:16], "%Y-%m-%dT%H:%M") -
-                                   _dt0.datetime.strptime(m0.group(1), "%b %d, %Y %H:%M")).total_seconds()) <= 180:
+                                   _dt0.datetime.strptime(m0.group(1), "%b %d, %Y %H:%M")).total_seconds()) <= 180 \
+                            and (not sched_at or LD.desc_is_pushed(index, it1[0][2]) is not False):
                         vids, found = it1, True
                         log("  newest video in Gallery is ours — selected directly")
             except Exception:
@@ -5405,6 +5438,18 @@ class LD:
                     LD.save_dump(index, "no_video_in_gallery")
                     return False, "Our video not found in gallery (screen saved)"
             log(f"  album {'DKVIDEO' if found else 'Gallery'} -> {vids[0][2][:70]}")
+            if sched_at:
+                # Danish 17-Dec: schedule mein purani videos album mein rehti hain — item 1 wahi ho jo abhi daali, warna
+                # pichhli video dobara lag jati (double post). Lambai milao; na mile to thora ruk kar dobara dekho.
+                for _dw in range(4):
+                    if LD.desc_is_pushed(index, vids[0][2]) is not False:
+                        break
+                    time.sleep(2.5)
+                    x = LD.ui_xml(index)
+                    vids = [(xx, y, d) for t, d, xx, y, _e in nodes(x) if d.startswith("Create reel with Video, item 1,")] or vids
+                else:
+                    LD.save_dump(index, "not_new_video")
+                    return False, "Newest gallery video is not the one just added — skipped (no double post)"
             if not found:
                 # Album na mila: sirf tab chuno jab item 1 abhi abhi (10 min) wali video ho — ghalat video post na ho
                 import re as _re, datetime as _dt
