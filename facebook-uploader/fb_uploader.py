@@ -6155,7 +6155,12 @@ class LDRunner:
                     break                 # page hi band hai — aur koshish bekaar
                 if "switch" in msg.lower() or self.is_stopped():
                     break
-                ld_move_failed(f, lambda m: self.log(f"{tag} {m}"))      # Danish 17-Dec: na lagi video -> 'Failed' folder
+                # Danish 17-Dec: sirf VIDEO ki wajah se fail (00:00 / editor na khula / FB ne reel reject ki) -> Failed folder.
+                # Facebook / LD ke masle (home na khula, Create reel na mila ...) mein video achhi hai — wahin rahe.
+                _vm = msg.lower()
+                if ("00:00" in _vm or "editor did not open" in _vm or "could not upload this reel" in _vm
+                        or "not readable" in _vm):
+                    ld_move_failed(f, lambda m: self.log(f"{tag} {m}"))
                 fails += 1
                 if fails >= 3:
                     break
