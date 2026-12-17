@@ -5936,7 +5936,7 @@ class LDRunner:
             if is_uploaded(pname, h):
                 continue
             todo.append((f, h))
-            if len(todo) >= want:
+            if len(todo) >= want + 3:          # Danish 17-Dec: kuch video fail hon to agli se poori ginti karo
                 break
         if not todo:
             ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "-",
@@ -5945,10 +5945,11 @@ class LDRunner:
             return
         err = ""
         page_issue = ""
+        fails = 0
         for f, h in todo:
-            if self.is_stopped():
+            if self.is_stopped() or done >= want:
                 break
-            self.set_act(idx, f"Reel → {pname} ({done + 1}/{len(todo)})")
+            self.set_act(idx, f"Reel → {pname} ({done + 1}/{want})")
             cap = ld_caption_for(page, f)
             purl = (f"fb://page/{page['uid']}" if page.get("uid") else None)
             for _att in range(2):
@@ -5975,6 +5976,14 @@ class LDRunner:
                 except Exception:
                     break
             self.log(f"{tag} {pname}: {os.path.basename(f)} → {'OK' if ok else 'ERROR'} — {msg}")
+            if not ok and not self.is_stopped() and not (lv_short_err(msg) in PAGE_ISSUE_LABELS or "switch" in msg.lower()):
+                # Danish 17-Dec: 3 video lazmi — atki to Facebook dobara khol kar usi video ko ek dafa aur
+                self.log(f"{tag} {pname}: " + T("retrying this video once more", "yehi video ek dafa aur"))
+                LD.fb_clear_dialogs(idx, lambda m: self.log(f"{tag} {m}"))
+                ok, msg = LD.fb_post_reel_bob(idx, f, cap, log=lambda m: self.log(f"{tag} {m}"), page_name=pname,
+                                              page_url=purl, set_act=lambda t: self.set_act(idx, f"{t} ({pname})"),
+                                              stop=self.is_stopped, first=True)
+                self.log(f"{tag} {pname}: {os.path.basename(f)} (retry) → {'OK' if ok else 'ERROR'} — {msg}")
             if not ok:
                 err = msg
                 add_page_history(pname, f, "fail", msg)
@@ -5983,14 +5992,20 @@ class LDRunner:
                 if _lab in PAGE_ISSUE_LABELS:
                     page_stats_set(pname, status=_lab)
                     page_issue = _lab
-                break        # Danish: koi kadam atke to page wahin ruk jaye — agli video try nahi
+                    break                 # page hi band hai — aur koshish bekaar
+                if "switch" in msg.lower() or self.is_stopped():
+                    break
+                fails += 1
+                if fails >= 3:
+                    break
+                continue                  # Danish: video atki -> agli video se ginti poori karo
             if ok:
                 done += 1
                 mark_uploaded(pname, h)
                 add_page_history(pname, f, "success", "")
                 try:      # Danish 17-Dec: Logs mein saath saath 1|3 -> 2|3 -> 3|3
                     ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "OK",
-                                   "error": "", "posted": f"{done}|{len(todo)}", "files": len(files) - done})
+                                   "error": "", "posted": f"{done}|{want}", "files": len(files) - done})
                 except Exception:
                     pass
                 if page.get("delete"):
@@ -6011,10 +6026,12 @@ class LDRunner:
                     page_stats_set(pname, status=page_issue)
             except Exception as e_:
                 self.log(f"{tag} dashboard: {e_}")
+        if done >= want:
+            err = ""                       # sab video ho gayin -> beech ki atkan error mein na dikhe
         ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "OK" if done else "-",
-                       "error": err, "posted": f"{done}|{len(todo)}", "files": len(files) - done})
+                       "error": err, "posted": f"{done}|{want}", "files": len(files) - done})
         LD.adb(idx, f"shell am force-stop {LD.FB_PKG}")
-        self.log(f"{tag} {pname}: reel {done}/{len(todo)}")
+        self.log(f"{tag} {pname}: reel {done}/{want}")
 
 
 def ld_monet_label(xml):
