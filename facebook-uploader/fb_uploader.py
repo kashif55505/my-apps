@@ -5917,7 +5917,8 @@ class LDRunner:
                                               page_url=purl, set_act=lambda t: self.set_act(idx, f"{t} ({pname})"),
                                               stop=self.is_stopped, first=(done == 0 or _att > 0))
                 # Danish 17-Dec: aap ne beech mein khud LDPlayer chhua aur kadam atak gaya -> band nahi, dobara
-                if ok or self.is_stopped() or _att or LD._user_touch < _t0 or "Upload error" in msg:
+                # Danish 17-Dec: aap LDPlayer chhuen to bhi kaam shuru se dobara nahi — chalta rahe
+                if True:
                     break
                 self.log(f"{tag} {pname}: " + T("you used LDPlayer during the post — trying again",
                                                "aap ne post ke dauran LDPlayer chalaya — dobara try"))
@@ -12144,6 +12145,15 @@ class AccountPanel:
         if not getattr(self, "_timer_run", False):
             return
         el = int(time.time() - getattr(self, "_timer_t0", time.time()))
+        try:     # Danish 17-Dec: kaam khatam -> timer khud ruke (LDPlayer jaisa 'done')
+            if el > 8 and not getattr(self.app, "_prefill_busy", False) \
+                    and not any(t.is_alive() for t in getattr(self.app, "workers", []) or []):
+                self._timer_stop()
+                self._timer_lbl.config(text=T(f"⏱ done  {el // 3600:02d}:{el % 3600 // 60:02d}:{el % 60:02d}",
+                                              f"⏱ khatam  {el // 3600:02d}:{el % 3600 // 60:02d}:{el % 60:02d}"))
+                return
+        except Exception:
+            pass
         try:
             self._timer_lbl.config(fg="#8dffa8",
                 text=T(f"⏱ running  {el // 3600:02d}:{el % 3600 // 60:02d}:{el % 60:02d}",
@@ -19023,6 +19033,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         tk.Button(self.post_panel.head, text="💾 " + T("Save settings", "Save settings"), command=self._post_save_settings,
                   bg="#18a058", fg="white", activebackground="#128047", activeforeground="white", relief="flat",
                   font=BIG, padx=10, pady=2, cursor="hand2").pack(side="right", padx=(6, 2))
+        # Danish 17-Dec (LDPlayer jaisa): 'Enable Post' — on ho tabhi START / Schedule par posting ho
+        self.p_enable = tk.IntVar(value=1 if load_settings().get("bp_post_on", True) else 0)
+        ttk.Checkbutton(self.post_panel.head, text=T("Enable Post", "Enable Post"), variable=self.p_enable,
+                        command=lambda: save_settings({"bp_post_on": bool(self.p_enable.get())})).pack(side="right", padx=6)
 
     def _build_post_running(self, f):
         """Bob jaisa Running Devices: upar timer + [P-shuru/kul], ginti line, neeche har browser ki live Activity."""
@@ -19118,6 +19132,17 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         """START se pehle: har chune hue page ke folder mein videos kafi hain? Kam hon to pehle
         Content Source se download, phir posting (Danish: koi page khaali na rahe)."""
         kind_ = kind or self.post_kind.get()
+        if not load_settings().get("bp_post_on", True):
+            self.log_q.put(T("Posting is OFF ('Enable Post' unticked) — nothing started.",
+                             "Posting band hai ('Enable Post' tick nahi) — kuch shuru nahi hua."))
+            try:
+                self.post_panel._timer_stop()
+            except Exception:
+                pass
+            if not quiet:
+                messagebox.showinfo("Posting", T("Tick 'Enable Post' (next to Save settings) to post.",
+                                                 "Post karne ke liye 'Enable Post' tick karein (Save settings ke saath)."))
+            return
         args = (accounts, only_pages, parent_batch, kind, per_page, quiet, prefix)
         if kind_ == "photo" or getattr(self, "_prefill_busy", False):
             return self._start_post_batch_now(*args)
@@ -19443,6 +19468,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         tk.Button(bottom, text="💾  " + T("Save settings", "Save settings"), command=self._save_active_settings,
                   bg="#18a058", fg="white", relief="flat", font=("Segoe UI", 12, "bold"), padx=14, pady=4,
                   cursor="hand2").pack(side="right")
+        # Danish 17-Dec (LDPlayer jaisa): 'Enable Active' — on ho tabhi Active chale
+        self.a_enable = tk.IntVar(value=1 if load_settings().get("bp_active_on", True) else 0)
+        ttk.Checkbutton(bottom, text=T("Enable Active", "Enable Active"), variable=self.a_enable,
+                        command=lambda: save_settings({"bp_active_on": bool(self.a_enable.get())})).pack(side="right", padx=10)
 
     def _collect_active_settings(self):
         v = self.active_vars
@@ -19487,6 +19516,16 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.log_q.put(T("Active settings saved.", "Active settings save ho gayin."))      # popup nahi (Danish)
 
     def _start_active_batch(self, accounts):
+        if not load_settings().get("bp_active_on", True):
+            self.log_q.put(T("Active is OFF ('Enable Active' unticked) — nothing started.",
+                             "Active band hai ('Enable Active' tick nahi) — kuch shuru nahi hua."))
+            try:
+                self.interact_panel._timer_stop()
+            except Exception:
+                pass
+            messagebox.showinfo("Active", T("Tick 'Enable Active' (next to Save settings) to run Active.",
+                                            "Active chalane ke liye 'Enable Active' tick karein (Save settings ke saath)."))
+            return
         s = self._collect_active_settings(); save_active_settings(s)
         ready = self._apply_ix_daily_limit(accounts)
         if not ready:
