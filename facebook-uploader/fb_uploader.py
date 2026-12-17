@@ -10373,6 +10373,33 @@ class Automation:
             return "Not eligible"
         return "No"
 
+    def _dash_open(self, u, name, wait_s):
+        """Danish 18-Dec: dashboard link kholo. Jo link is page par 'This page isn't available' deta hai wo yaad
+        rakho aur agli dafa kholo hi nahi. False = link bekaar (chhor do)."""
+        st = load_settings()
+        dead = (st.get("dead_dash_urls") or {}).get(name) or []
+        if u in dead:
+            return False
+        self._goto(u)
+        end = time.time() + wait_s
+        while time.time() < end:
+            time.sleep(1.5)
+            try:
+                bt = (self._body_snip(1500) or "").lower()
+            except Exception:
+                bt = ""
+            if ("page isn't available" in bt or "content isn't available" in bt or "this page isn\u2019t available" in bt
+                    or "content isn\u2019t available" in bt or "isn't available right now" in bt):
+                d = st.get("dead_dash_urls") or {}
+                d.setdefault(name, [])
+                if u not in d[name]:
+                    d[name].append(u)
+                save_settings({"dead_dash_urls": d})
+                self.log(T(f"    {name}: {u.split('facebook.com')[-1]} not available for this page — will skip it next time",
+                           f"    {name}: {u.split('facebook.com')[-1]} is page ke liye nahi — agli dafa nahi kholunga"))
+                return False
+        return True
+
     def check_page_health(self, name):
         """Post ke baad (insaan ki tarah) page ki haalat dekho: followers, reach, engagement, monetize, status.
         Sab Logs Viewer mein jata hai. Zero ho to zero hi likha jata hai."""
@@ -10405,7 +10432,8 @@ class Automation:
         for u in ("https://www.facebook.com/professional_dashboard/insights/",
                   "https://www.facebook.com/professional_dashboard/"):
             try:
-                self._goto(u); time.sleep(random.uniform(6, 9))
+                if not self._dash_open(u, name, random.uniform(6, 9)):
+                    continue
                 t = self._page_text()
                 r = page_metric(t, ["Reach", "Viewers", "Accounts reached", "Post reach"])
                 e = page_metric(t, ["Content interactions", "Engagement", "Post engagements", "Engagements", "Interactions"])
@@ -10425,7 +10453,8 @@ class Automation:
         for u in ("https://www.facebook.com/professional_dashboard/account_status/",
                   "https://www.facebook.com/accountquality/"):
             try:
-                self._goto(u); time.sleep(random.uniform(5, 8))
+                if not self._dash_open(u, name, random.uniform(5, 8)):
+                    continue
                 st_txt = self._page_text()
                 if st_txt and len(st_txt) > 80:
                     break
@@ -10436,7 +10465,8 @@ class Automation:
         mt = ""
         for u in self._MON_URLS:
             try:
-                self._goto(u); time.sleep(random.uniform(5, 8))
+                if not self._dash_open(u, name, random.uniform(5, 8)):
+                    continue
                 mt = self._page_text()
                 if mt and len(mt) > 80:
                     break
