@@ -20492,6 +20492,11 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._ldp_save_all(quiet=True)
         self.stop_flag.clear()
         self._ldp_runner = LDRunner(self, lambda m: self.log_q.put(m))
+        self._ldp_runner.started = time.time()
+        try:
+            self._ldp_pcount.config(text="")
+        except Exception:
+            pass
         t = threading.Thread(target=self._ldp_runner.run, args=(jobs,), daemon=True)
         t.start(); self._ldp_threads = [t]
         self._ldp_play.config(bg=self._B["green"])
@@ -20558,9 +20563,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
 
     def _ldp_tick(self):
         r = self._ldp_runner
-        if r and r.started and any(t.is_alive() for t in getattr(self, "_ldp_threads", [])):
-            s = int(time.time() - r.started)
-            self._ldp_timer.config(text=f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}")
+        if r and any(t.is_alive() for t in getattr(self, "_ldp_threads", [])):
+            if r.started:              # thread ne abhi 'started' set na kiya ho to bhi tick chalta rahe (timer 00:00:00 bug)
+                s = int(time.time() - r.started)
+                self._ldp_timer.config(text=f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}")
             self.after(1000, self._ldp_tick)
 
     def _ldp_running_refresh(self):
