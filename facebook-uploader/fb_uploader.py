@@ -6326,6 +6326,24 @@ class LDRunner:
         pending = list(jobs)
         threads = []
         self.log(T(f"=== LDPlayer START: {len(jobs)} LD, {limit} at once ===", f"=== LDPlayer START: {len(jobs)} LD, {limit} ek saath ==="))
+        # Danish 17-Dec: pehle har page ki ginti — kitni lag chuki, kitni baaqi (LD khole bagair)
+        try:
+            if ld_cfg().get("fbsched_on"):
+                c_ = ld_cfg()
+                tot_ = max(1, int(c_.get("fbsched_days", 10) or 10)) * max(1, int(c_.get("fbsched_per", 1) or 1))
+                rows_ = []
+                for _i, ts in jobs:
+                    for k_, o in ts:
+                        if k_ == "post":
+                            left_ = ld_sched_left(o)
+                            rows_.append((left_, f"  LD {_i} {o.get('name', '')}: {tot_ - left_}/{tot_} done, {left_} left"))
+                self.log(f"--- Schedule status ({tot_} per page) ---")
+                for _l, line in sorted(rows_, key=lambda r: -r[0]):
+                    self.log(line)
+                self.log(f"--- {sum(1 for r in rows_ if r[0] == 0)} page(s) complete, "
+                         f"{sum(1 for r in rows_ if r[0] > 0)} need more ---")
+        except Exception as e:
+            self.log(f"schedule status: {e}")
         while (pending or threads) and not self.is_stopped():
             threads = [t for t in threads if t.is_alive()]
             try:            # chalte run mein 'Number of running' badla ho to foran lagu
