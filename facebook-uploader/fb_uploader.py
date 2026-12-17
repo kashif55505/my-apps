@@ -3991,9 +3991,26 @@ class LD:
         if not console:
             return None
         try:
-            out = subprocess.run([console] + args, capture_output=True,
-                                 timeout=timeout, **_NOWIN)
-            raw = out.stdout or b""
+            # Danish 17-Dec: LD "Starting…" par hamesha atka rehta tha — subprocess.run timeout par sirf
+            # ldconsole marta hai, uska adb bacha pipe pakde rehta hai -> hamesha ka intezaar. Poora tree maaro.
+            pr = subprocess.Popen([console] + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  stdin=subprocess.DEVNULL, **_NOWIN)
+            try:
+                raw, _ = pr.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    if os.name == "nt":
+                        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pr.pid)], capture_output=True,
+                                       timeout=15, **_NOWIN)
+                    else:
+                        pr.kill()
+                except Exception:
+                    pass
+                try:
+                    raw, _ = pr.communicate(timeout=5)
+                except Exception:
+                    return None
+            raw = raw or b""
             # UI dump UTF-8 hota hai (… ’ emoji) — pehle utf-8, warna Windows codepage
             try:
                 return raw.decode("utf-8")
