@@ -3290,7 +3290,8 @@ def new_log_batch(prefix="B"):
     return CUR_BATCH["id"]
 
 
-def post_log_add(page, ok, posted="", files="", err="", acc_id="", via="", city="", activity="", batch=None, acc_no=None):
+def post_log_add(page, ok, posted="", files="", err="", acc_id="", via="", city="", activity="", batch=None, acc_no=None,
+                 ipaddr="", final=None):
     """Har run (batch) mein har page ki EK line — har post par wahi line update hoti hai (Posted 2|3 -> 3|3)."""
     try:
         if batch is None:
@@ -3312,7 +3313,8 @@ def post_log_add(page, ok, posted="", files="", err="", acc_id="", via="", city=
                     break
             e = {"id": f"{batch}|{acc_no}|{page}|{via}", "batch": batch, "parent": CUR_BATCH.get("parent", "") if batch == CUR_BATCH.get("id") else "",
                  "acc_id": acc_id or "", "t": now, "acc": acc_no, "page": page,
-                 "ip": city or (acc_city(acc_id) if acc_id else ""), "ok": bool(ok), "posted": posted,
+                 "ip": city or (acc_city(acc_id) if acc_id else ""), "ipa": ipaddr or (prev or {}).get("ipa", ""),
+                 "ok": bool(ok), "posted": posted,
                  "files": files, "err": str(err or "")[:600], "via": via, "activity": activity,
                  "n_ok": (prev or {}).get("n_ok", 0) + (1 if ok else 0),
                  "n_fail": (prev or {}).get("n_fail", 0) + (0 if ok else 1)}
@@ -3322,6 +3324,10 @@ def post_log_add(page, ok, posted="", files="", err="", acc_id="", via="", city=
                     e["err"] = prev["err"]            # pehle wali galti dikhti rahe
                 e["ok"] = e["n_ok"] > 0
             else:
+                pass
+            if final is not None:
+                e["ok"] = bool(final)          # page ki aakhri line: ginti poori -> OK, warna FAIL
+            if not prev:
                 e["start"] = now
             lst.insert(0, e)
             json.dump(lst[:5000], open(_plog_path(), "w", encoding="utf-8"))
@@ -5241,17 +5247,19 @@ class LD:
             ttl = ttl.split("#")[0].strip(" -_|@") or ttl.strip()          # title mein hashtags nahi
             ttl = ttl[:90]
             # Title (upar) + Description (neeche) — Bob dono likhta hai
-            for field, text in (("Add title", ttl), ("Describe your reel", caption or ttl)):
+            # Danish 17-Dec: naye FB mein 'Add title' hota hi nahi -> seedha description (Bob jaisa)
+            for field, text in (("Describe your reel", caption or ttl),):
                 if not text or stop():
                     continue
                 x = LD.ui_xml(index)
-                f = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.startswith(field) or d.startswith(field)]
+                FIELDS = (field, "Add a description", "Write a caption", "Add caption", "Describe your")
+                f = [(xx, y) for t, d, xx, y, _e in nodes(x) if any(t.startswith(k) or d.startswith(k) for k in FIELDS)]
                 if not f:
                     log(f"  field not found: {field}")
                     continue
-                LD.tap(index, f[0][0], f[0][1]); time.sleep(1)
-                LD.type_unicode(index, text); time.sleep(1)
-            LD.adb(index, "shell input keyevent 111"); time.sleep(1)     # keyboard band
+                LD.tap(index, f[0][0], f[0][1]); time.sleep(0.6)
+                LD.type_unicode(index, text); time.sleep(0.6)
+            LD.adb(index, "shell input keyevent 111"); time.sleep(0.6)     # keyboard band
             x = LD.ui_xml(index)
             sh = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"]
             if sh and sh[0][1] > H * 0.93:        # button kinare par / keyboard ke peeche -> nazar mein lao
@@ -5270,9 +5278,10 @@ class LD:
                 return False, "'Share now' button not found after caption"
             # 'Share now' neela (enabled) hone tak intezaar — FB video process karte waqt kuch der band rakhta hai
             act("Check share button")
-            en_end = time.time() + 60
+            # Danish 17-Dec: wahan khade nahi rehna — zyada se zyada 10s, phir tap (na chale to neeche dobara)
+            en_end = time.time() + 10
             while sh and not sh[0][2] and time.time() < en_end and not stop():
-                time.sleep(2)
+                time.sleep(1)
                 x = LD.ui_xml(index)
                 sh = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"] or sh
             iss = LD.fb_screen_issue(x)
@@ -5287,20 +5296,26 @@ class LD:
                 pass
             act("Share reel")
             left = ""
-            for _try in range(2):                          # na chale to ek baar dobara tap
+            for _try in range(6):                          # na chale to dobara tap (button der se neela hota hai)
                 LD.tap(index, sh[0][0], sh[0][1])
-                left = wait_for(lambda x_: "Reel Settings" not in x_, 15)
-                if left:
+                left = wait_for(lambda x_: "Reel Settings" not in x_, 8, step=1)
+                if left or stop():
                     break
+                x = LD.ui_xml(index)
+                if "Reel Settings" in x:
+                    sh2 = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"]
+                    if not sh2:
+                        LD.swipe(index, W // 2, int(H * 0.75), W // 2, int(H * 0.35), 300); time.sleep(0.8)
+                        x = LD.ui_xml(index)
+                        sh2 = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"]
+                    sh = sh2 or sh
             if not left:
                 iss = LD.fb_screen_issue(LD.ui_xml(index))
                 return False, (f"{iss} — 'Share now' nahi chala" if iss else
                                "'Share now' did not work (button disabled?) — stopped, nothing posted")
             act("Facebook uploading ...")
             # Bob: upload ke dauran page ki profile kholta hai, phir home — is se FB upload/scan aage badhta hai
-            time.sleep(3)
-            LD.open_url(index, "fb://profile"); time.sleep(8)
-            LD.back(index); time.sleep(2)
+            time.sleep(2)
             # Danish 17-Dec: Bob 'published' ka 10 min intezaar nahi karta — upload chalti dikhe to ~2 min baad agla kaam
             seen_up, end = False, time.time() + 600
             seen_at = None
@@ -5347,7 +5362,7 @@ class LD:
                         act("Finishing upload reel")
                     seen_up = True
                     seen_at = seen_at or time.time()
-                    if time.time() - seen_at > 60:
+                    if time.time() - seen_at > 30:
                         return True, "uploading (Facebook finishes it in background)"
                     if time.time() - last_kick > 90:          # atka lage to Bob ki tarah profile -> home
                         LD.open_url(index, "fb://profile"); time.sleep(12); LD.back(index); time.sleep(3)
@@ -5478,6 +5493,9 @@ def ld_new_batch():
     return LD_BATCH["id"]
 
 
+LD_IPADDR = {}          # Danish 17-Dec: Logs mein LD ka asal IP (IP Location ke saath alag khaana)
+
+
 def ld_report_add(row):
     try:
         if not LD_BATCH["id"]:
@@ -5486,7 +5504,9 @@ def ld_report_add(row):
         post_log_add(str(row.get("account", "") or ""), ok, posted=str(row.get("posted", "") or ""),
                      files=str(row.get("files", "") if row.get("files", "") != "" else ""),
                      err=str(row.get("error", "") or ""), via="LDPlayer", city=str(row.get("ip", "") or ""),
-                     activity=str(row.get("activity", "") or ""), batch=LD_BATCH["id"], acc_no=str(row.get("ld", "")))
+                     activity=str(row.get("activity", "") or ""), batch=LD_BATCH["id"], acc_no=str(row.get("ld", "")),
+                     ipaddr=str(row.get("ipaddr") or LD_IPADDR.get(str(row.get("ld", "")), "") or ""),
+                     final=row.get("final"))
     except Exception:
         pass
     with _ACC_LOCK:
@@ -5939,6 +5959,8 @@ class LDRunner:
                                    "error": f"Blocked IP ({_cc})"})
                     return
             iploc = (f"{ipinfo['city']}, {ipinfo['cc']}" if ipinfo else acc.get("ip_loc", ""))
+            if ipinfo and ipinfo.get("ip"):
+                LD_IPADDR[str(idx)] = ipinfo.get("ip")
             for kind, obj in tasks:
                 if self.is_stopped():
                     break
@@ -6105,8 +6127,11 @@ class LDRunner:
                 self.log(f"{tag} dashboard: {e_}")
         if done >= want:
             err = ""                       # sab video ho gayin -> beech ki atkan error mein na dikhe
-        ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "OK" if done else "-",
-                       "error": err, "posted": f"{done}|{want}", "files": len(files) - done})
+        # Danish 17-Dec: ginti poori na ho (jaise 2|3) to line FAIL mein aaye
+        ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post",
+                       "status": "OK" if done >= want else "FAIL", "final": done >= want,
+                       "error": err or ("" if done >= want else f"Only {done} of {want} videos posted"),
+                       "posted": f"{done}|{want}", "files": len(files) - done})
         LD.adb(idx, f"shell am force-stop {LD.FB_PKG}")
         self.log(f"{tag} {pname}: reel {done}/{want}")
 
@@ -14311,7 +14336,7 @@ class ProUIMixin:
 
     # ---- Logs Viewer (Bob jaisa): run dropdown, checkbox, delete, export, folder, pop-out ----
     _LV_COLS = (("no", "No.", 5), ("acc", "ID", 4), ("t", "Timestamp", 19), ("page", "Account/Page", 20),
-                ("ip", "IP Location", 14), ("act", "Activity", 13), ("st", "Status", 8), ("err", "Error", 24),
+                ("ipa", "IP", 13), ("ip", "IP Location", 14), ("act", "Activity", 13), ("st", "Status", 8), ("err", "Error", 24),
                 ("posted", "Posted", 7), ("files", "Files", 6), ("mon", "Monetize", 14), ("reach", "Reach", 9),
                 ("fol", "Followers", 9), ("eng", "Engage", 9), ("pst", "Page Status", 12))
 
@@ -14557,7 +14582,7 @@ class ProUIMixin:
             wr.writerow([t for _, t, _ in self._LV_COLS])
             for i, (_e, vals) in enumerate(rows, 1):
                 vals = list(vals)
-                vals[6] = _e.get("err", "") or vals[6]          # export mein poora error
+                vals[7] = _e.get("err", "") or vals[7]          # export mein poora error
                 wr.writerow([i] + vals)
         self.log_q.put(T(f"[Logs] Exported {len(rows)} rows → {path}", f"[Logs] {len(rows)} lines export → {path}"))
         try:
@@ -14633,7 +14658,7 @@ class ProUIMixin:
         mon = ps.get("monetization", "")
         if str(mon).strip() in ("[Setup]", "-", "No", "Unknown", "Not eligible"):
             mon = ""                     # monetized nahi -> khaana khaali
-        return [e.get("acc", ""), e.get("t", ""), e.get("page", ""), e.get("ip", ""), act,
+        return [e.get("acc", ""), e.get("t", ""), e.get("page", ""), e.get("ipa", ""), e.get("ip", ""), act,
                 "OK" if e.get("ok") else "FAIL", er, e.get("posted", ""), e.get("files", ""),
                 mon, f("reach"), f("followers"), f("engage"), ps.get("status", "")]
 
@@ -14816,12 +14841,12 @@ class ProUIMixin:
                     tag = "mon"
                 elif not e.get("ok"):
                     tag = "fail"
-                cellfg = {13: "#ffb020"} if bad_st and tag != "fail" else ({13: "#ffe0a0"} if bad_st else {})
+                cellfg = {14: "#ffb020"} if bad_st and tag != "fail" else ({14: "#ffe0a0"} if bad_st else {})
                 if pst == "Good":
-                    cellfg = {13: "#7dff9a"} if tag == "ok" else {}
+                    cellfg = {14: "#7dff9a"} if tag == "ok" else {}
                 try:
-                    if str(vals[8]).isdigit() and int(vals[8]) < (self._iv(load_settings().get("low_min", 3)) or 3):
-                        cellfg = dict(cellfg); cellfg[8] = "#ffb020"      # Files kam (low content)
+                    if str(vals[9]).isdigit() and int(vals[9]) < (self._iv(load_settings().get("low_min", 3)) or 3):
+                        cellfg = dict(cellfg); cellfg[9] = "#ffb020"      # Files kam (low content)
                 except Exception:
                     pass
                 trows.append((self._lv_key(e), [n] + list(vals), tag, {k + 1: c for k, c in cellfg.items()}))
