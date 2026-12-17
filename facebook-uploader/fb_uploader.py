@@ -4519,6 +4519,36 @@ class LD:
         pn = (page_name or "").strip()
         if not pn:
             return True
+        # Danish 17-Dec: TEZ tareeqa — profile par naam ke saath wala (v) 'Open profile switcher' -> list -> page
+        try:
+            fp = _fold(pn)
+            LD.open_url(index, "fb://profile"); time.sleep(3.5)
+            for _try in range(2):
+                x = LD.ui_xml(index)
+                sw = [(xx, y) for t, d, xx, y, _e in LD._node_list(x) if d.lower().startswith("open profile switcher")]
+                if not sw:
+                    break
+                LD.tap(index, sw[0][0], sw[0][1]); time.sleep(2.5)
+                for _sc in range(3):
+                    x = LD.ui_xml(index)
+                    hit = [(xx, y) for t, d, xx, y, _e in LD._node_list(x)
+                           if _fold(t) == fp or _fold(d) == fp or _fold(d).startswith(fp + ",")]
+                    if hit:
+                        log(f"  switching to {pn}")
+                        LD.tap(index, hit[0][0], hit[0][1]); time.sleep(5)
+                        x2 = LD.ui_xml(index)
+                        for t_ in ("Switch", "Switch now", "Continue", "OK"):
+                            m = LD._nodes(x2, text=t_, contains=False)
+                            if m:
+                                LD.tap(index, m[0][0], m[0][1]); time.sleep(4); break
+                        return True
+                    W_, H_ = LD.screen_size(index)
+                    LD.swipe(index, W_ // 2, int(H_ * 0.8), W_ // 2, int(H_ * 0.5), 300); time.sleep(1.5)
+                LD.back(index); time.sleep(1.5)
+                break
+        except Exception as e:
+            log(f"  quick switch: {e}")
+        LD.open_facebook(index); time.sleep(2)
         # 1) Menu / profile tab kholo
         x = LD.ui_xml(index)
         for d in ("Menu", "Profile", "Your profile"):
