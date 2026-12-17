@@ -1373,20 +1373,17 @@ class App(ctk.CTk):
                                       command=lambda v: (self._apply_text_size(int(v)), self.save_settings()))
         self.o_ts.set(str(s.get("text_size", 15)))
         self.o_ts.pack(side="left")
-        lab("|   Chrome profile")
+        # Chrome profile / Cookies: chhupe hue (kaam ke nahi), settings wahi rehti hain
         profs = ["(app's own)"] + sorted(core.Engine.chrome_profiles().keys())
         self.o_prof = ctk.CTkComboBox(sf, values=profs, width=140, fg_color=PANEL2, border_color=BORDER,
                                       button_color=ACCENT, button_hover_color=ACCENT_H,
                                       command=lambda v: self.save_settings())
         self.o_prof.set(s.get("chrome_profile") or "(app's own)")
-        self.o_prof.pack(side="left")
-        lab("|   Cookies")
         self.o_ck = ctk.CTkOptionMenu(sf, values=["none", "firefox", "edge", "chrome", "brave", "opera"], width=100,
                                       fg_color=SEC, button_color=ACCENT, button_hover_color=ACCENT_H, text_color=SEC_TEXT,
                                       command=lambda v: self.save_settings())
         self.o_ck.set(s.get("cookies_browser", "none"))
-        self.o_ck.pack(side="left")
-        btn(sf, "cookies.txt", self.pick_cookies, color=SEC, hover=SEC_H, width=100).pack(side="left", padx=8)
+        lab("|")
         self.b_ai = btn(sf, "✨ AI Names: ON" if s.get("ai_names") else "✨ AI Names", lambda: AIDialog(self),
                         color=PINK, hover=PINK_H, width=140)
         self.b_ai.pack(side="left", padx=4)
