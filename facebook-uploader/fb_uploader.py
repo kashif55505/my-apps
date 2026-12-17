@@ -6355,6 +6355,13 @@ class LDRunner:
                 pass
             while pending and len(threads) < limit and not self.is_stopped():
                 idx, tasks = pending.pop(0)
+                try:      # Danish 17-Dec: poora schedule ho chuka -> LD nahi, aur 'Between Start' ka waqfa bhi nahi
+                    if ld_cfg().get("fbsched_on") and tasks and all(k_ == "post" and ld_sched_left(o) == 0 for k_, o in tasks):
+                        self.log(f"[LD {idx}] " + ", ".join(o.get("name", "") for _k, o in tasks) +
+                                 ": all days already scheduled — LD not opened")
+                        continue
+                except Exception:
+                    pass
                 t = threading.Thread(target=self._one, args=(idx, tasks, cfg), daemon=True)
                 t.start(); threads.append(t)
                 if cfg.get("between_on", True):
