@@ -4794,6 +4794,13 @@ class LD:
                     x = LD.ui_xml(index); lx = x.lower()
                     if not ("discard reel?" in lx or "discard post?" in lx):
                         return True
+            # Danish 17-Dec (LD 5): 'Continue editing your last reel?' (CONTINUE EDITING / SAVE AS DRAFT / DISCARD)
+            if "continue editing your last" in lx or "unsaved edits to your" in lx:
+                n = [(xx, y) for t, d, xx, y, _e in LD._node_list(x) if (t.strip() or d.strip()).lower() == "discard"]
+                if n:
+                    LD.tap(index, n[0][0], n[0][1]); time.sleep(1)
+                    log("  'Continue editing your last reel?' -> DISCARD")
+                    return True
             if not ("discard reel?" in lx or "discard post?" in lx or "discard video?" in lx
                     or "discard draft?" in lx or "discard changes?" in lx):
                 return False
@@ -5238,7 +5245,7 @@ class LD:
                 if not cr:
                     return False
                 LD.tap(index, cr[0][0], cr[0][1]); time.sleep(2)
-                if _gallery_open(7):
+                if _gallery_open(10):
                     return True
                 x = LD.ui_xml(index)                 # tap zaya gaya (screen hil rahi thi) -> dobara tap
                 cr = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() == "Create reel" or d.strip() == "Create reel"]
@@ -6364,6 +6371,7 @@ class LDRunner:
         err = ""
         page_issue = ""
         fails = 0
+        _fresh = False
         for f, h in todo:
             if self.is_stopped() or done >= want:
                 break
@@ -6374,7 +6382,7 @@ class LDRunner:
                 _t0 = time.time()
                 ok, msg = LD.fb_post_reel_bob(idx, f, cap, log=lambda m: self.log(f"{tag} {m}"), page_name=pname,
                                               page_url=purl, set_act=lambda t: self.set_act(idx, f"{t} ({pname})"),
-                                              stop=self.is_stopped, first=(done == 0 or _att > 0),
+                                              stop=self.is_stopped, first=(done == 0 or _att > 0 or _fresh),
                                               sched_at=(sched_list[done] if sched_list else None))
                 # Danish 17-Dec: LDPlayer HANG (screen ka jawab nahi / khud band) -> band kar ke dobara chalao,
                 # phir jo video baaqi hai wahi dobara (post ho chuki dobara nahi)
@@ -6395,6 +6403,7 @@ class LDRunner:
                 except Exception:
                     break
             self.log(f"{tag} {pname}: {os.path.basename(f)} → {'OK' if ok else 'ERROR'} — {msg}")
+            _fresh = not ok        # Danish 17-Dec: atka / hang -> agli video Facebook band kar ke naye sire se
             # Danish 17-Dec: 00:00 aksar gallery ka purana/adhoora record hota hai (Bob bhi atakta hai) ->
             # video dobara daal kar (naya naam) ek dafa aur; tab bhi na chale to Failed folder
             if not ok and not sched_list and not self.is_stopped() and not (lv_short_err(msg) in PAGE_ISSUE_LABELS or "switch" in msg.lower()):
