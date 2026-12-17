@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "2.01"
+VERSION = "2.02"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -1710,6 +1710,17 @@ class Engine:
                             if cb:
                                 cb("skipped", f"Skipped — too big ({size / 1048576:.0f} MB > {max_mb:.0f} MB)")
                             return False
+                        mq = int(self.store.settings.get("min_q", 720) or 0)
+                        if mq and src.get("id") != "_links_":
+                            tops = [min(f.get("width") or 0, f.get("height") or 0) or (f.get("height") or 0)
+                                    for f in info.get("formats") or [] if (f.get("vcodec") or "") != "none"]
+                            top = max(tops or [0])
+                            if 0 < top < mq:             # TikTok par is video ki 720p/1080p hai hi nahi
+                                self.store.mark_done(src, str(info.get("id") or entry["id"]), entry["id"])
+                                self.log(f"   ⏭ Skipped (only {top}p, low quality): {entry['url']}")
+                                if cb:
+                                    cb("skipped", f"Skipped — only {top}p (low quality)")
+                                return False
                         info = ydl.process_ie_result(info, download=True)
                     break
                 except DownloadCancelled:
@@ -1800,6 +1811,19 @@ class Engine:
                         cb("skipped", f"Skipped — bigger than {max_mb:.0f} MB or not a video")
                     return False
                 raise RuntimeError("Output file not found (maybe a photo post, not a video)")
+            mq = int(self.store.settings.get("min_q", 720) or 0)
+            if mq and src.get("id") != "_links_":
+                qv = video_quality(path)
+                if 0 < qv < mq:                            # low quality (576p) folder mein nahi aayegi
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+                    self.store.mark_done(src, vid, entry["id"], id_from_url(entry["url"]))
+                    self.log(f"   ⏭ Skipped (only {qv}p, low quality): {entry['url']}")
+                    if cb:
+                        cb("skipped", f"Skipped — only {qv}p (low quality)")
+                    return False
             dl_secs = time.time() - t0
             ext = os.path.splitext(path)[1].lower()
             cap = caption_of(info)
