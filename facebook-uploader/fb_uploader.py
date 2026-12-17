@@ -4505,7 +4505,17 @@ class LD:
         LD._run(["adb", "--index", str(index), "--command", f'push "{local}" {remote}'], timeout=600)
         LD.adb(index, f"shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{remote}")
         LD.adb(index, "shell content call --method scan_volume --uri content://media --arg external_primary", timeout=30)
-        time.sleep(3)
+        # Danish 17-Dec (Bob jaisa): phone ki Gallery ek dafa kholo -> nayi video foran gallery mein aa jaye
+        try:
+            gp = "com.android.gallery3d"
+            if "package:" in (LD.adb(index, f"shell pm path {gp}", timeout=15) or ""):
+                LD.adb(index, f"shell monkey -p {gp} -c android.intent.category.LAUNCHER 1", timeout=20)
+                time.sleep(2.5)
+                LD.adb(index, f"shell am force-stop {gp}", timeout=15)
+            else:
+                time.sleep(2)
+        except Exception:
+            time.sleep(2)
         return remote
 
     @staticmethod
@@ -5059,7 +5069,7 @@ class LD:
                 if _w == 2:                # media scan dobara
                     LD.adb(index, "shell content call --method scan_volume --uri content://media --arg external_primary",
                            timeout=30)
-                time.sleep(3)
+                time.sleep(1.5)
             if not vids:
                 LD.save_dump(index, "no_video_in_gallery")
                 return False, "Our video not found in gallery (screen saved)"
@@ -5097,14 +5107,14 @@ class LD:
                     LD.tap(index, lab[0][0], lab[0][1] - int(H * 0.035))    # label ke upar gol teer
                 else:
                     LD.tap(index, int(W * 0.91), int(H * 0.93))
-                x2 = wait_for(lambda x_: "Reel Settings" in x_ or "Share now" in x_, 12)
+                x2 = wait_for(lambda x_: "Reel Settings" in x_ or "Share now" in x_, 12, step=1)
                 if x2:
                     x = x2; break
                 x = LD.ui_xml(index)
             else:
                 return False, "'Next' did not open Reel Settings"
             act("Describe and hashtags")
-            time.sleep(2)
+            time.sleep(1)
             x = LD.ui_xml(index)
             sh = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"]
             if not sh:
@@ -5121,9 +5131,9 @@ class LD:
                 if not f:
                     log(f"  field not found: {field}")
                     continue
-                LD.tap(index, f[0][0], f[0][1]); time.sleep(1.5)
-                LD.type_unicode(index, text); time.sleep(1.5)
-            LD.adb(index, "shell input keyevent 111"); time.sleep(1.5)     # keyboard band
+                LD.tap(index, f[0][0], f[0][1]); time.sleep(1)
+                LD.type_unicode(index, text); time.sleep(1)
+            LD.adb(index, "shell input keyevent 111"); time.sleep(1)     # keyboard band
             x = LD.ui_xml(index)
             sh = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"]
             if not sh:
@@ -5132,7 +5142,7 @@ class LD:
             act("Check share button")
             en_end = time.time() + 60
             while sh and not sh[0][2] and time.time() < en_end and not stop():
-                time.sleep(3)
+                time.sleep(2)
                 x = LD.ui_xml(index)
                 sh = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"] or sh
             iss = LD.fb_screen_issue(x)
