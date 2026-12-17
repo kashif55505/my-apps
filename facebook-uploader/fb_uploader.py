@@ -16065,6 +16065,40 @@ def _debounce(widget, fn, ms=150):
         pass
 
 
+BOB_BLUE = "#005fb8"          # Bob Prime ke checkbox ka gehra neela (Danish ki tasveer se)
+
+
+def bob_check_img(n, on):
+    """Bob jaisa checkbox: gol kone, khaali = safed (halka border), tick = gehra neela + PATLA safed tick."""
+    n = max(12, int(n))
+    im = tk.PhotoImage(width=n, height=n)
+    fill = BOB_BLUE if on else "#ffffff"
+    edge = BOB_BLUE if on else "#c9cfda"
+    im.put(fill, to=(0, 0, n, n))
+    im.put(edge, to=(0, 0, n, 1)); im.put(edge, to=(0, n - 1, n, n))
+    im.put(edge, to=(0, 0, 1, n)); im.put(edge, to=(n - 1, 0, n, n))
+    r = max(2, n // 6)                          # gol kone: kone ke pixel transparent
+    for y in range(r):
+        for x in range(r):
+            if (r - x - 0.5) ** 2 + (r - y - 0.5) ** 2 > r * r:
+                for xx, yy in ((x, y), (n - 1 - x, y), (x, n - 1 - y), (n - 1 - x, n - 1 - y)):
+                    try:
+                        im.transparency_set(xx, yy, True)
+                    except Exception:
+                        pass
+    if on:
+        t = max(1, round(n / 14))               # patli lakeer
+        pts = [(0.28, 0.52), (0.43, 0.66), (0.73, 0.36)]
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            steps = n * 3
+            for k in range(steps + 1):
+                fx = (ax + (bx - ax) * k / steps) * n
+                fy = (ay + (by - ay) * k / steps) * n
+                x0, y0 = int(fx - t / 2), int(fy - t / 2)
+                im.put("#ffffff", to=(max(0, x0), max(0, y0), min(n, x0 + t), min(n, y0 + t)))
+    return im
+
+
 class LVTable(tk.Frame):
     """Bob jaisa Logs table: bade saaf font, har cell ke beech lines, poori row ka rang (green = monetized)."""
     BG = "#2b2f3b"; LINE = "#454b5a"; HEAD_BG = "#2b2f3b"; FG = "#ffffff"     # lakeeren saaf (Bob jaisa grid)
@@ -16197,10 +16231,11 @@ class LVTable(tk.Frame):
                 # checkbox (Bob jaisa safaid dabba)
                 cx, cy = x + self.widths[0] / 2, y0 + rh / 2
                 on = key in self.checked
-                b.create_rectangle(cx - 10, cy - 10, cx + 10, cy + 10, fill="#1a56c4" if on else "#ffffff",
-                                   outline="#1a56c4" if on else "#c9cfda", width=1)
-                if on:
-                    b.create_text(cx, cy, text="✔", fill="white", font=("Segoe UI", 11, "bold"))
+                b.create_rectangle(cx - 9, cy - 9, cx + 9, cy + 9, fill=BOB_BLUE if on else "#ffffff",
+                                   outline=BOB_BLUE if on else "#c9cfda", width=1)
+                if on:      # Bob jaisa patla safed tick
+                    b.create_line(cx - 4.5, cy + 0.5, cx - 1.5, cy + 3.5, cx + 4.5, cy - 3, fill="white", width=1.6,
+                                  capstyle="round", joinstyle="round")
             x += self.widths[0]
             for ci, v in enumerate(vals):
                 w = self.widths[ci + 1]
@@ -16548,38 +16583,9 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         return img
 
     def _make_check_icons(self):
-        """Checkbox ke liye asli image (font glyph ka masla khatam)."""
-        size = 18
-        # Bob jaisa (Danish 17-Dec): khaali = bilkul safed, tick = gehra neela bhara hua + safed tick
-        def blank(border, fill="#ffffff"):
-            g = [[fill] * size for _ in range(size)]
-            for i in range(size):
-                g[0][i] = g[size - 1][i] = border
-                g[i][0] = g[i][size - 1] = border
-            return g
-        def to_img(g):
-            im = tk.PhotoImage(width=size, height=size)
-            try:
-                im.put(" ".join("{" + " ".join(r) + "}" for r in g))
-            except Exception:
-                pass
-            return im
-        empty = to_img(blank("#c9cfda"))
-        g = blank("#1a56c4", "#1a56c4")
-        green = "#ffffff"
-        pts = []
-        for k in range(4):
-            pts += [(4 + k, 8 + k), (4 + k, 9 + k)]
-        for k in range(7):
-            pts += [(7 + k, 11 - k), (7 + k, 12 - k)]
-        for (x, y) in pts:
-            if 0 <= x < size and 0 <= y < size:
-                g[y][x] = green
-        checked = to_img(g)
-        f = max(1, int(round(ui_px(self) * 0.75)))
-        if f > 1:
-            checked, empty = checked.zoom(f, f), empty.zoom(f, f)
-        return checked, empty
+        """Checkbox ke liye asli image — Bob jaisa: gehra neela + patla safed tick (Danish 17-Dec)."""
+        n = int(round(17 * max(1.0, ui_px(self) * 0.75)))
+        return bob_check_img(n, True), bob_check_img(n, False)
 
     # ---------- Top tabs ----------
     def _build_topbar(self):
@@ -18199,6 +18205,10 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         bot_ = ttk.Frame(w); bot_.pack(fill="x", side="bottom", padx=8, pady=8, before=info)
         ttk.Button(bot_, text=T("Add selected ↓", "Chuna hua add ↓"), command=add).pack(side="left")
         ttk.Button(bot_, text=T("Remove selected", "Chuna hua hatao"), command=remove).pack(side="left", padx=6)
+
+        def clear_all():
+            sel.clear(); redraw()
+        ttk.Button(bot_, text=T("Clear all", "Sab hatao"), command=clear_all).pack(side="left")
         ttk.Button(bot_, text="Save", style="Accent.TButton", command=save).pack(side="right")
         search(); redraw()
 
@@ -19486,25 +19496,11 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self.after(20000, self._ldp_sched_tick)
 
     def _ldp_ck_imgs(self):
-        """Checkbox ki tasveerein: khali dabba (safed border) aur bhara (neela + mota safed tick)."""
+        """Checkbox ki tasveerein — Bob jaisi (gehra neela, patla safed tick)."""
         if getattr(self, "_ldp_ck_on", None):
             return
-        n = max(18, int(18 * ui_zoom()))
-        off = tk.PhotoImage(width=n, height=n); on = tk.PhotoImage(width=n, height=n)
-        bgc, edge, blue = "#ffffff", "#c9cfda", "#1a56c4"        # khaali safed, bhara gehra neela (Bob jaisa)
-        off.put(bgc, to=(0, 0, n, n)); on.put(blue, to=(0, 0, n, n))
-        for im, ec in ((off, edge), (on, blue)):
-            im.put(ec, to=(0, 0, n, 2)); im.put(ec, to=(0, n - 2, n, n)); im.put(ec, to=(0, 0, 2, n)); im.put(ec, to=(n - 2, 0, n, n))
-        t = max(2, n // 7)
-        pts = []
-        for i in range(n // 3):                    # tick ka chhota hissa
-            pts.append((int(n * 0.22) + i, int(n * 0.50) + i))
-        x0, y0 = pts[-1]
-        for i in range(int(n * 0.45)):             # tick ka lamba hissa
-            pts.append((x0 + i, y0 - i))
-        for x, y in pts:
-            on.put("#ffffff", to=(max(0, x), max(0, y - t // 2), min(n, x + t), min(n, y + t)))
-        self._ldp_ck_off, self._ldp_ck_on = off, on
+        n = max(17, int(17 * ui_zoom()))
+        self._ldp_ck_off, self._ldp_ck_on = bob_check_img(n, False), bob_check_img(n, True)
 
     def _ldp_tab(self, key):
         B = self._B
