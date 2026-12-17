@@ -1035,20 +1035,14 @@ def _tile_rect(slot, n):
     try:
         if load_settings().get("fbb_mobile_strip", True):
             # mobile jaisa: patla aur chhota (poori screen ki lambai nahi) — Danish
-            # Danish 18-Dec: jitne zyada browsers, utne chhote — sab ek taraf (screen ka ~65%), baqi jagah khali
-            rows = 1 if n <= 4 else (2 if n <= 8 else 3)
-            per_row = max(1, math.ceil(n / rows))
-            bw = max(340, min(440, int(W * 0.65 / per_row)))
-            if bw * per_row > W:
-                per_row = max(1, W // bw)
-                rows = max(1, math.ceil(n / per_row))
-            bh = max(360, min(int(H * 0.8), 760, int(H / rows)))
-            i = slot % (per_row * rows)
-            c, r = i % per_row, i // per_row
-            # Danish 18-Dec: koi browser screen se bahar na jaye — jagah kam ho to thora upar-neeche chadh jayein
-            step_y = bh if rows * bh <= H or rows == 1 else max(40, (H - bh) // (rows - 1))
-            step_x = bw if per_row * bw <= W or per_row == 1 else max(40, (W - bw) // (per_row - 1))
-            return X + c * step_x, Y + r * step_y, bw, bh
+            # Danish 18-Dec: hamesha 12 browsers ke hisaab se chhote khane (ek screen par 8-12 aaram se),
+            # browsers kam hon tab bhi yahi chhota size. Bara dekhna ho to user khud window bari kar le.
+            cols = 6 if W >= 1700 else 4
+            rows = math.ceil(12 / cols)
+            bw, bh = W // cols, H // rows
+            i = slot % (cols * rows)
+            c, r = i % cols, i // cols
+            return X + c * bw, Y + r * bh, bw, bh
     except Exception:
         pass
     if n == 1:
@@ -1355,6 +1349,8 @@ def fb_browser_launch(pw, account, cfg, headless=False, log=print):
     try:
         # chhote (patle) browser mein poora Facebook nazar aaye — zoom-out (Danish)
         zf = float(cfg.get("fbb_zoom2", 0.8) or 1)      # 0.67 bohot chhota tha -> 0.8
+        if cfg.get("fbb_mobile_strip", True) and cfg.get("fbb_auto_tile", True) and not cfg.get("fbb_fit_full", True):
+            zf = max(0.45, min(zf, (ww - 16) / 500.0))   # chhoti window mein bhi FB ko ~500px mile (layout na toote)
         if cfg.get("fbb_fit_full", True):
             # Danish: browser chhota ho ya bara, Facebook ka POORA desktop layout (baayein menu +
             # daayein contacts) nazar aaye — LDPlayer ki tarah sirf chhota/bara ho, kuch chhupe nahi.
