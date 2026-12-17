@@ -3058,6 +3058,16 @@ def lv_short_err(err):
 
 PAGE_ISSUE_LABELS = ("Recommendation suspended", "Verify page required", "Restricted", "Copyright issue")
 _LV_BAD_MON = ("", "-", "No", "Unknown", "Not eligible", "CM criteria", "[Setup]")
+
+
+def is_monetized(v):
+    """Danish 17-Dec: hari patti sirf jab page sach mein monetized ho — 'Stars' / 'CM' / 'Stars, CM'.
+    'Stars setup', 'CM criteria', '[Setup]', khaali = monetized NAHI."""
+    t = str(v or "").strip().lower()
+    if not t or any(w in t for w in ("setup", "set up", "criteria", "[", "not ", "no", "unknown", "-")):
+        return False
+    import re as _re
+    return bool(_re.search(r"\b(stars?|cm|content monetization|in-stream|subscriptions)\b", t))
 _LV_GOOD_PST = ("Good", "OK")
 
 
@@ -14557,9 +14567,9 @@ class ProUIMixin:
                 bad_st = pst and pst not in ("Good", "Unknown", "OK")
                 tag = "ok"
                 # Bob jaisa: 'Upload error' peeli patti; monetized page hari patti (fail ho tab bhi) — Danish 17-Dec
-                if lv_short_err(e.get("err", "")) == "Upload error":
-                    tag = "issue"
-                elif ps.get("monetization") and ps.get("monetization") not in ("No", "Unknown", "Not eligible", "-"):
+                if lv_short_err(e.get("err", "")) == "Upload error" or pst in PAGE_ISSUE_LABELS:
+                    tag = "issue"            # peeli: upload error / Recommendation suspended waghaira
+                elif is_monetized(ps.get("monetization")):
                     tag = "mon"
                 elif not e.get("ok"):
                     tag = "fail"
@@ -14692,8 +14702,7 @@ class ProUIMixin:
         info_d = lambda: load_settings().get("page_info", {}) or {}
 
         def is_mon(st):
-            m = str(st.get("monetization") or "").strip()
-            return bool(m) and m not in ("No", "Unknown", "Not eligible", "-")
+            return is_monetized(st.get("monetization"))
 
         def is_issue(st):
             x = str(st.get("status") or "").strip()
