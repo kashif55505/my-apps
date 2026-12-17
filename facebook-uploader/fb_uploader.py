@@ -4820,7 +4820,7 @@ class LD:
         True = saaf ho gaya (ya thi hi nahi)."""
         DISC = ("discard", "discard reel", "discard post", "discard video", "discard draft", "discard upload",
                 "delete", "delete post", "delete draft", "delete reel", "remove", "remove post", "cancel upload",
-                "yes, discard", "ok")
+                "yes, discard", "discard changes", "cancel post", "delete upload", "ok")
         CLOSE = ("dismiss", "close", "remove", "discard", "cancel", "more", "more options", "options", "menu")
         try:
             for _banner in range(8):                 # Danish 17-Dec: kai atki uploads — sab ek ke baad ek, tez
@@ -4836,16 +4836,17 @@ class LD:
                 row = [(xx, y, (d.strip() or t.strip()).lower()) for t, d, xx, y, _e in nl
                        if abs(y - pos[1]) < 90 and (d.strip() or t.strip()).lower() in CLOSE]
                 tx, ty = (row[0][0], row[0][1]) if row else pos
-                LD.tap(index, tx, ty); time.sleep(0.8)
-                cleared = False
-                for _round in range(4):
+                W_, H_ = LD.screen_size(index)
+                # Danish 17-Dec: patti tap ka jawab der se aata hai — 1 dafa dekh kar haar nahi; alag jagah bhi tap
+                alt = [(int(W_ * 0.94), pos[1]), (int(W_ * 0.08), pos[1]), pos]
+                LD.tap(index, tx, ty); time.sleep(1)
+                cleared, shown = False, False
+                for _round in range(9):
                     x = LD.ui_xml(index)
                     if LD.fb_discard_dialog(index, x, log):     # seedha 'Discard reel?' -> DISCARD
+                        time.sleep(0.5)
                         x = LD.ui_xml(index)
-                        if not LD.fb_upload_err(x):
-                            cleared = True
-                            break
-                    if not LD.fb_upload_err(x) and _round > 0:
+                    if not LD.fb_upload_err(x):
                         cleared = True
                         break
                     nl = LD._node_list(x)
@@ -4853,17 +4854,22 @@ class LD:
                            if not (t.strip() or d.strip()).endswith("?")
                            and (t.strip() or d.strip()).lower() in DISC]
                     hit.sort(key=lambda h: -h[1])        # dialog ka button neeche hota hai, title upar
-                    if not hit:
-                        more = [(xx, y) for t, d, xx, y, _e in nl
-                                if d.strip().lower() in ("more", "more options", "options")]
-                        if more and _round == 0:
-                            LD.tap(index, more[0][0], more[0][1]); time.sleep(0.8)
-                            continue
-                        if _round == 0 and (tx, ty) != pos:
-                            LD.tap(index, pos[0], pos[1]); time.sleep(0.8)   # X se kuch na khula -> patti tap
-                            continue
-                        break
-                    LD.tap(index, hit[0][0], hit[0][1]); time.sleep(0.8)
+                    if hit:
+                        LD.tap(index, hit[0][0], hit[0][1]); time.sleep(1)
+                        continue
+                    more = [(xx, y) for t, d, xx, y, _e in nl
+                            if d.strip().lower() in ("more", "more options", "options")]
+                    if more and not shown:
+                        shown = True
+                        LD.tap(index, more[0][0], more[0][1]); time.sleep(1)
+                        continue
+                    if _round in (1, 3, 5) and alt:
+                        if _round == 1:
+                            LD.save_dump(index, "upload_error_after_tap")
+                        ax_, ay_ = alt.pop(0)
+                        LD.tap(index, ax_, ay_); time.sleep(1)
+                        continue
+                    time.sleep(0.7)
                 if not cleared and LD.fb_upload_err(LD.ui_xml(index)):
                     LD.save_dump(index, "upload_error_discard")
                     LD.back(index); time.sleep(1)
@@ -4985,7 +4991,24 @@ class LD:
             LD.fb_clear_dialogs(index, log)
 
             def _gallery_open(secs=15):
-                return wait_for(lambda x_: "Select multiple" in x_ or "Select album" in x_, secs)
+                # Danish 17-Dec: gallery ke aur nishan + 'Allow' (photos access) foran dabao
+                end_ = time.time() + secs
+                while time.time() < end_ and not stop():
+                    x_ = LD.ui_xml(index)
+                    if ("Select multiple" in x_ or "Select album" in x_ or "Camera roll settings" in x_
+                            or "Create reel with Video" in x_):
+                        return x_
+                    if LD.fb_discard_dialog(index, x_, log):
+                        continue
+                    al_ = [(xx, y) for t, d, xx, y, _e in nodes(x_)
+                           if (t.strip() or d.strip()).lower() in ("allow", "allow all", "while using the app",
+                                                                   "only this time", "continue", "ok", "got it", "not now")]
+                    if al_:
+                        LD.tap(index, al_[0][0], al_[0][1]); time.sleep(1)
+                        continue
+                    time.sleep(1)
+                LD.save_dump(index, "create_reel_no_gallery")
+                return ""
 
             def _via_home():
                 # Danish 17-Dec: 'Create reel' story-tray ke bilkul kinare (x 0-15) chhupa hota hai -> tray ko daayen khiskao
