@@ -1246,7 +1246,6 @@ class App(ctk.CTk):
         tools.pack(fill="x", padx=18, pady=(14, 6))
         btn(tools, "📄  Import Links", self.import_files, color=GREEN, hover=GREEN_H, width=140).pack(side="left")
         btn(tools, "✎  Edit", self.edit_src, width=90).pack(side="left", padx=6)
-        btn(tools, "📂  Open Folder", self.open_folder, color=SEC, hover=SEC_H, width=140).pack(side="left", padx=6)
         self.b_ttl = btn(tools, "🔐  TikTok Login ✓" if self.store.settings.get("tiktok_logged_in") else "🔐  TikTok Login",
                          self.tt_login, color=SEC, hover=SEC_H, width=150)
         self.b_ttl.pack(side="left", padx=(6, 0))
