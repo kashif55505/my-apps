@@ -4086,14 +4086,17 @@ class LD:
 
     @staticmethod
     def fb_install(index, log=print):
-        """Danish 17-Dec: LD mein Facebook nahi -> PC par rakhi APK se install."""
-        d = os.path.join(DATA_DIR, "fb_apk")
-        try:
-            fs = sorted(os.path.join(d, f) for f in os.listdir(d) if f.endswith(".apk"))
-        except Exception:
-            fs = []
+        """Danish 17-Dec: LD mein Facebook nahi -> Devices 'App' wali APK (ya PC par rakhi copy) se install."""
+        fs = []
+        for d in (os.path.join(DATA_DIR, "fb_apk_user"), os.path.join(DATA_DIR, "fb_apk")):
+            try:
+                fs = sorted(os.path.join(d, f) for f in os.listdir(d) if f.lower().endswith(".apk"))
+            except Exception:
+                fs = []
+            if fs:
+                break
         if not fs:
-            log("  Facebook not installed and no saved APK yet (run once on an LD that has Facebook)")
+            log("  Facebook not installed and no APK — add it in Devices > 📦 App")
             return False
         log("  Facebook not installed — installing…")
         cmd = ("install-multiple -r " if len(fs) > 1 else "install -r ") + " ".join(f'"{f}"' for f in fs)
@@ -4670,6 +4673,26 @@ class LD:
         return ""
 
     @staticmethod
+    def fb_clear_dialogs(index, log=print):
+        """Beech mein khula dialog (jaise 'Discard reel?') band karo — warna agla kadam nazar nahi aata."""
+        try:
+            for _ in range(3):
+                x = LD.ui_xml(index)
+                lx = x.lower()
+                if "discard reel?" in lx or "discard post?" in lx or "discard video?" in lx:
+                    n = [(xx, y) for t, d, xx, y, _e in LD._node_list(x) if t.strip().lower() == "discard"]
+                    if n:
+                        LD.tap(index, n[-1][0], n[-1][1]); time.sleep(2)
+                        log("  'Discard reel?' -> DISCARD")
+                        continue
+                if LD.fb_upload_err(x):
+                    LD.fb_discard_upload_error(index, log)
+                    continue
+                break
+        except Exception:
+            pass
+
+    @staticmethod
     def fb_story_toggle_on(index, xml, log=print):
         """Reel Settings par 'Share to story' jaisa switch band ho to on karo. True = tap kiya."""
         import re as _re
@@ -4853,33 +4876,98 @@ class LD:
             LD.push_reel_video(index, local_file)
             # Home -> 'Reels' sub-tab (Stories | Reels) -> 'Create reel'
             act("Check reel button")
-            x = LD.ui_xml(index)
-            direct = [(xx, y) for t, d, xx, y, _e in nodes(x) if (t.strip() == "Create reel" or d.strip() == "Create reel") and y < H * 0.6]
-            mind = [y for t, d, _x, y, _e in nodes(x) if "What's on your mind" in t or "What's on your mind" in d]
-            y_min = mind[0] if mind else 0
-            def _is_reels(t, d):
-                t, d = t.strip().lower(), d.strip().lower()
-                return t == "reels" or d == "reels" or d.startswith("reels,") or d.startswith("reels tab")
-            tab = [(xx, y) for t, d, xx, y, _e in nodes(x) if _is_reels(t, d) and max(y_min, H * 0.12) < y < H * 0.6]
-            if direct:
-                tab = []
-            elif not tab:
-                LD.swipe(index, W // 2, int(H * 0.35), W // 2, int(H * 0.8), 300); time.sleep(3)
+            LD.fb_clear_dialogs(index, log)
+
+            def _gallery_open(secs=15):
+                return wait_for(lambda x_: "Select multiple" in x_ or "Select album" in x_, secs)
+
+            def _via_home():
                 x = LD.ui_xml(index)
-                tab = [(xx, y) for t, d, xx, y, _e in nodes(x) if _is_reels(t, d) and H * 0.12 < y < H * 0.6]
-            if not tab and not direct:
+                direct = [(xx, y) for t, d, xx, y, _e in nodes(x) if (t.strip() == "Create reel" or d.strip() == "Create reel") and y < H * 0.6]
+                mind = [y for t, d, _x, y, _e in nodes(x) if "What's on your mind" in t or "What's on your mind" in d]
+                y_min = mind[0] if mind else 0
+                def _is_reels(t, d):
+                    t, d = t.strip().lower(), d.strip().lower()
+                    return t == "reels" or d == "reels" or d.startswith("reels,") or d.startswith("reels tab")
+                tab = [(xx, y) for t, d, xx, y, _e in nodes(x) if _is_reels(t, d) and max(y_min, H * 0.12) < y < H * 0.6]
+                if direct:
+                    tab = []
+                elif not tab:
+                    LD.swipe(index, W // 2, int(H * 0.35), W // 2, int(H * 0.8), 300); time.sleep(3)
+                    x = LD.ui_xml(index)
+                    direct = [(xx, y) for t, d, xx, y, _e in nodes(x) if (t.strip() == "Create reel" or d.strip() == "Create reel") and y < H * 0.6]
+                    tab = [] if direct else [(xx, y) for t, d, xx, y, _e in nodes(x) if _is_reels(t, d) and H * 0.12 < y < H * 0.6]
+                if not tab and not direct:
+                    return False
+                if tab:
+                    LD.tap(index, tab[0][0], tab[0][1]); time.sleep(3)
+                x = wait_for(lambda x_: "Create reel" in x_, 10)
+                cr = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() == "Create reel" or d.strip() == "Create reel"]
+                if not cr:
+                    return False
+                LD.tap(index, cr[0][0], cr[0][1]); time.sleep(3)
+                return bool(_gallery_open())
+
+            def _via_plus():
+                # Danish 17-Dec: Home par na mile to upar wala '+' (Create) -> 'Reel'
+                x = LD.ui_xml(index)
+                pl = [(xx, y) for t, d, xx, y, _e in nodes(x) if d.strip().lower().startswith("create,") or d.strip() == "Create"]
+                if not pl:
+                    return False
+                LD.tap(index, pl[0][0], pl[0][1]); time.sleep(3)
+                x = LD.ui_xml(index)
+                r_ = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip().lower() == "reel" or d.strip().lower() in ("reel", "create reel")]
+                if not r_:
+                    LD.back(index); time.sleep(1)
+                    return False
+                LD.tap(index, r_[0][0], r_[0][1]); time.sleep(3)
+                return bool(_gallery_open())
+
+            def _via_profile():
+                # page ke andar 'Reels' tab -> 'Create reel'
+                LD.open_url(index, "fb://profile"); time.sleep(7)
+                x = LD.ui_xml(index)
+                for _s in range(3):
+                    rt = [(xx, y) for t, d, xx, y, _e in nodes(x) if d.strip().lower().startswith("reels, ") or t.strip() == "Reels"]
+                    if rt:
+                        break
+                    LD.swipe(index, W // 2, int(H * 0.7), W // 2, int(H * 0.35), 300); time.sleep(2)
+                    x = LD.ui_xml(index)
+                if not rt:
+                    return False
+                LD.tap(index, rt[0][0], rt[0][1]); time.sleep(4)
+                x = LD.ui_xml(index)
+                cr = [(xx, y) for t, d, xx, y, _e in nodes(x)
+                      if t.strip() in ("Create reel", "Create", "Create a reel") or d.strip() in ("Create reel", "Create a reel")]
+                if not cr:
+                    LD.swipe(index, W // 2, int(H * 0.7), W // 2, int(H * 0.4), 300); time.sleep(2)
+                    x = LD.ui_xml(index)
+                    cr = [(xx, y) for t, d, xx, y, _e in nodes(x)
+                          if t.strip() in ("Create reel", "Create", "Create a reel") or d.strip() in ("Create reel", "Create a reel")]
+                if not cr:
+                    return False
+                LD.tap(index, cr[0][0], cr[0][1]); time.sleep(3)
+                return bool(_gallery_open())
+
+            opened = False
+            for _how, _fn in (("home", _via_home), ("+ button", _via_plus), ("page Reels tab", _via_profile)):
+                if stop():
+                    return False, "stopped"
+                try:
+                    opened = _fn()
+                except Exception as e_:
+                    log(f"  create reel via {_how}: {e_}")
+                    opened = False
+                if opened:
+                    if _how != "home":
+                        log(f"  Create reel opened via {_how}")
+                    break
+                LD.fb_clear_dialogs(index, log)
+                LD.open_facebook(index); LD.fb_wait_home(index, 30)
+            if not opened:
                 LD.save_dump(index, "home_no_reels_tab")
-                return False, "Home 'Reels' tab not found (screen saved in ld_dumps)"
-            if tab:
-                LD.tap(index, tab[0][0], tab[0][1]); time.sleep(3)
-            x = wait_for(lambda x_: "Create reel" in x_, 15)
-            cr = [(xx, y) for t, d, xx, y, _e in nodes(x) if t.strip() == "Create reel" or d.strip() == "Create reel"]
-            if not cr:
-                return False, "'Create reel' tile not found"
-            LD.tap(index, cr[0][0], cr[0][1]); time.sleep(4)
-            x = wait_for(lambda x_: "Select multiple" in x_ or "Gallery" in x_, 20)
-            if not x:
-                return False, "Create reel screen not opened"
+                return False, "'Create reel' not found (home, + button, page Reels tab) — screen saved"
+            x = LD.ui_xml(index)
             act("Selecting folder")
             # album dropdown = node desc "Select album, Gallery" (14-Dec dump)
             g = [(xx, y) for t, d, xx, y, _e in nodes(x) if d.startswith("Select album") or t.strip() in ("Gallery", "Recents")]
@@ -19319,6 +19407,52 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     def _ldp_show_pages(self):
         self._ldp_tab("pm"); self._ldp_pm_refresh()
 
+    def _ldp_pick_apk(self):
+        """Facebook APK (ek ya kai .apk hisse) chuno -> PC par rakho; FB-less LD mein yehi install hogi."""
+        from tkinter import filedialog
+        d = os.path.join(DATA_DIR, "fb_apk_user")
+        cur = []
+        try:
+            cur = [f for f in os.listdir(d) if f.lower().endswith(".apk")]
+        except Exception:
+            pass
+        fs = filedialog.askopenfilenames(parent=self, title=T("Choose Facebook APK file(s)", "Facebook ki APK file(s) chunein"),
+                                         filetypes=[("Android app", "*.apk *.apks *.xapk"), ("All files", "*.*")])
+        if not fs:
+            if cur:
+                messagebox.showinfo("App", T(f"Current Facebook APK: {', '.join(cur)}", f"Abhi rakhi hui Facebook APK: {', '.join(cur)}"),
+                                    parent=self)
+            return
+        fs = list(fs)
+        if any(f.lower().endswith((".xapk", ".apks")) for f in fs):
+            # .xapk/.apks = zip; andar ki .apk files nikaal lo
+            import zipfile
+            out = []
+            tmp = os.path.join(DATA_DIR, "fb_apk_unz"); shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp, exist_ok=True)
+            for f in fs:
+                if f.lower().endswith((".xapk", ".apks")):
+                    try:
+                        with zipfile.ZipFile(f) as z:
+                            for n in z.namelist():
+                                if n.lower().endswith(".apk"):
+                                    z.extract(n, tmp); out.append(os.path.join(tmp, n))
+                    except Exception as e:
+                        messagebox.showerror("App", f"{os.path.basename(f)}: {e}", parent=self); return
+                else:
+                    out.append(f)
+            fs = out
+        try:
+            shutil.rmtree(d, ignore_errors=True); os.makedirs(d, exist_ok=True)
+            for i, f in enumerate(fs):
+                shutil.copy2(f, os.path.join(d, f"{i:02d}_" + os.path.basename(f)))
+        except Exception as e:
+            messagebox.showerror("App", str(e), parent=self); return
+        self.log_q.put(f"[LDPlayer] Facebook APK saved ({len(fs)} file(s)) — LDs without Facebook will install it before posting")
+        messagebox.showinfo("App", T(f"Saved {len(fs)} APK file(s).\nAny LD without Facebook will install it, log in with its saved "
+                                     f"email/password and then post.",
+                                     f"{len(fs)} APK file(s) rakh di.\nJis LD mein Facebook nahi, wahan ye install hogi, "
+                                     f"Devices wale email/password se login hoga, phir posting."), parent=self)
+
     # ----- Devices tab -----
     def _ldp_build_devices(self, f, cfg):
         B = self._B; btn, chk, spin, lab = self._ldp_btn, self._ldp_chk, self._ldp_spin, self._ldp_lab
@@ -19339,6 +19473,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                  width=18, insertbackground="white").pack(side="left", padx=6, ipady=3)
         btn(r1, "⬇ Import from Bob", self._ldp_import, bg=B["green"]).pack(side="left", padx=4)
         btn(r1, "⟳ Load Devices", self._ldp_load_devices).pack(side="left", padx=4)
+        # Danish 17-Dec: 'App' — Facebook ki APK yahan rakho; jis LD mein FB na ho, khud install + login + posting
+        btn(r1, "📦 App", self._ldp_pick_apk, bg=B["blue"]).pack(side="left", padx=4)
         r2 = tk.Frame(topbar, bg=B["panel"]); r2.grid(row=0, column=0, sticky="nw", pady=(4, 0))
         topbar.grid_columnconfigure(1, weight=1)
         self._ldp_v = {}
