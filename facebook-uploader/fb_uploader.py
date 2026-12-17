@@ -4207,6 +4207,18 @@ class LD:
     def ui_xml(index):
         """Current screen ka UI dump (XML text)."""
         LD.adb(index, "shell uiautomator dump /sdcard/ui.xml", timeout=30)
+        # Danish 17-Dec: ldconsole 'cat' ka output Urdu/Spanish harf (Lucía, …) bigaad deta tha -> page naam
+        # match nahi hota tha. base64 sirf ASCII hai, PC par khud UTF-8 mein kholte hain.
+        b64 = LD._run(["adb", "--index", str(index), "--command", "shell base64 /sdcard/ui.xml"], timeout=30) or ""
+        if b64.strip():
+            try:
+                import base64 as _b64, re as _re
+                raw = _b64.b64decode(_re.sub(r"[^A-Za-z0-9+/=]", "", b64))
+                txt = raw.decode("utf-8", errors="replace")
+                if "<hierarchy" in txt or "<node" in txt:
+                    return txt
+            except Exception:
+                pass
         out = LD._run(["adb", "--index", str(index), "--command", "shell cat /sdcard/ui.xml"], timeout=30)
         return out or ""
 
@@ -4223,9 +4235,9 @@ class LD:
             t = attr("text"); d = attr("content-desc"); r = attr("resource-id")
             ok = True
             if text is not None:
-                ok = ok and (text.lower() in t.lower() if contains else t.lower() == text.lower())
+                ok = ok and (_fold(text) in _fold(t) if contains else _fold(t) == _fold(text))
             if desc is not None:
-                ok = ok and (desc.lower() in d.lower())
+                ok = ok and (_fold(desc) in _fold(d))
             if rid is not None:
                 ok = ok and (rid.lower() in r.lower())
             if ok and (text or desc or rid):
@@ -4657,14 +4669,14 @@ class LD:
     @staticmethod
     def fb_on_page(index, page_name, log=print):
         """Pakka check: apni profile kholo (jo bhi abhi active hai) aur dekho upar page ka naam hai ya nahi."""
-        pn = (page_name or "").strip().lower()
+        pn = _fold(page_name)
         if not pn:
             return True
         LD.open_url(index, "fb://profile"); time.sleep(7)
         x = LD.ui_xml(index)
         H = LD.screen_size(index)[1]
         def _m(v):
-            v = (v or "").strip().lower()
+            v = _fold(v)
             return v == pn or (v.startswith(pn) and len(v) <= len(pn) + 30)
         ok = any((_m(t) or _m(d)) and y < H * 0.6 for t, d, _x, y, _e in LD._node_list(x))
         LD.save_dump(index, f"profile_check_{page_name}")
@@ -4767,6 +4779,17 @@ class LD:
                 x = LD.ui_xml(index)
                 a = [(xx, y) for t, d, xx, y, _e in nodes(x)
                      if t.strip() == LD.REEL_ALBUM or d.strip() in (LD.REEL_ALBUM, "Select album, " + LD.REEL_ALBUM)]
+                if not a:
+                    # Danish 17-Dec: album list chhoti hai, DKVIDEO neeche chhupa — list ko scroll karo
+                    al = [(xx, y) for t, d, xx, y, _e in nodes(x) if d.startswith("Select album, ")]
+                    if len(al) >= 2:
+                        for _sc in range(3):
+                            LD.swipe(index, al[0][0], al[-1][1], al[0][0], al[0][1], 400); time.sleep(2)
+                            x = LD.ui_xml(index)
+                            a = [(xx, y) for t, d, xx, y, _e in nodes(x)
+                                 if t.strip() == LD.REEL_ALBUM or d.strip() == "Select album, " + LD.REEL_ALBUM]
+                            if a:
+                                break
                 if a:
                     LD.tap(index, a[0][0], a[0][1]); time.sleep(3); found = True
                 if not found:
@@ -4777,10 +4800,18 @@ class LD:
                     else:
                         LD.save_dump(index, "album_list_no_videos")
                         return False, "Album list without 'Videos' (screen saved)"
-            x = LD.ui_xml(index)
-            vids = [(xx, y, d) for t, d, xx, y, _e in nodes(x) if d.startswith("Create reel with Video, item 1,")]
-            if not vids:
-                vids = [(xx, y, d) for t, d, xx, y, _e in nodes(x) if d.startswith("Create reel with Video")]
+            vids = []
+            for _w in range(6):            # gallery thumbnails der se aate hain — 15s tak dekho (Danish 17-Dec)
+                x = LD.ui_xml(index)
+                vids = [(xx, y, d) for t, d, xx, y, _e in nodes(x) if d.startswith("Create reel with Video, item 1,")]
+                if not vids:
+                    vids = [(xx, y, d) for t, d, xx, y, _e in nodes(x) if d.startswith("Create reel with Video")]
+                if vids or stop():
+                    break
+                if _w == 2:                # media scan dobara
+                    LD.adb(index, "shell content call --method scan_volume --uri content://media --arg external_primary",
+                           timeout=30)
+                time.sleep(3)
             if not vids:
                 LD.save_dump(index, "no_video_in_gallery")
                 return False, "Our video not found in gallery (screen saved)"
@@ -5378,6 +5409,14 @@ def ld_caption_for(page, path):
     if page.get("hashtag"):
         cap = (cap + " " + spin(page["hashtag"])).strip()
     return cap[:2000]
+
+
+def _fold(v):
+    """Naam milane ke liye: accent hatao (Lucía = Lucia), &amp; waghaira theek, lowercase, ek space."""
+    import unicodedata, html as _h
+    v = unicodedata.normalize("NFKD", _h.unescape(v or ""))
+    v = "".join(c for c in v if not unicodedata.combining(c))
+    return " ".join(v.lower().split())
 
 
 _LD_PAUSE_LOG = [print]
