@@ -20296,9 +20296,12 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         ent(1, "uid", "Page ID", p.get("uid", ""))
         ent(2, "reel_dir", "Reels folder", p.get("reel_dir", ""))
         self._ldp_btn(w, "…", lambda: v["reel_dir"].set(filedialog.askdirectory() or v["reel_dir"].get())).grid(row=2, column=2)
-        ent(3, "times", "Times (HH:MM, comma)", ", ".join(s["time"] for s in p.get("slots", [])))
-        ent(4, "post_num", "Posts per time", p.get("post_num", 1), 8)
-        ent(5, "upload_wait", "Wait after upload (s)", p.get("upload_wait", 30), 8)
+        # Danish 17-Dec: Times sirf tab chalti hain jab Auto Post mein 'Enable Schedule Post' on ho
+        ent(3, "times", "Schedule times (only if 'Enable Schedule Post')", ", ".join(s["time"] for s in p.get("slots", [])))
+        ent(4, "post_num", "Reels per run", p.get("post_num", 1), 8)
+        v["upload_wait"] = tk.StringVar(value=str(p.get("upload_wait", 30)))      # purana khaana — ab istemal nahi
+        tk.Button(w, text=T("Clear schedule times", "Schedule times hatao"), command=lambda: v["times"].set(""),
+                  bg=B["panel2"], fg="white", relief="flat").grid(row=5, column=1, sticky="w", padx=10, pady=3)
         ent(6, "caption", "Caption {a|b}", p.get("caption", ""))
         ent(7, "hashtag", "Hashtags", p.get("hashtag", ""))
         bv = {k: tk.BooleanVar(value=bool(p.get(k))) for k in ("caption_file", "delete", "enabled")}
