@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.96"
+VERSION = "1.97"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -2182,7 +2182,7 @@ class Engine:
         self.stop_event.clear()
         self.on_change()
         try:
-            jobs = []
+            jobs, per_page = [], []
             for src in srcs:
                 folder = src["folder"]
                 name = os.path.basename(os.path.normpath(folder))
@@ -2193,10 +2193,16 @@ class Engine:
                 with ThreadPoolExecutor(max_workers=12) as ex:   # check bhi ek saath (tez)
                     flags = list(ex.map(lambda f: needs_h264(os.path.join(folder, f)), files))
                 bad = [os.path.join(folder, f) for f, b in zip(files, flags) if b]
+                bad.sort(key=lambda x: os.path.getmtime(x))    # purani pehle (jo pehle upload hongi)
                 self.log(f"🎞 {name}: {len(files)} videos checked — {len(bad)} need converting.")
-                jobs += bad
+                per_page.append(bad)
                 if self.stop_event.is_set():
                     break
+            # Bari bari: har page ki 1st video, phir har page ki 2nd... -> har page jaldi upload ke qabil
+            i = 0
+            while any(i < len(b) for b in per_page):
+                jobs += [b[i] for b in per_page if i < len(b)]
+                i += 1
             if not jobs:
                 self.log("■ Fix videos: nothing to convert — all videos already play in LDPlayer.")
                 return
