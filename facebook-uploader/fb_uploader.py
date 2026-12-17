@@ -1042,10 +1042,13 @@ def _tile_rect(slot, n):
             if bw * per_row > W:
                 per_row = max(1, W // bw)
                 rows = max(1, math.ceil(n / per_row))
-            bh = max(420, min(int(H * 0.8), 760, int(H / rows)))
+            bh = max(360, min(int(H * 0.8), 760, int(H / rows)))
             i = slot % (per_row * rows)
             c, r = i % per_row, i // per_row
-            return X + c * bw, Y + r * bh, bw, bh
+            # Danish 18-Dec: koi browser screen se bahar na jaye — jagah kam ho to thora upar-neeche chadh jayein
+            step_y = bh if rows * bh <= H or rows == 1 else max(40, (H - bh) // (rows - 1))
+            step_x = bw if per_row * bw <= W or per_row == 1 else max(40, (W - bw) // (per_row - 1))
+            return X + c * step_x, Y + r * step_y, bw, bh
     except Exception:
         pass
     if n == 1:
