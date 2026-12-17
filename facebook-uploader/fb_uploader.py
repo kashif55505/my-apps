@@ -8758,6 +8758,10 @@ class Automation:
 
             if self._fb_uid():
                 if "checkpoint" not in url and "two_step" not in url and "two_factor" not in url:
+                    try:      # Danish 18-Dec: login hote hi cookies ka backup — STOP/band hone par login na jaye
+                        save_login_cookies(self.context, acc)
+                    except Exception:
+                        pass
                     return True
                 # login ho chuka (cookie mil gayi) magar koi beech ka page atka.
                 # 2FA / captcha / code wala page ho to BILKUL na chhoro — pehle use poora karo.
@@ -8774,6 +8778,10 @@ class Automation:
                         pass
                     u2 = (self.page.url or "").lower()
                     if self._fb_uid() and "checkpoint" not in u2 and "two_step" not in u2 and "two_factor" not in u2:
+                        try:
+                            save_login_cookies(self.context, acc)
+                        except Exception:
+                            pass
                         return True
                     uid_since = time.time()
 
