@@ -3047,6 +3047,8 @@ def lv_short_err(err):
     if not t or t.lower().strip(" .-") in ("", "none", "null", "n/a", "not found", "ok", "see log"):
         return ""                                  # Danish 17-Dec: koi asal error nahi -> khaana khaali
     lo = t.lower()
+    if lo.startswith("run time"):
+        return t
     for keys, lab in _LV_ERR_SHORT:
         if any(k in lo for k in keys):
             return lab
@@ -3055,7 +3057,7 @@ def lv_short_err(err):
 
 
 PAGE_ISSUE_LABELS = ("Recommendation suspended", "Verify page required", "Restricted", "Copyright issue")
-_LV_BAD_MON = ("", "-", "No", "Unknown", "Not eligible")
+_LV_BAD_MON = ("", "-", "No", "Unknown", "Not eligible", "CM criteria", "[Setup]")
 _LV_GOOD_PST = ("Good", "OK")
 
 
@@ -4714,7 +4716,6 @@ class LD:
                 LD.tap(index, (x1 + x2) // 2, (y1 + y2) // 2); time.sleep(1)
                 log("  share to story: ON")
                 return True
-        LD.save_dump(index, "reel_settings_story")      # switch na mila — screen rakh lo
         return False
 
     UPLOAD_ERR_KEYS = ("upload error", "couldn't upload", "couldn\u2019t upload", "upload failed",
@@ -4800,14 +4801,15 @@ class LD:
             v = _fold(v)
             return v == pn or (v.startswith(pn) and len(v) <= len(pn) + 30)
         ok = any((_m(t) or _m(d)) and y < H * 0.6 for t, d, _x, y, _e in LD._node_list(x))
-        LD.save_dump(index, f"profile_check_{page_name}")
+        if not ok:
+            LD.save_dump(index, f"profile_check_{page_name}")
         LD.back(index); time.sleep(2)
         log(f"  active profile is page '{page_name}': {'YES' if ok else 'NO'}")
         return ok
 
     @staticmethod
     def fb_post_reel_bob(index, local_file, caption, log=print, page_name="", page_url=None, set_act=None, stop=None,
-                         title=None):
+                         title=None, first=True):
         """Bob ke EXACT kadam (14-Dec dobara dekh kar): FB home -> page pakka -> video DKVIDEO album ->
         Home 'Reels' tab -> 'Create reel' -> album DKVIDEO -> video -> neela teer 'Next' -> Reel Settings
         (Share now neela hona chahiye) -> Title + Description -> Share now -> 'Your reel is published/uploaded'.
@@ -4829,51 +4831,59 @@ class LD:
             return LD._node_list(x_)
 
         try:
-            act("Open Facebook")
-            LD.adb(index, f"shell am force-stop {LD.FB_PKG}")     # purani adhoori screen (story editor waghaira) saaf
-            time.sleep(2)
-            if LD.fb_installed(index):
-                LD.fb_cache_apk(index, log)
-            else:
-                act("Installing Facebook")
-                if not LD.fb_install(index, log):
-                    return False, "Facebook not installed on this LD (install failed)"
-            if not LD.fb_ensure_open(index, log):
-                LD.save_dump(index, "fb_not_open")
-                return False, "Facebook app did not open (3 tries) — screen saved"
-            act("Facebook home")
-            if not LD.fb_wait_home(index, 70):
-                # logout ho to Devices ki email/password se dobara login (checkpoint par ruk jata hai)
-                if ld_fb_logged_out(index)[0]:
-                    act("Login")
-                    if ld_fb_login(index, log) and LD.fb_wait_home(index, 60):
-                        log("  logged in again")
-                    else:
-                        LD.save_dump(index, "post_login_failed")
-                        return False, "Logged out — login again failed (checkpoint / wrong password?)"
+            if not first:
+                # Danish 17-Dec (Bob jaisa): usi page ki agli video — FB band/page check dobara nahi, seedha Home
+                act("Loading files")
+                LD.push_reel_video(index, local_file)
+                LD.open_facebook(index)
+                if not LD.fb_wait_home(index, 25):
+                    first = True            # home na mila -> poora tareeqa
+            if first:
+                act("Open Facebook")
+                LD.adb(index, f"shell am force-stop {LD.FB_PKG}")     # purani adhoori screen (story editor waghaira) saaf
+                time.sleep(2)
+                if LD.fb_installed(index):
+                    LD.fb_cache_apk(index, log)
                 else:
-                    return False, "Facebook home not loaded (logged out / checkpoint?)"
-            # Danish 17-Dec: FB khulte hi purani 'Upload error' patti -> Discard, phir post jaari
-            time.sleep(3)
-            if LD.fb_upload_err(LD.ui_xml(index)):
-                act("Upload error — discard")
-                LD.fb_discard_upload_error(index, log)
-            if page_name:
-                act("Check profile")
-                if not LD.fb_on_page(index, page_name, log):
-                    act(f"Switching to {page_name}")
-                    LD.fb_switch_page(index, page_name, page_url, log=log)
-                    if not LD.fb_on_page(index, page_name, log):
-                        return False, f"Could not switch to page {page_name} (stopped, nothing posted)"
-                LD.open_facebook(index); LD.fb_wait_home(index, 40)
+                    act("Installing Facebook")
+                    if not LD.fb_install(index, log):
+                        return False, "Facebook not installed on this LD (install failed)"
+                if not LD.fb_ensure_open(index, log):
+                    LD.save_dump(index, "fb_not_open")
+                    return False, "Facebook app did not open (3 tries) — screen saved"
+                act("Facebook home")
+                if not LD.fb_wait_home(index, 70):
+                    # logout ho to Devices ki email/password se dobara login (checkpoint par ruk jata hai)
+                    if ld_fb_logged_out(index)[0]:
+                        act("Login")
+                        if ld_fb_login(index, log) and LD.fb_wait_home(index, 60):
+                            log("  logged in again")
+                        else:
+                            LD.save_dump(index, "post_login_failed")
+                            return False, "Logged out — login again failed (checkpoint / wrong password?)"
+                    else:
+                        return False, "Facebook home not loaded (logged out / checkpoint?)"
+                # Danish 17-Dec: FB khulte hi purani 'Upload error' patti -> Discard, phir post jaari
                 time.sleep(3)
-                if LD.fb_upload_err(LD.ui_xml(index)):        # page par switch ke baad bhi
+                if LD.fb_upload_err(LD.ui_xml(index)):
                     act("Upload error — discard")
                     LD.fb_discard_upload_error(index, log)
-            if stop():
-                return False, "stopped"
-            act("Loading files")
-            LD.push_reel_video(index, local_file)
+                if page_name:
+                    act("Check profile")
+                    if not LD.fb_on_page(index, page_name, log):
+                        act(f"Switching to {page_name}")
+                        LD.fb_switch_page(index, page_name, page_url, log=log)
+                        if not LD.fb_on_page(index, page_name, log):
+                            return False, f"Could not switch to page {page_name} (stopped, nothing posted)"
+                    LD.open_facebook(index); LD.fb_wait_home(index, 40)
+                    time.sleep(3)
+                    if LD.fb_upload_err(LD.ui_xml(index)):        # page par switch ke baad bhi
+                        act("Upload error — discard")
+                        LD.fb_discard_upload_error(index, log)
+                if stop():
+                    return False, "stopped"
+                act("Loading files")
+                LD.push_reel_video(index, local_file)
             # Home -> 'Reels' sub-tab (Stories | Reels) -> 'Create reel'
             act("Check reel button")
             LD.fb_clear_dialogs(index, log)
@@ -4973,8 +4983,7 @@ class LD:
             g = [(xx, y) for t, d, xx, y, _e in nodes(x) if d.startswith("Select album") or t.strip() in ("Gallery", "Recents")]
             found = False
             if g:
-                LD.tap(index, g[0][0], g[0][1]); time.sleep(3)
-                LD.save_dump(index, "album_list")
+                LD.tap(index, g[0][0], g[0][1]); time.sleep(2)
                 x = LD.ui_xml(index)
                 a = [(xx, y) for t, d, xx, y, _e in nodes(x)
                      if t.strip() == LD.REEL_ALBUM or d.strip() in (LD.REEL_ALBUM, "Select album, " + LD.REEL_ALBUM)]
@@ -5107,12 +5116,14 @@ class LD:
                 iss = LD.fb_screen_issue(LD.ui_xml(index))
                 return False, (f"{iss} — 'Share now' nahi chala" if iss else
                                "'Share now' did not work (button disabled?) — stopped, nothing posted")
-            act("Uploading reel")
+            act("Facebook uploading ...")
             # Bob: upload ke dauran page ki profile kholta hai, phir home — is se FB upload/scan aage badhta hai
-            time.sleep(5)
-            LD.open_url(index, "fb://profile"); time.sleep(15)
-            LD.back(index); time.sleep(3)
+            time.sleep(3)
+            LD.open_url(index, "fb://profile"); time.sleep(8)
+            LD.back(index); time.sleep(2)
+            # Danish 17-Dec: Bob 'published' ka 10 min intezaar nahi karta — upload chalti dikhe to ~2 min baad agla kaam
             seen_up, end = False, time.time() + 600
+            seen_at = None
             last_kick = time.time()
             n_empty = 0
             while time.time() < end and not stop():
@@ -5147,7 +5158,12 @@ class LD:
                 if "uploading reel" in lx or "copyright scan" in lx or "keep facebook open" in lx or "finishing reel" in lx:
                     if "copyright scan" in lx:
                         act("Copyright scan")
+                    elif "finishing" in lx:
+                        act("Finishing upload reel")
                     seen_up = True
+                    seen_at = seen_at or time.time()
+                    if time.time() - seen_at > 120:
+                        return True, "uploading (Facebook finishes it in background)"
                     if time.time() - last_kick > 90:          # atka lage to Bob ki tarah profile -> home
                         LD.open_url(index, "fb://profile"); time.sleep(12); LD.back(index); time.sleep(3)
                         last_kick = time.time()
@@ -5160,15 +5176,12 @@ class LD:
             if not LD.is_running(index):
                 return False, "LDPlayer closed by itself (" + LD.why_closed(index) + ")"
             iss = LD.fb_screen_issue(LD.ui_xml(index))
+            LD.save_dump(index, "upload_not_started")
             return False, (f"{iss} — upload shuru nahi hua" if iss else
                            "Upload did not start — FB ne upload bar nahi dikhaya (screen saved in ld_dumps)")
         except Exception as e:
             return False, f"reel error: {e}"
         finally:
-            try:
-                LD.save_dump(index, "reel_end")
-            except Exception:
-                pass
             try:
                 LD.adb(index, f"shell rm -rf /sdcard/{LD.REEL_ALBUM}", timeout=20)
             except Exception:
@@ -5683,6 +5696,12 @@ class LDRunner:
         if cfg.get("close_all_stop") and self.is_stopped():
             LD._run(["quitall"], timeout=60)
         self.log(T("=== LDPlayer finished ===", "=== LDPlayer khatam ==="))
+        try:      # Bob jaisa aakhri line: Auto Stop + poore Run ka waqt
+            s_ = int(time.time() - (self.started or time.time()))
+            ld_report_add({"ld": "", "account": "", "activity": "Stopped" if self.is_stopped() else "Auto Stop",
+                           "status": "-", "error": f"Run time {s_ // 3600:02d}:{s_ % 3600 // 60:02d}:{s_ % 60:02d}"})
+        except Exception:
+            pass
         try:
             self.app.after(0, self.app._ldp_done)
         except Exception:
@@ -5818,7 +5837,7 @@ class LDRunner:
                 _t0 = time.time()
                 ok, msg = LD.fb_post_reel_bob(idx, f, cap, log=lambda m: self.log(f"{tag} {m}"), page_name=pname,
                                               page_url=purl, set_act=lambda t: self.set_act(idx, f"{t} ({pname})"),
-                                              stop=self.is_stopped)
+                                              stop=self.is_stopped, first=(done == 0 or _att > 0))
                 # Danish 17-Dec: aap ne beech mein khud LDPlayer chhua aur kadam atak gaya -> band nahi, dobara
                 if ok or self.is_stopped() or _att or LD._user_touch < _t0 or "Upload error" in msg:
                     break
@@ -5847,7 +5866,7 @@ class LDRunner:
                             os.remove(t_)
                     except Exception:
                         pass
-                self.stop.wait(max(5, int(page.get("upload_wait", 30))))
+                self.stop.wait(3)          # Bob jaisa: upload ke baad foran agli video
         # Danish 17-Dec: upload ke baad hamesha dashboard: monetize / reach / followers / engage / page status
         if not self.is_stopped() and LD.is_running(idx) and "Could not switch" not in (err or ""):
             try:
@@ -5861,6 +5880,52 @@ class LDRunner:
                        "error": err, "posted": f"{done}|{len(todo)}", "files": len(files) - done})
         LD.adb(idx, f"shell am force-stop {LD.FB_PKG}")
         self.log(f"{tag} {pname}: reel {done}/{len(todo)}")
+
+
+def ld_monet_label(xml):
+    """Danish 17-Dec: Monetize khaana — 'Stars' / 'CM' / 'Stars, CM' / 'CM criteria' / khaali.
+    CM = Content Monetization. Stars ka criteria (abhi eligible nahi) skip; sirf CM ka criteria dikhe."""
+    import re as _re
+    texts = [t.strip() for t in _re.findall(r'(?:text|content-desc)="([^"]+)"', xml or "") if t.strip()]
+    low = [t.lower() for t in texts]
+    blob = " | ".join(low)
+    if "how do you want to earn" in blob and "stars" not in blob and "content monetization" not in blob:
+        return ""
+    ON = ("onboarded", "you're earning", "you are earning", "earning", "active", "turned on", "monetizing",
+          "you can now earn", "approved", "is on")
+    NOT = ("get started", "set up", "setup", "apply", "join waitlist", "not eligible", "learn more", "check eligibility")
+    CRIT = ("criteria", "eligibility", "requirements", "followers needed", "% complete", "of 3", "of 2", "minutes viewed",
+            "progress")
+
+    TOOLS = ("stars", "content monetization", "content monetisation", "subscriptions", "in-stream ads", "ads on reels",
+             "subscribers", "content performance")
+
+    def _state(names):
+        for i, t in enumerate(low):
+            if any(t == n or t.startswith(n) for n in names):
+                seg = []
+                for t2 in low[i + 1:i + 6]:      # agle tool ke naam tak hi dekho
+                    if any(t2 == k or t2.startswith(k) for k in TOOLS):
+                        break
+                    seg.append(t2)
+                near = " | ".join(seg)
+                if any(w in near for w in ON) and not any(w in near for w in ("get started", "set up", "apply")):
+                    return "on"
+                if any(w in near for w in CRIT):
+                    return "crit"
+                return "off"
+        return ""
+
+    st = _state(("stars",))
+    cm = _state(("content monetization", "content monetisation"))
+    out = []
+    if st == "on":
+        out.append("Stars")
+    if cm == "on":
+        out.append("CM")
+    elif cm == "crit":
+        out.append("CM criteria")
+    return ", ".join(out)
 
 
 def ld_read_dashboard(idx, page, log=print):
@@ -5887,13 +5952,13 @@ def ld_read_dashboard(idx, page, log=print):
         if mm:
             res[key] = mm.group(1)
     LD.open_url(idx, "fb://professional_dashboard/monetization"); time.sleep(7)
-    mx = LD.ui_xml(idx).lower()
-    if "how do you want to earn" in mx or "where to start" in mx:
-        res["monet"] = "[Setup]"
-    for nm_, key_ in (("stars", "Star"), ("subscriptions", "Subscriptions"), ("content monetization", "Content Monetization"),
-                      ("in-stream", "In-stream ads")):
-        if nm_ in mx and ("onboarded" in mx or "eligible" in mx or "earning" in mx):
-            res["monet"] = key_
+    mxr = LD.ui_xml(idx)
+    try:      # sirf XML (tez) — baad mein monetize ke alfaaz pakke karne ke liye
+        d_ = os.path.join(DATA_DIR, "ld_dumps"); os.makedirs(d_, exist_ok=True)
+        open(os.path.join(d_, f"{time.strftime('%Y%m%d-%H%M%S')}_LD{idx}_monetize.xml"), "w", encoding="utf-8").write(mxr or "")
+    except Exception:
+        pass
+    res["monet"] = ld_monet_label(mxr)
     iss_ = iss_ or LD.fb_screen_issue(LD.ui_xml(idx))
     res["status"] = iss_ or "Good"
     res["last_update"] = time.strftime("%Y-%m-%d")
@@ -20439,6 +20504,14 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
     def _ldp_done(self):
         q = getattr(self, "_ldp_queue", [])
         self._ldp_play.config(bg=self._B["blue"])
+        # Danish 17-Dec (Bob jaisa): kaam khatam -> Running Devices khaali, upar 'Auto Stop', timer wahin ruka
+        try:
+            if self._ldp_runner:
+                self._ldp_runner.running.clear()
+            self._ldp_run_tbl.set_rows([])
+            self._ldp_pcount.config(text="Auto Stop")
+        except Exception:
+            pass
         self._ldp_report_refresh(); self._ldp_post_refresh(); self._ldp_refresh()
         if q and not (self._ldp_runner and self._ldp_runner.stop.is_set()):
             self._ldp_queue = []
