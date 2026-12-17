@@ -4503,6 +4503,7 @@ class LD:
         ext = os.path.splitext(local)[1].lower() or ".mp4"
         remote = f"{alb}/VID_{time.strftime('%Y%m%d_%H%M%S')}{ext}"
         LD._run(["adb", "--index", str(index), "--command", f'push "{local}" {remote}'], timeout=600)
+        LD.adb(index, f"shell touch {remote}", timeout=15)      # abhi ka waqt -> Gallery mein sab se upar
         LD.adb(index, f"shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{remote}")
         LD.adb(index, "shell content call --method scan_volume --uri content://media --arg external_primary", timeout=30)
         # Danish 17-Dec (Bob jaisa): phone ki Gallery ek dafa kholo -> nayi video foran gallery mein aa jaye
@@ -5028,51 +5029,67 @@ class LD:
                 LD.save_dump(index, "home_no_reels_tab")
                 return False, "'Create reel' not found (home, + button, page Reels tab) — screen saved"
             x = LD.ui_xml(index)
-            act("Selecting folder")
-            # album dropdown = node desc "Select album, Gallery" (14-Dec dump)
-            g = [(xx, y) for t, d, xx, y, _e in nodes(x) if d.startswith("Select album") or t.strip() in ("Gallery", "Recents")]
-            found = False
-            if g:
-                LD.tap(index, g[0][0], g[0][1]); time.sleep(2)
-                x = LD.ui_xml(index)
-                a = [(xx, y) for t, d, xx, y, _e in nodes(x)
-                     if t.strip() == LD.REEL_ALBUM or d.strip() in (LD.REEL_ALBUM, "Select album, " + LD.REEL_ALBUM)]
-                if not a:
-                    # Danish 17-Dec: album list chhoti hai, DKVIDEO neeche chhupa — list ko scroll karo
-                    al = [(xx, y) for t, d, xx, y, _e in nodes(x) if d.startswith("Select album, ")]
-                    if len(al) >= 2:
-                        for _sc in range(3):
-                            LD.swipe(index, al[0][0], al[-1][1], al[0][0], al[0][1], 400); time.sleep(2)
-                            x = LD.ui_xml(index)
-                            a = [(xx, y) for t, d, xx, y, _e in nodes(x)
-                                 if t.strip() == LD.REEL_ALBUM or d.strip() == "Select album, " + LD.REEL_ALBUM]
-                            if a:
-                                break
-                if a:
-                    LD.tap(index, a[0][0], a[0][1]); time.sleep(3); found = True
-                if not found:
-                    # DKVIDEO list mein nahi: 'Videos' album (sab videos, nayi sab se upar) — phir time check
-                    v_ = [(xx, y) for t, d, xx, y, _e in nodes(x) if d.strip() == "Select album, Videos" or t.strip() == "Videos"]
-                    if v_:
-                        LD.tap(index, v_[0][0], v_[0][1]); time.sleep(3)
-                    else:
-                        LD.save_dump(index, "album_list_no_videos")
-                        return False, "Album list without 'Videos' (screen saved)"
-            vids = []
-            for _w in range(6):            # gallery thumbnails der se aate hain — 15s tak dekho (Danish 17-Dec)
-                x = LD.ui_xml(index)
-                vids = [(xx, y, d) for t, d, xx, y, _e in nodes(x) if d.startswith("Create reel with Video, item 1,")]
-                if not vids:
-                    vids = [(xx, y, d) for t, d, xx, y, _e in nodes(x) if d.startswith("Create reel with Video")]
-                if vids or stop():
-                    break
-                if _w == 2:                # media scan dobara
-                    LD.adb(index, "shell content call --method scan_volume --uri content://media --arg external_primary",
-                           timeout=30)
-                time.sleep(1.5)
+            # Danish 17-Dec: TEZ — abhi daali hui video Gallery mein sab se pehle hoti hai (item 1, abhi ka waqt);
+            # wahi ho to album dhoondhe bagair seedha chuno. Na ho to purana DKVIDEO album wala tareeqa.
+            vids, found = [], False
+            try:
+                import re as _re0, datetime as _dt0
+                it1 = [(xx, y, d) for t, d, xx, y, _e in nodes(x) if d.startswith("Create reel with Video, item 1,")]
+                if it1:
+                    m0 = _re0.search(r"taken on (\w{3} \d{2}, \d{4} \d{1,2}:\d{2})", it1[0][2])
+                    now0 = (LD.adb(index, "shell date +%Y-%m-%dT%H:%M", timeout=10) or "").strip()
+                    if m0 and abs((_dt0.datetime.strptime(now0[:16], "%Y-%m-%dT%H:%M") -
+                                   _dt0.datetime.strptime(m0.group(1), "%b %d, %Y %H:%M")).total_seconds()) <= 180:
+                        vids, found = it1, True
+                        log("  newest video in Gallery is ours — selected directly")
+            except Exception:
+                vids = []
             if not vids:
-                LD.save_dump(index, "no_video_in_gallery")
-                return False, "Our video not found in gallery (screen saved)"
+                act("Selecting folder")
+                # album dropdown = node desc "Select album, Gallery" (14-Dec dump)
+                g = [(xx, y) for t, d, xx, y, _e in nodes(x) if d.startswith("Select album") or t.strip() in ("Gallery", "Recents")]
+                found = False
+                if g:
+                    LD.tap(index, g[0][0], g[0][1]); time.sleep(2)
+                    x = LD.ui_xml(index)
+                    a = [(xx, y) for t, d, xx, y, _e in nodes(x)
+                         if t.strip() == LD.REEL_ALBUM or d.strip() in (LD.REEL_ALBUM, "Select album, " + LD.REEL_ALBUM)]
+                    if not a:
+                        # Danish 17-Dec: album list chhoti hai, DKVIDEO neeche chhupa — list ko scroll karo
+                        al = [(xx, y) for t, d, xx, y, _e in nodes(x) if d.startswith("Select album, ")]
+                        if len(al) >= 2:
+                            for _sc in range(3):
+                                LD.swipe(index, al[0][0], al[-1][1], al[0][0], al[0][1], 400); time.sleep(2)
+                                x = LD.ui_xml(index)
+                                a = [(xx, y) for t, d, xx, y, _e in nodes(x)
+                                     if t.strip() == LD.REEL_ALBUM or d.strip() == "Select album, " + LD.REEL_ALBUM]
+                                if a:
+                                    break
+                    if a:
+                        LD.tap(index, a[0][0], a[0][1]); time.sleep(3); found = True
+                    if not found:
+                        # DKVIDEO list mein nahi: 'Videos' album (sab videos, nayi sab se upar) — phir time check
+                        v_ = [(xx, y) for t, d, xx, y, _e in nodes(x) if d.strip() == "Select album, Videos" or t.strip() == "Videos"]
+                        if v_:
+                            LD.tap(index, v_[0][0], v_[0][1]); time.sleep(3)
+                        else:
+                            LD.save_dump(index, "album_list_no_videos")
+                            return False, "Album list without 'Videos' (screen saved)"
+                vids = []
+                for _w in range(6):            # gallery thumbnails der se aate hain — 15s tak dekho (Danish 17-Dec)
+                    x = LD.ui_xml(index)
+                    vids = [(xx, y, d) for t, d, xx, y, _e in nodes(x) if d.startswith("Create reel with Video, item 1,")]
+                    if not vids:
+                        vids = [(xx, y, d) for t, d, xx, y, _e in nodes(x) if d.startswith("Create reel with Video")]
+                    if vids or stop():
+                        break
+                    if _w == 2:                # media scan dobara
+                        LD.adb(index, "shell content call --method scan_volume --uri content://media --arg external_primary",
+                               timeout=30)
+                    time.sleep(1.5)
+                if not vids:
+                    LD.save_dump(index, "no_video_in_gallery")
+                    return False, "Our video not found in gallery (screen saved)"
             log(f"  album {'DKVIDEO' if found else 'Gallery'} -> {vids[0][2][:70]}")
             if not found:
                 # Album na mila: sirf tab chuno jab item 1 abhi abhi (10 min) wali video ho — ghalat video post na ho
@@ -5212,7 +5229,7 @@ class LD:
                         act("Finishing upload reel")
                     seen_up = True
                     seen_at = seen_at or time.time()
-                    if time.time() - seen_at > 120:
+                    if time.time() - seen_at > 60:
                         return True, "uploading (Facebook finishes it in background)"
                     if time.time() - last_kick > 90:          # atka lage to Bob ki tarah profile -> home
                         LD.open_url(index, "fb://profile"); time.sleep(12); LD.back(index); time.sleep(3)
