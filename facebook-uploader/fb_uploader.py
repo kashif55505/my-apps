@@ -6237,10 +6237,13 @@ class LDRunner:
         _c = ld_cfg()
         if _c.get("fbsched_on"):
             import datetime as _dtm
-            tms = [s_["time"] for s_ in page.get("slots", []) if s_.get("time")]
-            if not tms:
-                tms = (["10:00", "15:00", "20:00"][:max(1, want)] if want <= 3
-                       else ["09:00", "12:00", "15:00", "18:00", "21:00"][:want])
+            per = max(1, int(_c.get("fbsched_per", 1) or 1))      # Danish: roz kitni reels (default 1)
+            tms = sorted(s_["time"] for s_ in page.get("slots", []) if s_.get("time"))[:per]
+            if len(tms) < per:
+                base = {1: ["20:00"], 2: ["12:00", "20:00"], 3: ["10:00", "15:00", "20:00"],
+                        4: ["09:00", "13:00", "17:00", "21:00"]}.get(per) or \
+                       [f"{h:02d}:00" for h in range(8, 23, max(1, 15 // per))][:per]
+                tms = (tms + [t_ for t_ in base if t_ not in tms])[:per]
             day0 = _dtm.date.today() + _dtm.timedelta(days=1)
             for dd in range(max(1, int(_c.get("fbsched_days", 10) or 10))):
                 for tm in sorted(tms):
@@ -14956,20 +14959,45 @@ class ProUIMixin:
             else:
                 ks = here                                     # mouse se chuni rows (ya sirf yahi row)
             return [by_key[k] for k in ks if k in by_key]
-        m.add_command(label="✔  Select", command=lambda: sel(True))
-        m.add_command(label="☐  Unselect", command=lambda: sel(False))
-        m.add_command(label="✔✔  " + T("Select all FAIL rows", "Saari FAIL rows select"), command=lambda: sel_fail(True))
-        m.add_command(label="☐☐  " + T("Unselect all", "Sab unselect"), command=lambda: (self._lv_checked.clear(), self._logs_refresh()))
-        m.add_separator()
+
+        def page_url():
+            nm = e.get("page", "")
+            for p_ in ld_pages():
+                if p_.get("name") == nm and p_.get("uid"):
+                    return f"https://www.facebook.com/{p_['uid']}"
+            a_ = self._lv_entry_acc(e)
+            if a_:
+                u_ = next((p.get("url") for p in (a_.get("pages") or []) if p.get("name") == nm and p.get("url")), None)
+                if u_:
+                    return u_
+            import urllib.parse as _up
+            return "https://www.facebook.com/search/pages/?q=" + _up.quote(nm)
 
         def open_br():
-            a = self._lv_entry_acc(e)
-            if not a:
-                messagebox.showwarning("Logs", T("ID not found.", "ID nahi mili.")); return
-            url = next((p.get("url") for p in (a.get("pages") or []) if p.get("name") == e.get("page") and p.get("url")), None)
-            self._open_browser_for(a, url=url)
-        m.add_command(label="🌐  " + T("Open browser (this page's ID)", "Browser kholo (is page ki ID)"), command=open_br)
+            # Danish 17-Dec: ID jodi na ho tab bhi page khul jaye (system browser mein)
+            a = self._lv_entry_acc(e) if e.get("via") != "LDPlayer" else None
+            if a:
+                self._open_browser_for(a, url=page_url()); return
+            import webbrowser
+            webbrowser.open(page_url())
+
+        def open_ld():
+            idx_ = str(e.get("acc", ""))
+            if not idx_.isdigit():
+                for p_ in ld_pages():
+                    if p_.get("name") == e.get("page"):
+                        idx_ = str(p_.get("ld", "")); break
+            if not idx_.isdigit():
+                messagebox.showwarning("Logs", T("LDPlayer index not found.", "LDPlayer number nahi mila.")); return
+            threading.Thread(target=lambda: LD.launch(int(idx_)), daemon=True).start()
+        m.add_command(label="📱  " + T("Open LDPlayer", "LDPlayer kholo"), command=open_ld)
+        m.add_command(label="🌐  " + T("Open in browser (page)", "Browser mein page kholo"), command=open_br)
+        m.add_separator()
+        m.add_command(label="✔  Select", command=lambda: sel(True))
+        m.add_command(label="☐  Unselect", command=lambda: sel(False))
         m.add_command(label="▶  " + T("Run again (post now)", "Run again (dobara post)"), command=lambda: self._lv_run_again(picked()))
+        m.add_command(label="✔✔  " + T("Select all FAIL rows", "Saari FAIL rows select"), command=lambda: sel_fail(True))
+        m.add_command(label="☐☐  " + T("Unselect all", "Sab unselect"), command=lambda: (self._lv_checked.clear(), self._logs_refresh()))
         m.add_separator()
         m.add_command(label="📄  " + T("Page details", "Page details"), command=lambda: self._page_detail(e.get("page", "")))
         try:
@@ -14982,6 +15010,22 @@ class ProUIMixin:
     def _lv_run_again(self, entries):
         """Chuni hui rows dobara: page wali rows par dobara posting; ID wali rows (Active / Check IP / Login ...)
         par dobara Activity — Browser IDs ke liye Active, LDPlayer ke liye us LD par Active (Danish 17-Dec)."""
+        # Danish 17-Dec: LDPlayer page rows -> usi LD par us page ki posting dobara
+        ld_rows = [e for e in entries if e.get("via") == "LDPlayer" and e.get("page")
+                   and str(e.get("activity", "")).strip().lower() not in self._LV_ID_ACTS]
+        if ld_rows:
+            jobs = {}
+            pages = ld_pages()
+            for e in ld_rows:
+                p_ = next((p for p in pages if p.get("name") == e.get("page")), None)
+                if p_ and str(p_.get("ld", "")).isdigit():
+                    jobs.setdefault(int(p_["ld"]), []).append(("post", p_))
+            if jobs and messagebox.askyesno("Run again", T(f"Post again on {sum(len(v) for v in jobs.values())} LDPlayer page(s)?",
+                                                          f"{sum(len(v) for v in jobs.values())} LDPlayer page(s) par dobara post karein?")):
+                self._ldp_start(sorted(jobs.items()))
+            entries = [e for e in entries if e not in ld_rows]
+            if not entries:
+                return
         id_rows = [e for e in entries if str(e.get("activity", "")).strip().lower() in self._LV_ID_ACTS]
         entries = [e for e in entries if e not in id_rows]
         if id_rows:
@@ -20271,6 +20315,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         kw["schedule_on"] = self._ldp_sched.get(); kw["post_when_run"] = self._ldp_pwr.get()
         try:
             kw["fbsched_on"] = bool(self._ldp_fbs.get()); kw["fbsched_days"] = int(self._ldp_fbs_days.get() or 10)
+            kw["fbsched_per"] = int(self._ldp_fbs_per.get() or 1)
         except Exception:
             pass
         kw["active_on2"] = self._ldp_act_on.get()
@@ -20531,8 +20576,11 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         # Danish 17-Dec: Facebook ke andar schedule (PC band ho tab bhi FB khud post kare)
         self._ldp_fbs = tk.BooleanVar(value=cfg.get("fbsched_on", False))
         self._ldp_fbs_days = tk.IntVar(value=int(cfg.get("fbsched_days", 10) or 10))
+        self._ldp_fbs_per = tk.IntVar(value=int(cfg.get("fbsched_per", 1) or 1))
         chk(top, "Schedule in Facebook — days:", self._ldp_fbs).pack(side="left", padx=(12, 2))
         spin(top, self._ldp_fbs_days, 1, 30).pack(side="left")
+        lab(top, "  reels/day:").pack(side="left")
+        spin(top, self._ldp_fbs_per, 1, 5).pack(side="left")
         # 'Post ticked pages now' hata diya (Danish 17-Dec) — upar wala ▶ (Play) hi sab chalata hai
         # Danish 17-Dec: ek click — saare Enabled (posting wale) pages upar
         self._ldp_en_top = False
