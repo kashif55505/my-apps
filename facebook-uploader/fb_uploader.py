@@ -5522,11 +5522,15 @@ class LD:
                 act(f"Schedule {sched_at.strftime('%d %b %H:%M')}")
                 if not LD.fb_set_schedule(index, sched_at, log):
                     return False, "Schedule option not found — nothing posted (screens saved in ld_dumps)"
-                x = LD.ui_xml(index)
-                sh = [(xx, y, en) for t, d, xx, y, en in nodes(x)
-                      if ((t.strip().lower().startswith("schedule") or d.strip().lower().startswith("schedule"))
-                          and not (t + d).lower().startswith("scheduling") and y > H * 0.85)]
-                LD.save_dump(index, "sched_6_reel_settings")
+                sh = []
+                _e = time.time() + 8            # Danish 17-Dec: button screen badalne ke baad aata hai — poll karo
+                while not sh and time.time() < _e and not stop():
+                    x = LD.ui_xml(index)
+                    sh = [(xx, y, en) for t, d, xx, y, en in nodes(x)
+                          if ((t.strip().lower().startswith("schedule") or d.strip().lower().startswith("schedule"))
+                              and not (t + d).lower().startswith("scheduling") and y > H * 0.8)]
+                    if not sh:
+                        time.sleep(1)
                 if not sh:      # 'Share now' kabhi nahi — warna abhi post ho jati
                     LD.save_dump(index, "sched_9_no_schedule_button")
                     return False, "'Schedule' button not shown after setting time — nothing posted (screen saved)"
@@ -6433,8 +6437,7 @@ class LDRunner:
                     page_stats_set(pname, status=_lab)
                     page_issue = _lab
                     break                 # page hi band hai — aur koshish bekaar
-                if "switch" in msg.lower() or self.is_stopped() or "Schedule option not found" in msg \
-                        or "'Schedule' button not shown" in msg:
+                if "switch" in msg.lower() or self.is_stopped():
                     break
                 # Danish 17-Dec: sirf VIDEO ki wajah se fail (00:00 / editor na khula / FB ne reel reject ki) -> Failed folder.
                 # Facebook / LD ke masle (home na khula, Create reel na mila ...) mein video achhi hai — wahin rahe.
