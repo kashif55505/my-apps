@@ -4096,7 +4096,11 @@ class LD:
             idle = (ctypes.windll.kernel32.GetTickCount() - li.dwTime) & 0xFFFFFFFF
             if idle > idle_secs * 1000:
                 return False
-            hwnd = ctypes.windll.user32.GetForegroundWindow()
+            # mouse jis window ke upar hai (sirf saamne wali window nahi) — LDPlayer par ho tabhi rukein
+            pt = wintypes.POINT()
+            ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
+            hwnd = ctypes.windll.user32.WindowFromPoint(pt)
+            hwnd = ctypes.windll.user32.GetAncestor(hwnd, 2) or hwnd          # GA_ROOT
             pid = wintypes.DWORD()
             ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
             h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid.value)
@@ -4130,7 +4134,7 @@ class LD:
                     pass
             time.sleep(1)
         if waited:
-            time.sleep(2)
+            time.sleep(1)
         return waited
 
     @staticmethod
@@ -4650,7 +4654,7 @@ class LD:
                 row = [(xx, y, (d.strip() or t.strip()).lower()) for t, d, xx, y, _e in nl
                        if abs(y - pos[1]) < 90 and (d.strip() or t.strip()).lower() in CLOSE]
                 tx, ty = (row[0][0], row[0][1]) if row else pos
-                LD.tap(index, tx, ty); time.sleep(3)
+                LD.tap(index, tx, ty); time.sleep(1.5)
                 cleared = False
                 for _round in range(4):
                     x = LD.ui_xml(index)
@@ -4666,13 +4670,13 @@ class LD:
                         more = [(xx, y) for t, d, xx, y, _e in nl
                                 if d.strip().lower() in ("more", "more options", "options")]
                         if more and _round == 0:
-                            LD.tap(index, more[0][0], more[0][1]); time.sleep(2)
+                            LD.tap(index, more[0][0], more[0][1]); time.sleep(1.5)
                             continue
                         if _round == 0 and (tx, ty) != pos:
-                            LD.tap(index, pos[0], pos[1]); time.sleep(3)   # X se kuch na khula -> patti tap
+                            LD.tap(index, pos[0], pos[1]); time.sleep(1.5)   # X se kuch na khula -> patti tap
                             continue
                         break
-                    LD.tap(index, hit[0][0], hit[0][1]); time.sleep(2)
+                    LD.tap(index, hit[0][0], hit[0][1]); time.sleep(1.5)
                 if not cleared and LD.fb_upload_err(LD.ui_xml(index)):
                     LD.save_dump(index, "upload_error_discard")
                     LD.back(index); time.sleep(1)
@@ -20168,6 +20172,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         # aur atke thread ka intezaar na karo (warna naya Run / auto-update rukta rahe)
         def _force_clear(r=self._ldp_runner):
             try:
+                if r is not self._ldp_runner:      # beech mein naya Run dab gaya — usko mat chhedo
+                    return
                 if r:
                     r.running.clear()
                 self._ldp_threads = []
