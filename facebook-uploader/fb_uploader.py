@@ -14736,10 +14736,10 @@ class ProUIMixin:
         if er in PAGE_ISSUE_LABELS:
             er = ""
         mon = ps.get("monetization", "")
-        if str(mon).strip() in ("[Setup]", "-", "No", "Unknown", "Not eligible"):
+        if str(mon).strip() in ("[Setup]", "-", "No", "Unknown", "Not eligible") or "[setup]" in str(mon).lower():
             mon = ""                     # monetized nahi -> khaana khaali
         return [e.get("acc", ""), e.get("t", ""), e.get("page", ""), e.get("ipa", ""), e.get("ip", ""), act,
-                "OK" if e.get("ok") else "FAIL", er, e.get("posted", ""), e.get("files", ""),
+                ("" if act in ("Auto Stop", "Stopped") else ("OK" if e.get("ok") else "FAIL")), er, e.get("posted", ""), e.get("files", ""),
                 mon, f("reach"), f("followers"), f("engage"), ps.get("status", "")]
 
     def _lv_entry_acc(self, e):
@@ -14919,7 +14919,7 @@ class ProUIMixin:
                     tag = "issue"            # peeli: upload error / Recommendation suspended waghaira
                 elif is_monetized(ps.get("monetization")):
                     tag = "mon"
-                elif not e.get("ok"):
+                elif not e.get("ok") and (e.get("activity") or "") not in ("Auto Stop", "Stopped"):
                     tag = "fail"
                 cellfg = {14: "#ffb020"} if bad_st and tag != "fail" else ({14: "#ffe0a0"} if bad_st else {})
                 if pst == "Good":
