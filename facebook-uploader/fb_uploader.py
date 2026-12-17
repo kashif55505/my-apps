@@ -1420,7 +1420,19 @@ def fb_browser_launch(pw, account, cfg, headless=False, log=print):
     ip_ok = False
     try:
         _pg = ctx.pages[0] if ctx.pages else ctx.new_page()
-        info = _browser_ip_check(_pg, log=log, who=acc["name"])
+        info = {}
+        for _try in range(3):      # Danish 18-Dec: tunnel abhi uth raha ho to pehli dafa fail — 3 dafa koshish
+            try:
+                info = _browser_ip_check(_pg, log=log, who=acc["name"]) or {}
+            except Exception as e_:
+                info = {}
+                if _try == 2:
+                    raise
+            if info.get("status") == "success":
+                break
+            log(T(f"[{acc['name']}] IP check did not answer — trying again ({_try + 1}/3)...",
+                  f"[{acc['name']}] IP check ka jawab nahi aaya — dobara ({_try + 1}/3)..."))
+            time.sleep(6)
         if info.get("status") == "success":
             ip_ok = True
             update_account(acc["id"], ip_info=info, last_ip=info.get("query"))
