@@ -1243,9 +1243,7 @@ class App(ctk.CTk):
 
         tools = ctk.CTkFrame(self, fg_color="transparent")
         tools.pack(fill="x", padx=18, pady=(14, 6))
-        btn(tools, "+  Add Creator", self.add_src, color=GREEN, hover=GREEN_H, width=140).pack(side="left")
-        btn(tools, "📄  Import Links", self.import_files, color=GREEN, hover=GREEN_H, width=140).pack(side="left",
-                                                                                                    padx=(6, 0))
+        btn(tools, "📄  Import Links", self.import_files, color=GREEN, hover=GREEN_H, width=140).pack(side="left")
         btn(tools, "✎  Edit", self.edit_src, width=90).pack(side="left", padx=6)
         btn(tools, "📂  Open Folder", self.open_folder, color=SEC, hover=SEC_H, width=140).pack(side="left", padx=6)
         self.b_ttl = btn(tools, "🔐  TikTok Login ✓" if self.store.settings.get("tiktok_logged_in") else "🔐  TikTok Login",
@@ -1775,7 +1773,14 @@ class App(ctk.CTk):
 
     def _tree_menu(self, e):
         row = self.tree.identify_row(e.y)
-        if not row:
+        if not row:                                  # khaali jagah: sirf "creator add karo"
+            m0 = tk.Menu(self, tearoff=0, font=(FONT, 11))
+            m0.add_command(label="📄  Import Links", command=self.import_files)
+            m0.add_command(label="+  Add one creator by hand", command=self.add_src)
+            try:
+                m0.tk_popup(e.x_root, e.y_root)
+            finally:
+                m0.grab_release()
             return
         def on_row(cmd):            # right-click: tick wali row par sab tick wale, warna sirf yehi row (tick na badlo)
             def f():
@@ -1808,6 +1813,8 @@ class App(ctk.CTk):
         m.add_command(label="⚡  Fill Selected", command=on_row(self.fill_selected))
         m.add_command(label="✨  Rename with AI", command=on_row(self.rename_ai))
         m.add_command(label="📤  Export links (.txt)", command=on_row(self.export_links))
+        m.add_separator()
+        m.add_command(label="+  Add one creator by hand", command=self.add_src)
         m.add_command(label="🎞  Fix videos for LDPlayer (H.265 → H.264)", command=on_row(self.fix_videos))
         m.add_separator()
         m.add_command(label="🗑  Delete from list", command=on_row(self.del_src))
