@@ -20684,6 +20684,12 @@ downloads and replaces itself, then restarts. No manual download needed.
         L(fr3, T("Language (empty = from proxy):", "Zaban (khali = proxy se):")).pack(side="left")
         self.set_fbb_lang = tk.StringVar(value=s.get("fbb_lang", ""))
         E(fr3, self.set_fbb_lang, 7)
+        # Danish: Facebook kaisa dikhe — mobile jaisa (patla, bara text) ya poora desktop (sab kuch, chhota)
+        L(fr3, T("Facebook view:", "Facebook view:")).pack(side="left", padx=(14, 0))
+        self._fbb_view_opts = (T("Mobile-like", "Mobile jaisa"), T("Full desktop", "Poora desktop"))
+        self.set_fbb_view = tk.StringVar(value=self._fbb_view_opts[1 if s.get("fbb_fit_full", True) else 0])
+        ttk.Combobox(fr3, textvariable=self.set_fbb_view, values=self._fbb_view_opts,
+                     width=14, state="readonly", font=SF).pack(side="left", padx=6)
         ipr = ttk.Frame(box); ipr.pack(fill="x", padx=12, pady=(2, 8))
         self._build_ipf_controls(ipr)
         self._build_show_browser_controls(ipr)
@@ -21164,7 +21170,8 @@ downloads and replaces itself, then restarts. No manual download needed.
                 return d
         save_settings({"fbb_engine": self.set_fbb_engine.get(), "fbb_per_row": _int(self.set_fbb_row.get(), 4),
                        "fbb_w": _int(self.set_fbb_w.get(), 900), "fbb_h": _int(self.set_fbb_h.get(), 800),
-                       "fbb_mute": bool(self.set_fbb_mute.get()), "fbb_auto_tile": bool(self.set_fbb_tile.get()), "fbb_lang": self.set_fbb_lang.get().strip()})
+                       "fbb_mute": bool(self.set_fbb_mute.get()), "fbb_auto_tile": bool(self.set_fbb_tile.get()), "fbb_lang": self.set_fbb_lang.get().strip(),
+                       "fbb_fit_full": self.set_fbb_view.get() != self._fbb_view_opts[0]})
         save_settings({"browser": br, "browser_path": self.set_path.get().strip(),
                        "use_ixbrowser": br == "ixbrowser", "ix_max_per_day": ix_max,
                        "ix_limit_on": bool(self.set_ix_limit_on.get()),
