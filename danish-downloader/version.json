@@ -1,5 +1,5 @@
 {
-  "version": "1.98",
+  "version": "1.99",
   "files": [
     "danish_cloud.py",
     "ed25519_min.py",
@@ -9,14 +9,14 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "Fix videos uses the whole PC: up to 8 on the graphics card + up to 22 on the CPU at the same time.",
+  "notes": "Fix videos on strong PCs: up to 8 on the graphics card + up to 48 on the CPU at once (about 50 videos at a time on a Core i9).",
   "sizes": {
     "danish_cloud.py": 10809,
     "ed25519_min.py": 2429,
     "danish_license.py": 9727,
     "danish.ico": 30094,
     "danish_ai.py": 9281,
-    "danish_core.py": 119113,
+    "danish_core.py": 119123,
     "danish_downloader.py": 125293
   }
 }

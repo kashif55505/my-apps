@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.98"
+VERSION = "1.99"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -237,7 +237,7 @@ def to_h264(path, log=None, enc=None):
     tmp = path + ".h264.mp4"
     enc = enc or best_h264_encoder()
     if enc == "libx264":
-        vopt = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "21", "-threads", "2"]
+        vopt = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "21", "-threads", "1"]
     elif enc == "h264_nvenc":
         vopt = ["-c:v", enc, "-preset", "p1", "-cq", "21", "-b:v", "0"]
     elif enc == "h264_qsv":
@@ -252,7 +252,7 @@ def to_h264(path, log=None, enc=None):
     if (r.returncode != 0 or not os.path.exists(tmp)) and enc != "libx264":
         cmd = [c for c in cmd]                       # graphics card ne mana kiya: CPU se
         i = cmd.index(vopt[0])
-        cmd[i:i + len(vopt)] = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "21", "-threads", "2"]
+        cmd[i:i + len(vopt)] = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "21", "-threads", "1"]
         r = subprocess.run(cmd, capture_output=True, text=True, errors="ignore", timeout=3600,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if r.returncode != 0 or not os.path.exists(tmp) or os.path.getsize(tmp) < 10000:
@@ -2209,7 +2209,7 @@ class Engine:
             enc = best_h264_encoder()
             cores = os.cpu_count() or 2
             gpu_n = 8 if enc != "libx264" else 0          # graphics card (aam card 8 tak) + CPU dono ek saath
-            cpu_n = max(4, min(22, cores + (cores // 2)))  # PC ki poori taqat (20-30 tak ek saath)
+            cpu_n = max(4, min(48, cores * 2))             # taqatwar PC (i9, 24 threads) par 48 tak ek saath
             workers = gpu_n + cpu_n
             gpu_sem = threading.Semaphore(gpu_n) if gpu_n else None
             self.log(f"⚙ Converting {len(jobs)} videos — {workers} at a time"
