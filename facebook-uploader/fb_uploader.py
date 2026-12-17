@@ -6034,6 +6034,29 @@ def bob_import(bob_dir, log=print):
 
 
 # ---------- LD runtime helpers ----------
+def ld_sched_left(page):
+    """Schedule mode: is page ke kitne din baaqi (kal se N din tak). LD khole bagair (record / Scheduled folder)."""
+    import datetime as _dtm
+    c = ld_cfg()
+    days = max(1, int(c.get("fbsched_days", 10) or 10)); per = max(1, int(c.get("fbsched_per", 1) or 1))
+    day0 = _dtm.date.today() + _dtm.timedelta(days=1)
+    total = days * per
+    pname = page.get("name", "")
+    rec = (_load(LD_SCHED_FILE, {}) or {}).get(pname) or []
+    if rec:
+        last = max(_dtm.datetime.fromisoformat(x_) for x_ in rec).date()
+        done_days = max(0, (last - day0).days + 1)
+        return max(0, total - done_days * per)
+    folder = page.get("reel_dir", "")
+    try:
+        sd = next((os.path.join(folder, d) for d in os.listdir(folder)
+                   if d.lower() == "scheduled" and os.path.isdir(os.path.join(folder, d))), None)
+    except Exception:
+        sd = None
+    n = len(_ld_video_files(sd)) if sd else 0
+    return max(0, total - n)
+
+
 def ld_recreate(idx, log=print):
     """Danish 17-Dec (Bob ki tarah, us ke kehne par): LD restart ke baad bhi boot na ho -> DELETE kar ke usi number
     par naya LD (Add instance). Facebook baad mein app khud install + Devices ki email/password/2FA se login karta hai.
@@ -6337,6 +6360,16 @@ class LDRunner:
         nm = acc.get("name") or f"LD-{idx}"
         tag = f"[LD {idx} {nm}]"
         try:
+            # Danish 17-Dec: schedule mein jin pages ke saare din pehle hi lag chuke — LD kholna hi nahi
+            try:
+                if ld_cfg().get("fbsched_on"):
+                    posts = [o for k_, o in tasks if k_ == "post"]
+                    if posts and all(ld_sched_left(o) == 0 for o in posts) and not any(k_ != "post" for k_, _o in tasks):
+                        self.log(f"{tag} " + ", ".join(o.get("name", "") for o in posts) +
+                                 ": all days already scheduled — LD not opened")
+                        return
+            except Exception:
+                pass
             self.set_act(idx, T("Starting…", "Shuru…"))
             if cfg.get("adv"):
                 ld_apply_hw(idx, cfg)
