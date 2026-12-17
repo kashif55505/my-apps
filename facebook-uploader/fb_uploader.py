@@ -4823,8 +4823,10 @@ class LD:
                 "yes, discard", "ok")
         CLOSE = ("dismiss", "close", "remove", "discard", "cancel", "more", "more options", "options", "menu")
         try:
-            for _banner in range(3):                 # kabhi 2-3 atki uploads hoti hain
+            for _banner in range(8):                 # Danish 17-Dec: kai atki uploads — sab ek ke baad ek, tez
                 x = LD.ui_xml(index)
+                if LD.fb_discard_dialog(index, x, log):
+                    x = LD.ui_xml(index)
                 pos = LD.fb_upload_err(x)
                 if not pos:
                     return True
@@ -4834,10 +4836,15 @@ class LD:
                 row = [(xx, y, (d.strip() or t.strip()).lower()) for t, d, xx, y, _e in nl
                        if abs(y - pos[1]) < 90 and (d.strip() or t.strip()).lower() in CLOSE]
                 tx, ty = (row[0][0], row[0][1]) if row else pos
-                LD.tap(index, tx, ty); time.sleep(1.5)
+                LD.tap(index, tx, ty); time.sleep(0.8)
                 cleared = False
                 for _round in range(4):
                     x = LD.ui_xml(index)
+                    if LD.fb_discard_dialog(index, x, log):     # seedha 'Discard reel?' -> DISCARD
+                        x = LD.ui_xml(index)
+                        if not LD.fb_upload_err(x):
+                            cleared = True
+                            break
                     if not LD.fb_upload_err(x) and _round > 0:
                         cleared = True
                         break
@@ -4850,13 +4857,13 @@ class LD:
                         more = [(xx, y) for t, d, xx, y, _e in nl
                                 if d.strip().lower() in ("more", "more options", "options")]
                         if more and _round == 0:
-                            LD.tap(index, more[0][0], more[0][1]); time.sleep(1.5)
+                            LD.tap(index, more[0][0], more[0][1]); time.sleep(0.8)
                             continue
                         if _round == 0 and (tx, ty) != pos:
-                            LD.tap(index, pos[0], pos[1]); time.sleep(1.5)   # X se kuch na khula -> patti tap
+                            LD.tap(index, pos[0], pos[1]); time.sleep(0.8)   # X se kuch na khula -> patti tap
                             continue
                         break
-                    LD.tap(index, hit[0][0], hit[0][1]); time.sleep(1.5)
+                    LD.tap(index, hit[0][0], hit[0][1]); time.sleep(0.8)
                 if not cleared and LD.fb_upload_err(LD.ui_xml(index)):
                     LD.save_dump(index, "upload_error_discard")
                     LD.back(index); time.sleep(1)
