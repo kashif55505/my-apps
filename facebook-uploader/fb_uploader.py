@@ -4509,10 +4509,44 @@ class LD:
         return False
 
     @staticmethod
-    def push_reel_video(index, local):
-        """Video ko alag album (DKVIDEO) mein daalo — gallery mein sirf yehi aik video dikhe (Bob: BOBVIDEO)."""
+    def fb_wait_uploads(index, stop, log=print, max_s=1500):
+        """Profile par 'Uploading reel / Finishing / copyright scan' patti khatam hone tak ruko (schedule mode)."""
+        LD.open_url(index, "fb://profile"); time.sleep(4)
+        t0 = time.time(); clear = 0; last_kick = time.time()
+        while time.time() - t0 < max_s and not stop():
+            lx = LD.ui_xml(index).lower()
+            if not lx.strip():
+                time.sleep(4); continue
+            if "couldn't upload your reel" in lx or "couldn\u2019t upload your reel" in lx or "upload error" in lx:
+                log("  an upload failed — discarded")
+                LD.fb_discard_upload_error(index, log)
+                clear = 0
+            elif ("uploading reel" in lx or "finishing reel" in lx or "copyright scan" in lx or "keep facebook open" in lx
+                  or "uploading" in lx):
+                clear = 0
+            else:
+                clear += 1
+                if clear >= 3:
+                    log(f"  all uploads finished ({int(time.time() - t0)}s)")
+                    try:
+                        LD.adb(index, f"shell rm -rf /sdcard/{LD.REEL_ALBUM}", timeout=30)
+                        LD.adb(index, "shell content call --method scan_volume --uri content://media --arg external_primary",
+                               timeout=30)
+                    except Exception:
+                        pass
+                    return True
+            if time.time() - last_kick > 120:
+                LD.open_url(index, "fb://profile"); last_kick = time.time()
+            time.sleep(5)
+        log("  uploads still running after wait — leaving them to Facebook")
+        return False
+
+    def push_reel_video(index, local, keep_old=False):
+        """Video ko alag album (DKVIDEO) mein daalo — gallery mein sirf yehi aik video dikhe (Bob: BOBVIDEO).
+        keep_old: schedule mode — pichhli videos abhi FB background mein upload ho rahi hain, mitao mat."""
         alb = f"/sdcard/{LD.REEL_ALBUM}"
-        LD.adb(index, f"shell rm -rf {alb}", timeout=30)
+        if not keep_old:
+            LD.adb(index, f"shell rm -rf {alb}", timeout=30)
         LD.adb(index, f"shell mkdir -p {alb}")
         ext = os.path.splitext(local)[1].lower() or ".mp4"
         remote = f"{alb}/VID_{time.strftime('%Y%m%d_%H%M%S')}{ext}"
@@ -5098,7 +5132,7 @@ class LD:
             if not first:
                 # Danish 17-Dec (Bob jaisa): usi page ki agli video — FB band/page check dobara nahi, seedha Home
                 act("Loading files")
-                LD.push_reel_video(index, local_file)
+                LD.push_reel_video(index, local_file, keep_old=bool(sched_at))
                 LD.open_facebook(index)
                 if not LD.fb_wait_home(index, 25):
                     first = True            # home na mila -> poora tareeqa
@@ -5149,7 +5183,7 @@ class LD:
                 if stop():
                     return False, "stopped"
                 act("Loading files")
-                LD.push_reel_video(index, local_file)
+                LD.push_reel_video(index, local_file, keep_old=bool(sched_at))
             # Home -> 'Reels' sub-tab (Stories | Reels) -> 'Create reel'
             act("Check reel button")
             LD.fb_clear_dialogs(index, log)
@@ -5508,6 +5542,20 @@ class LD:
             seen_up, end = False, time.time() + 600
             seen_at = None
             t_share = time.time()
+            if sched_at:
+                # Danish 17-Dec: schedule mein upload poori hone ka intezaar nahi — FB background mein karta rahe,
+                # foran agli video. (Page ke aakhir mein sab uploads khatam hone tak ruk kar hi LD band hota hai.)
+                end_s = time.time() + 18
+                while time.time() < end_s and not stop():
+                    time.sleep(2)
+                    lx = LD.ui_xml(index).lower()
+                    if "couldn't upload your reel" in lx or "couldn\u2019t upload your reel" in lx:
+                        LD.fb_discard_upload_error(index, log)
+                        return False, "Upload error — Facebook could not upload this reel (discarded)"
+                    if ("uploading reel" in lx or "reel is scheduled" in lx or "scheduled for" in lx
+                            or "copyright scan" in lx or "keep facebook open" in lx or "finishing reel" in lx):
+                        return True, "scheduled (uploading in background)"
+                return True, "scheduled (Facebook uploading in background)"
             last_kick = time.time()
             n_empty = 0
             while time.time() < end and not stop():
@@ -6287,7 +6335,7 @@ class LDRunner:
             if is_uploaded(pname, h):
                 continue
             todo.append((f, h))
-            if len(todo) >= want + 3:          # Danish 17-Dec: kuch video fail hon to agli se poori ginti karo
+            if len(todo) >= want + (8 if ld_cfg().get("fbsched_on") else 3):          # Danish 17-Dec: kuch video fail hon to agli se poori ginti karo
                 break
         if not todo:
             ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "-",
@@ -6330,7 +6378,7 @@ class LDRunner:
             self.log(f"{tag} {pname}: {os.path.basename(f)} → {'OK' if ok else 'ERROR'} — {msg}")
             # Danish 17-Dec: 00:00 aksar gallery ka purana/adhoora record hota hai (Bob bhi atakta hai) ->
             # video dobara daal kar (naya naam) ek dafa aur; tab bhi na chale to Failed folder
-            if not ok and not self.is_stopped() and not (lv_short_err(msg) in PAGE_ISSUE_LABELS or "switch" in msg.lower()):
+            if not ok and not sched_list and not self.is_stopped() and not (lv_short_err(msg) in PAGE_ISSUE_LABELS or "switch" in msg.lower()):
                 # Danish 17-Dec: 3 video lazmi — atki to Facebook dobara khol kar usi video ko ek dafa aur
                 self.log(f"{tag} {pname}: " + T("retrying this video once more", "yehi video ek dafa aur"))
                 LD.fb_clear_dialogs(idx, lambda m: self.log(f"{tag} {m}"))
@@ -6358,7 +6406,7 @@ class LDRunner:
                         or "not readable" in _vm):
                     ld_move_failed(f, lambda m: self.log(f"{tag} {m}"))
                 fails += 1
-                if fails >= 3:
+                if fails >= (8 if sched_list else 3):
                     break
                 continue                  # Danish: video atki -> agli video se ginti poori karo
             if ok:
@@ -6392,6 +6440,13 @@ class LDRunner:
                         _w = 3
                     self.set_act(idx, f"Wait {_w}s ({pname})")
                     self.stop.wait(_w)
+        if sched_list and done and not self.is_stopped() and LD.is_running(idx):
+            # Danish 17-Dec: schedule reels FB background mein upload ho rahi hain — sab khatam hone tak LD band nahi
+            self.set_act(idx, f"Finishing uploads ({pname})")
+            try:
+                LD.fb_wait_uploads(idx, self.is_stopped, lambda m: self.log(f"{tag} {m}"))
+            except Exception as e:
+                self.log(f"{tag} upload wait: {e}")
         # Danish 17-Dec: upload ke baad hamesha dashboard: monetize / reach / followers / engage / page status
         if not self.is_stopped() and LD.is_running(idx) and "Could not switch" not in (err or ""):
             try:
