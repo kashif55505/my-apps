@@ -6238,19 +6238,33 @@ class LDRunner:
         if _c.get("fbsched_on"):
             import datetime as _dtm
             per = max(1, int(_c.get("fbsched_per", 1) or 1))      # Danish: roz kitni reels (default 1)
-            tms = sorted(s_["time"] for s_ in page.get("slots", []) if s_.get("time"))[:per]
-            if len(tms) < per:
-                base = {1: ["20:00"], 2: ["12:00", "20:00"], 3: ["10:00", "15:00", "20:00"],
-                        4: ["09:00", "13:00", "17:00", "21:00"]}.get(per) or \
-                       [f"{h:02d}:00" for h in range(8, 23, max(1, 15 // per))][:per]
-                tms = (tms + [t_ for t_ in base if t_ not in tms])[:per]
+            import random as _rnd
+            # Danish 17-Dec: raat 8 se 12 (PC/Pakistan waqt) ke darmiyan — har din random waqt
+            h1 = int(_c.get("fbsched_from", 20) or 0) % 24
+            h2 = int(_c.get("fbsched_to", 24) or 24)
+            if h2 <= h1:
+                h2 += 24
+            span = (h2 - h1) * 60 - 5
             day0 = _dtm.date.today() + _dtm.timedelta(days=1)
             for dd in range(max(1, int(_c.get("fbsched_days", 10) or 10))):
-                for tm in sorted(tms):
-                    hh, mm = (int(v) for v in tm.split(":")[:2])
-                    sched_list.append(_dtm.datetime.combine(day0 + _dtm.timedelta(days=dd), _dtm.time(hh, mm)))
+                for k in range(per):
+                    seg = span / per
+                    m_ = int(seg * k + _rnd.uniform(0, max(1, seg - 1)))
+                    sched_list.append(_dtm.datetime.combine(day0 + _dtm.timedelta(days=dd), _dtm.time(0, 0))
+                                      + _dtm.timedelta(minutes=h1 * 60 + m_))
+            # LD ki ghari ka time-zone alag hai (IP wala mulk) — PC waqt ko LD ke waqt mein badlo
+            try:
+                z = (LD.adb(idx, "shell date +%z", timeout=15) or "").strip().splitlines()[-1].strip()
+                ld_off = (1 if z[0] == "+" else -1) * (int(z[1:3]) * 60 + int(z[3:5]))
+                pc_off = int(round((_dtm.datetime.now() - _dtm.datetime.utcnow()).total_seconds() / 60))
+                shift = _dtm.timedelta(minutes=ld_off - pc_off)
+            except Exception:
+                shift = _dtm.timedelta(0)
+            sched_pc = list(sched_list)
+            sched_list = [d_ + shift for d_ in sched_list]
             want = len(sched_list)
-            self.log(f"{tag} {pname}: " + f"Facebook schedule — {want} reels, {sched_list[0]:%d %b} → {sched_list[-1]:%d %b}")
+            self.log(f"{tag} {pname}: " + f"Facebook schedule — {want} reels, {sched_pc[0]:%d %b %I:%M %p} → "
+                     f"{sched_pc[-1]:%d %b %I:%M %p} (PC time; LD clock shift {shift})")
         if not files:
             self.log(f"{tag} {pname}: " + T(f"no files in {folder}", f"{folder} mein files nahi"))
             ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "-",
@@ -20319,6 +20333,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         try:
             kw["fbsched_on"] = bool(self._ldp_fbs.get()); kw["fbsched_days"] = int(self._ldp_fbs_days.get() or 10)
             kw["fbsched_per"] = int(self._ldp_fbs_per.get() or 1)
+            kw["fbsched_from"] = int(self._ldp_fbs_from.get()); kw["fbsched_to"] = int(self._ldp_fbs_to.get())
         except Exception:
             pass
         kw["active_on2"] = self._ldp_act_on.get()
@@ -20580,10 +20595,16 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         self._ldp_fbs = tk.BooleanVar(value=cfg.get("fbsched_on", False))
         self._ldp_fbs_days = tk.IntVar(value=int(cfg.get("fbsched_days", 10) or 10))
         self._ldp_fbs_per = tk.IntVar(value=int(cfg.get("fbsched_per", 1) or 1))
+        self._ldp_fbs_from = tk.IntVar(value=int(cfg.get("fbsched_from", 20)))
+        self._ldp_fbs_to = tk.IntVar(value=int(cfg.get("fbsched_to", 24)))
         chk(top, "Schedule in Facebook — days:", self._ldp_fbs).pack(side="left", padx=(12, 2))
         spin(top, self._ldp_fbs_days, 1, 30).pack(side="left")
         lab(top, "  reels/day:").pack(side="left")
         spin(top, self._ldp_fbs_per, 1, 5).pack(side="left")
+        lab(top, "  time (PC) from:").pack(side="left")
+        spin(top, self._ldp_fbs_from, 0, 23).pack(side="left")
+        lab(top, " to:").pack(side="left")
+        spin(top, self._ldp_fbs_to, 1, 24).pack(side="left")
         # 'Post ticked pages now' hata diya (Danish 17-Dec) — upar wala ▶ (Play) hi sab chalata hai
         # Danish 17-Dec: ek click — saare Enabled (posting wale) pages upar
         self._ldp_en_top = False
