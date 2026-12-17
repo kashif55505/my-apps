@@ -4077,7 +4077,16 @@ class LD:
 
     @staticmethod
     def fb_installed(index):
-        return "package:" in (LD.adb(index, f"shell pm path {LD.FB_PKG}", timeout=20) or "")
+        # Danish 17-Dec: 11 LD ek saath -> adb kabhi jawab nahi deta; ek dafa ke khaali jawab par 'not installed' mat maano
+        for _i in range(4):
+            out = LD.adb(index, f"shell pm path {LD.FB_PKG}", timeout=25) or ""
+            if "package:" in out:
+                return True
+            out2 = LD.adb(index, f"shell pm list packages {LD.FB_PKG}", timeout=25) or ""
+            if f"package:{LD.FB_PKG}" in out2:
+                return True
+            time.sleep(3)
+        return False
 
     @staticmethod
     def fb_cache_apk(index, log=print):
