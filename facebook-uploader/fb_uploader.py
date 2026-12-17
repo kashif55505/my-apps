@@ -5243,8 +5243,12 @@ class LD:
                 LD.save_dump(index, "video_00_00")
                 LD.back(index)
                 try:      # gallery ka media record atka hai -> media service dobara chalao (agli koshish ke liye)
+                    # Danish 17-Dec (LD 47): gallery ka record kharab -> Media Storage 'Clear data' (khud dobara banta hai)
                     for _pk in ("com.android.providers.media", "com.android.providers.media.module"):
-                        LD.adb(index, f"shell am force-stop {_pk}", timeout=15)
+                        LD.adb(index, f"shell pm clear {_pk}", timeout=30)
+                    time.sleep(2)
+                    LD.adb(index, "shell content call --method scan_volume --uri content://media --arg external_primary",
+                           timeout=60)
                 except Exception:
                     pass
                 return False, "Video not readable in gallery (00:00) — next video"
