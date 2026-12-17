@@ -5073,8 +5073,9 @@ class LD:
                         if v_:
                             LD.tap(index, v_[0][0], v_[0][1]); time.sleep(3)
                         else:
+                            # Danish 17-Dec: list mein na DKVIDEO na Videos -> list band karo, Gallery ki sab se nayi video lo
                             LD.save_dump(index, "album_list_no_videos")
-                            return False, "Album list without 'Videos' (screen saved)"
+                            LD.back(index); time.sleep(1)
                 vids = []
                 for _w in range(6):            # gallery thumbnails der se aate hain — 15s tak dekho (Danish 17-Dec)
                     x = LD.ui_xml(index)
@@ -13878,7 +13879,7 @@ class ProUIMixin:
                      on_sort=lambda k: self._actlog_refresh(force=True),
                      on_double=lambda row, *a: messagebox.showinfo("Activity", str(row[1][4])),
                      on_menu=self._actlog_menu)
-        t_.SEL_BG = "#22a447"
+        t_.SEL_BG = "#1f5fae"
         t_.checked = self._act_checked
         t_.pack(fill="both", expand=True)
         self._act_tbl = t_
@@ -13981,7 +13982,7 @@ class ProUIMixin:
                      on_check=lambda sel: None, on_menu=self._idlog_menu,
                      on_double=lambda row, *a: self._idlog_show_reason(row),
                      on_sort=lambda k: self._idlogs_refresh())
-        t_.SEL_BG = "#22a447"
+        t_.SEL_BG = "#1f5fae"
         t_.checked = self._idlog_checked
         t_.pack(fill="both", expand=True)
         self._idlog_tree = t_
@@ -14210,7 +14211,7 @@ class ProUIMixin:
                                                   self._logs_refresh()),
                      on_menu=lambda row, e: self._lv_menu(v, row, e))
         tv.checked = self._lv_checked
-        tv.SEL_BG = "#22a447"            # mouse se chuni rows hari (Danish 17-Dec); right-click Select = tick
+        tv.SEL_BG = "#1f5fae"            # mouse se chuni rows hari (Danish 17-Dec); right-click Select = tick
         tv.pack(fill="both", expand=True)
         tv.bind("<Configure>", lambda e, t=tv: _debounce(t, lambda: t.set_rows(t.rows)) if t.rows else None)
         v["tv"] = tv
@@ -18435,7 +18436,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         tbl = LVTable(tf, [(c, h) for c, h, _ in cols], checkbox=True, select=True, align="center", font_size=12,
                       widths={c: wd for c, _, wd in cols}, fixed=tuple(c for c, _, _ in cols), row_scale=2.3)
         tbl.COLORS = dict(LVTable.COLORS, cp=("#2b2f3b", "#ff8a8a"), live=("#2b2f3b", "#ffffff"), empty=("#2b2f3b", "#7c879a"))
-        tbl.SEL_BG = "#22a447"
+        tbl.SEL_BG = "#1f5fae"
         tbl.st_cycle = 0
         _hc0 = tbl._hclick
 
@@ -20238,7 +20239,7 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                                on_sort=lambda k: self._ldp_am_refresh())
         t_ = self._ldp_am
         t_.st_cycle = 0
-        t_.SEL_BG = "#22a447"
+        t_.SEL_BG = "#1f5fae"
         _hc0 = t_._hclick
 
         def _hclick(e, _hc0=_hc0, t_=t_):
