@@ -5034,7 +5034,15 @@ class LD:
             vids, found = [], False
             try:
                 import re as _re0, datetime as _dt0
-                it1 = [(xx, y, d) for t, d, xx, y, _e in nodes(x) if d.startswith("Create reel with Video, item 1,")]
+                it1 = []
+                for _p in range(8):          # Danish 17-Dec: '00:00 / 0 seconds' = video abhi tayyar nahi -> thora ruko
+                    it1 = [(xx, y, d) for t, d, xx, y, _e in nodes(x) if d.startswith("Create reel with Video, item 1,")]
+                    if it1 and not (", 00:00," in it1[0][2] or "0 seconds" in it1[0][2].split(",")[-1]):
+                        break
+                    time.sleep(1.5)
+                    x = LD.ui_xml(index)
+                if it1 and (", 00:00," in it1[0][2]):
+                    it1 = []
                 if it1:
                     m0 = _re0.search(r"taken on (\w{3} \d{2}, \d{4} \d{1,2}:\d{2})", it1[0][2])
                     now0 = (LD.adb(index, "shell date +%Y-%m-%dT%H:%M", timeout=10) or "").strip()
@@ -5154,6 +5162,16 @@ class LD:
             LD.adb(index, "shell input keyevent 111"); time.sleep(1)     # keyboard band
             x = LD.ui_xml(index)
             sh = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"]
+            if not sh:          # Danish 17-Dec: keyboard ne chhupa diya / neeche hai -> keyboard band + scroll
+                kb = LD.adb(index, "shell dumpsys input_method | grep mInputShown", timeout=15) or ""
+                if "mInputShown=true" in kb:          # sirf keyboard khula ho tab back (warna screen hi peeche chali jati)
+                    LD.back(index); time.sleep(1)
+                    x = LD.ui_xml(index)
+                    sh = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"]
+                if not sh and ("Reel Settings" in x):
+                    LD.swipe(index, W // 2, int(H * 0.75), W // 2, int(H * 0.35), 300); time.sleep(1)
+                    x = LD.ui_xml(index)
+                    sh = [(xx, y, en) for t, d, xx, y, en in nodes(x) if t.strip() == "Share now"]
             if not sh:
                 return False, "'Share now' button not found after caption"
             # 'Share now' neela (enabled) hone tak intezaar — FB video process karte waqt kuch der band rakhta hai
@@ -6030,6 +6048,7 @@ def ld_read_dashboard(idx, page, log=print):
                 return x_
         return x_
     # Danish 17-Dec: TEZ — Bob ki tarah neeche wala 'Creator Dashboard' tab (warna link), fixed 8s ki jagah jaise hi khule
+    LD.fb_clear_dialogs(idx, log)          # 'Discard reel?' khula ho to pehle DISCARD
     x = LD.ui_xml(idx)
     tab = [(xx, y) for t, d, xx, y, _e in LD._node_list(x) if d.lower().startswith(("creator dashboard, tab", "professional dashboard, tab"))]
     if tab:
@@ -6067,8 +6086,22 @@ def ld_read_dashboard(idx, page, log=print):
              _re.search(r"([\d.,]+[KM]?)\s*\|\s*(?:" + lab_ + r")", blob, _re.I)
         if mm:
             res[key] = mm.group(1)
-    LD.open_url(idx, "fb://professional_dashboard/monetization")
-    mxr = _wait(lambda x_: "Monetiz" in x_ or "earn" in x_.lower(), 8)
+    # Danish 17-Dec: Bob ki tarah Creator Dashboard ke upar wala 'Monetize' button (link seedha home khol deta tha)
+    mxr = ""
+    try:
+        W_, H_ = LD.screen_size(idx)
+        LD.swipe(idx, W_ // 2, int(H_ * 0.3), W_ // 2, int(H_ * 0.85), 250); time.sleep(1)
+        x2 = LD.ui_xml(idx)
+        mo = [(xx, y) for t, d, xx, y, _e in LD._node_list(x2)
+              if (t.strip().lower().startswith("monetiz") or d.strip().lower().startswith("monetiz")) and y < H_ * 0.4]
+        if mo:
+            LD.tap(idx, mo[0][0], mo[0][1])
+            mxr = _wait(lambda x_: "earn" in x_.lower() or "Stars" in x_ or "Content monetization" in x_, 8)
+    except Exception:
+        mxr = ""
+    if not mxr:
+        LD.open_url(idx, "fb://professional_dashboard/monetization")
+        mxr = _wait(lambda x_: "Monetiz" in x_ or "earn" in x_.lower(), 8)
     try:      # sirf XML (tez) — baad mein monetize ke alfaaz pakke karne ke liye
         d_ = os.path.join(DATA_DIR, "ld_dumps"); os.makedirs(d_, exist_ok=True)
         open(os.path.join(d_, f"{time.strftime('%Y%m%d-%H%M%S')}_LD{idx}_monetize.xml"), "w", encoding="utf-8").write(mxr or "")
