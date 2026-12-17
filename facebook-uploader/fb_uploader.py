@@ -5191,6 +5191,7 @@ class LD:
             # Danish 17-Dec: Bob 'published' ka 10 min intezaar nahi karta — upload chalti dikhe to ~2 min baad agla kaam
             seen_up, end = False, time.time() + 600
             seen_at = None
+            t_share = time.time()
             last_kick = time.time()
             n_empty = 0
             while time.time() < end and not stop():
@@ -5236,6 +5237,10 @@ class LD:
                         last_kick = time.time()
                 elif seen_up:
                     return True, "uploaded (upload bar finished)"
+                elif time.time() - t_share > 45:
+                    # Danish 17-Dec: Bob ki tarah — Share ho gaya, koi error nahi, upload patti nazar na aaye to
+                    # 10 minute intezaar nahi; aage chalo (FB background mein upload karta hai)
+                    return True, "shared (Facebook uploading in background)"
             if stop():
                 return False, "stopped"
             if seen_up:
@@ -5930,6 +5935,11 @@ class LDRunner:
                 done += 1
                 mark_uploaded(pname, h)
                 add_page_history(pname, f, "success", "")
+                try:      # Danish 17-Dec: Logs mein saath saath 1|3 -> 2|3 -> 3|3
+                    ld_report_add({"ld": idx, "account": pname, "ip": iploc, "activity": "Reel Post", "status": "OK",
+                                   "error": "", "posted": f"{done}|{len(todo)}", "files": len(files) - done})
+                except Exception:
+                    pass
                 if page.get("delete"):
                     try:
                         os.remove(f)
