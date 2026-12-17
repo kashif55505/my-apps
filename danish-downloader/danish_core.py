@@ -43,7 +43,7 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "1.93"
+VERSION = "1.94"
 GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
@@ -209,14 +209,51 @@ def needs_h264(path):
     return bool(codec) and (codec != "h264" or "10" in pix or pix not in ("yuv420p", "yuvj420p"))
 
 
+_ENC = None
+
+
+def best_h264_encoder():
+    """Graphics card ka encoder ho (NVIDIA/Intel/AMD) to woh - kai guna tez. Warna CPU (libx264 superfast)."""
+    global _ENC
+    if _ENC is not None:
+        return _ENC
+    _ENC = "libx264"
+    for enc in ("h264_nvenc", "h264_qsv", "h264_amf"):
+        try:
+            r = subprocess.run([FFMPEG_PATH, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                                "testsrc=size=640x360:rate=25", "-t", "1", "-c:v", enc, "-f", "null", "-"],
+                               capture_output=True, timeout=20,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if r.returncode == 0:
+                _ENC = enc
+                break
+        except Exception:
+            pass
+    return _ENC
+
+
 def to_h264(path, log=None):
     """Video ko H.264 (yuv420p) mein badlo - naam aur waqt wahi rahe. LDPlayer/phone/Facebook sab mein chale."""
     tmp = path + ".h264.mp4"
+    enc = best_h264_encoder()
+    if enc == "libx264":
+        vopt = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "21", "-threads", "2"]
+    elif enc == "h264_nvenc":
+        vopt = ["-c:v", enc, "-preset", "p1", "-cq", "21", "-b:v", "0"]
+    elif enc == "h264_qsv":
+        vopt = ["-c:v", enc, "-global_quality", "21"]
+    else:
+        vopt = ["-c:v", enc, "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "21"]
     cmd = [FFMPEG_PATH, "-y", "-hide_banner", "-loglevel", "error", "-i", path, "-map", "0:v:0", "-map", "0:a?",
-           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-           "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", tmp]
+           *vopt, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", tmp]
     r = subprocess.run(cmd, capture_output=True, text=True, errors="ignore", timeout=3600,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if (r.returncode != 0 or not os.path.exists(tmp)) and enc != "libx264":
+        cmd = [c for c in cmd]                       # graphics card ne mana kiya: CPU se
+        i = cmd.index(vopt[0])
+        cmd[i:i + len(vopt)] = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "21", "-threads", "2"]
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="ignore", timeout=3600,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if r.returncode != 0 or not os.path.exists(tmp) or os.path.getsize(tmp) < 10000:
         try:
             os.remove(tmp)
@@ -2136,12 +2173,14 @@ class Engine:
 
     # ---- pehle se padi videos ke naam AI se badalna
     def fix_videos(self, srcs):
-        """Folders ki purani H.265 / 10-bit videos ko H.264 mein badlo (LDPlayer mein 00:00 wala masla)."""
+        """Folders ki purani H.265 / 10-bit videos ko H.264 mein badlo (LDPlayer mein 00:00 wala masla).
+        Saare folders ki videos ek saath ek hi qataar mein - jitna PC sambhal sake utni ek waqt mein."""
+        from concurrent.futures import ThreadPoolExecutor
         self.running = True
         self.stop_event.clear()
         self.on_change()
-        total = fixed = 0
         try:
+            jobs = []
             for src in srcs:
                 folder = src["folder"]
                 name = os.path.basename(os.path.normpath(folder))
@@ -2149,22 +2188,42 @@ class Engine:
                     files = [f for f in sorted(os.listdir(folder)) if os.path.splitext(f)[1].lower() in VIDEO_EXTS]
                 except OSError:
                     continue
-                bad = [f for f in files if needs_h264(os.path.join(folder, f))]
-                self.log(f"🎞 {name}: {len(files)} videos checked — {len(bad)} need converting to H.264.")
-                for i, f in enumerate(bad, 1):
-                    if self.stop_event.is_set():
-                        break
-                    total += 1
-                    try:
-                        t0 = time.time()
-                        to_h264(os.path.join(folder, f))
-                        fixed += 1
-                        self.log(f"   ✓ ({i}/{len(bad)}) {f}  [{time.time() - t0:.0f}s]")
-                    except Exception as e:
-                        self.log(f"   ✗ {f}: {e}")
+                with ThreadPoolExecutor(max_workers=12) as ex:   # check bhi ek saath (tez)
+                    flags = list(ex.map(lambda f: needs_h264(os.path.join(folder, f)), files))
+                bad = [os.path.join(folder, f) for f, b in zip(files, flags) if b]
+                self.log(f"🎞 {name}: {len(files)} videos checked — {len(bad)} need converting.")
+                jobs += bad
                 if self.stop_event.is_set():
                     break
-            self.log(f"■ Fix videos done: {fixed}/{total} converted. They now play in LDPlayer.")
+            if not jobs:
+                self.log("■ Fix videos: nothing to convert — all videos already play in LDPlayer.")
+                return
+            enc = best_h264_encoder()
+            cores = os.cpu_count() or 2
+            workers = 3 if enc != "libx264" else max(2, min(8, cores - 1))
+            self.log(f"⚙ Converting {len(jobs)} videos — {'graphics card (' + enc + ')' if enc != 'libx264' else 'CPU'}"
+                     f", {workers} at a time...")
+            lk = threading.Lock()
+            cnt = [0, 0]
+            t_all = time.time()
+
+            def conv(path):
+                if self.stop_event.is_set():
+                    return
+                t0 = time.time()
+                try:
+                    to_h264(path)
+                    with lk:
+                        cnt[0] += 1
+                        self.log(f"   ✓ ({cnt[0]}/{len(jobs)}) {os.path.basename(path)}  [{time.time() - t0:.0f}s]")
+                except Exception as e:
+                    with lk:
+                        cnt[1] += 1
+                    self.log(f"   ✗ {os.path.basename(path)}: {e}")
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                list(ex.map(conv, jobs))
+            self.log(f"■ Fix videos done: {cnt[0]}/{len(jobs)} converted in {(time.time() - t_all) / 60:.1f} min. "
+                     "They now play in LDPlayer.")
         finally:
             self.running = False
             self.on_change()
