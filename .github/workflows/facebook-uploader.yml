@@ -30,6 +30,8 @@ jobs:
       BUILD: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -38,9 +40,18 @@ jobs:
       - name: Version
         shell: bash
         run: |
-          # 1.x khatam (1.99 ke baad 1.100 purane updater ko chhota lagta tha) -> 2.001, 2.002 ...
-          N=$(( BUILD - 92 ))
+          # Agla version = (main ka version.txt aur sab fbu-v tags mein sab se bara) + 1.
+          # run_number par nahi — nayi repo mein run_number 1 se shuru hota hai.
+          git fetch -q --tags origin main || true
+          V1=$(git show origin/main:facebook-uploader/version.txt 2>/dev/null | head -1 | tr -d '\r ')
+          V2=$(git tag -l 'fbu-v2.*' | sed 's/^fbu-v//' | sort -t. -k2,2n | tail -1)
+          N=0
+          for v in "$V1" "$V2"; do
+            m=${v#2.}; m=$((10#${m:-0})); [ "$m" -gt "$N" ] && N=$m
+          done
+          N=$((N + 1))
           echo "VERSION=2.$(printf %03d $N)" >> "$GITHUB_ENV"
+          echo "version 2.$(printf %03d $N)"
 
       - name: Set APP_VERSION + version.txt
         shell: bash
@@ -72,6 +83,17 @@ jobs:
           cd wp && for f in *; do case "$f" in *.tar.gz) tar -xzf "$f";; *.zip) unzip -o "$f";; esac; done
           cp "$(find . -iname 'wireproxy*.exe' | head -1)" ../wireproxy.exe && ls -l ../wireproxy.exe
 
+      - name: Update token (sirf PRIVATE repo mein, secret UPDATE_TOKEN se)
+        shell: bash
+        env:
+          UPD_TOKEN: ${{ secrets.UPDATE_TOKEN }}
+          IS_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          # Public repo ki exe sab download kar sakte hain — us mein token KABHI nahi.
+          if [ "$IS_PRIVATE" != "true" ]; then UPD_TOKEN=""; fi
+          python -c "import os;open('_dk_token.py','w').write('TOKEN = %r\n' % os.environ.get('UPD_TOKEN',''))"
+          [ -n "$UPD_TOKEN" ] && echo "token: set" || echo "token: none"
+
       - name: Build app exe
         run: |
           $extra = @()
@@ -80,6 +102,7 @@ jobs:
             --collect-all playwright `
             --hidden-import ixbrowser_local_api --collect-all ixbrowser_local_api `
             --hidden-import pystray --hidden-import PIL --hidden-import pytesseract `
+            --hidden-import _dk_token `
             --collect-all yt_dlp --collect-all curl_cffi `
             fb_uploader.py
           copy "dist\Facebook Uploader.exe" "Facebook_Uploader-v${{ env.VERSION }}.exe"
@@ -102,6 +125,7 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add fb_uploader.py version.txt
           git commit -m "Facebook Uploader v$VERSION [skip ci]" || echo "no changes"
+          git pull -q --rebase origin main || true
           git push || echo "push skipped"
 
       - name: Publish release

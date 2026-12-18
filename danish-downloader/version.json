@@ -1,5 +1,5 @@
 {
-  "version": "2.02",
+  "version": "2.03",
   "files": [
     "danish_cloud.py",
     "ed25519_min.py",
@@ -9,14 +9,14 @@
     "danish_core.py",
     "danish_downloader.py"
   ],
-  "notes": "576p jaisi low quality (720p se kam) videos ab download nahi hongi - sirf 720p/1080p.",
+  "notes": "Update ab nayi private repo (daaniim073/my-apps) se - \"Update Token\" button se GitHub token daalein.",
   "sizes": {
     "danish_cloud.py": 10809,
     "ed25519_min.py": 2429,
     "danish_license.py": 9727,
     "danish.ico": 30094,
     "danish_ai.py": 9281,
-    "danish_core.py": 122766,
-    "danish_downloader.py": 126442
+    "danish_core.py": 123472,
+    "danish_downloader.py": 128708
   }
 }

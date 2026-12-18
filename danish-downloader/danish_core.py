@@ -43,11 +43,13 @@ except Exception:
     FFMPEG_PATH = shutil.which("ffmpeg")
 
 APP_NAME = "Danish Downloader"
-VERSION = "2.02"
-GITHUB_USER = "kashif55505"
+VERSION = "2.03"
+# Update ab nayi PRIVATE repo se (GitHub token zaroori); token na ho to purani public repo se.
+GITHUB_USER = "daaniim073"
+OLD_GITHUB_USER = "kashif55505"
 GITHUB_REPO = "my-apps"
 GITHUB_FOLDER = "danish-downloader"
-UPDATE_BASES = [f"https://raw.githubusercontent.com/{GITHUB_USER}/{GITHUB_REPO}/{b}/{GITHUB_FOLDER}/" for b in ("main", "master")]
+UPDATE_BASES = [f"https://raw.githubusercontent.com/{OLD_GITHUB_USER}/{GITHUB_REPO}/{b}/{GITHUB_FOLDER}/" for b in ("main", "master")]
 
 if getattr(sys, "frozen", False):
     BASE_DIR = os.path.dirname(sys.executable)
@@ -55,6 +57,24 @@ else:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 DATA_FILE = os.path.join(BASE_DIR, "danish_data.json")
+UPDATE_TOKEN_FILE = os.path.join(BASE_DIR, "update_token.txt")
+
+
+def update_token():
+    """Private repo ka GitHub token (update_token.txt app ke folder mein)."""
+    try:
+        t = open(UPDATE_TOKEN_FILE, encoding="utf-8").read().strip()
+        if t:
+            return t
+    except Exception:
+        pass
+    return os.environ.get("DK_UPDATE_TOKEN", "").strip()
+
+
+def update_sources():
+    """[(owner, token)] — nayi private repo pehle (token ho to), phir purani public."""
+    t = update_token()
+    return ([(GITHUB_USER, t)] if t else []) + [(OLD_GITHUB_USER, "")]
 LOG_FILE = os.path.join(BASE_DIR, "danish_log.txt")
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi"}
 TEMP_DIR_NAME = ".danish_temp"

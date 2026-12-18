@@ -1220,6 +1220,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(tbox, text="TikTok • YouTube • Instagram • Facebook • Snapchat — best quality, fully automatic",
                      font=(FONT, 12), text_color=MUTED).pack(anchor="w")
         btn(head, "⬆  Check for Updates", self.do_update, color=SEC, hover=SEC_H, width=170).pack(side="right", padx=(0, 22))
+        btn(head, "🔐  Update Token", self._set_update_token, color=SEC, hover=SEC_H, width=150).pack(side="right", padx=(0, 10))
         self.b_acc = btn(head, "👤  Sign In", lambda: AccountDialog(self), color=GREEN, hover=GREEN_H, width=150)
         self.b_acc.pack(side="right", padx=(0, 10))
         self.b_lic = btn(head, "🔑  Licenses", lambda: LicensesDialog(self), color=PINK, hover=PINK_H, width=130)
@@ -2212,6 +2213,41 @@ class App(ctk.CTk):
             self._user_task(lambda: self.engine.run(ids=ids, rename=True), "Rename with AI")
 
     # ------------------------------------------------------------ updates
+    def _set_update_token(self):
+        """Private repo ka GitHub token — har PC par aik dafa."""
+        from tkinter import simpledialog
+        has = bool(core.update_token())
+        t = simpledialog.askstring(
+            core.APP_NAME,
+            "Paste the GitHub token for updates (private repo).\n"
+            + ("A token is already set. Leave empty to remove it." if has else "No token set yet."),
+            show="*", parent=self)
+        if t is None:
+            return
+        t = t.strip()
+        try:
+            if t:
+                with open(core.UPDATE_TOKEN_FILE, "w", encoding="utf-8") as f:
+                    f.write(t)
+            elif os.path.exists(core.UPDATE_TOKEN_FILE):
+                os.remove(core.UPDATE_TOKEN_FILE)
+        except Exception as e:
+            return messagebox.showerror(core.APP_NAME, str(e), parent=self)
+        if not t:
+            return self.log("🔐 Update token removed.")
+        self.log("🔐 Testing update token...")
+
+        def test():
+            try:
+                req = urllib.request.Request(
+                    f"https://api.github.com/repos/{core.GITHUB_USER}/{core.GITHUB_REPO}",
+                    headers={"User-Agent": "DanishDownloader", "Authorization": f"Bearer {t}"})
+                urllib.request.urlopen(req, timeout=15).read()
+                self.log("   ✓ Token OK — updates now come from the private repo.")
+            except Exception as e:
+                self.log(f"   ✗ Token not working: {e}")
+        threading.Thread(target=test, daemon=True).start()
+
     def do_update(self):
         if self.updating:
             return
@@ -2280,7 +2316,7 @@ class App(ctk.CTk):
         except Exception as e:
             self.log(f"   ✗ yt-dlp update: {e}")
 
-    def _fetch(self, name, on_bytes=None):
+    def _fetch(self, name, on_bytes=None, src=None):
         """Pehle GitHub API (foran taaza, cache nahi), phir raw. on_bytes(n) = itne bytes aur aa gaye."""
         def read(resp):
             out = bytearray()
@@ -2292,20 +2328,28 @@ class App(ctk.CTk):
                 if on_bytes:
                     on_bytes(len(chunk))
         last = None
-        try:
-            api = (f"https://api.github.com/repos/{core.GITHUB_USER}/{core.GITHUB_REPO}/contents/"
-                   f"{core.GITHUB_FOLDER}/{name}?ref=main")
-            req = urllib.request.Request(api, headers={"User-Agent": "DanishDownloader",
-                                                       "Accept": "application/vnd.github.raw"})
-            return read(urllib.request.urlopen(req, timeout=40))
-        except Exception as e:
-            last = e
-        for base in core.UPDATE_BASES:
+        # src = jis repo se version.json aaya — baqi files bhi usi se (versions mix na hon)
+        for owner, tok in ([src] if src else core.update_sources()):
             try:
-                return read(urllib.request.urlopen(f"{base}{name}?t={int(time.time())}", timeout=40))
+                api = (f"https://api.github.com/repos/{owner}/{core.GITHUB_REPO}/contents/"
+                       f"{core.GITHUB_FOLDER}/{name}?ref=main")
+                h = {"User-Agent": "DanishDownloader", "Accept": "application/vnd.github.raw"}
+                if tok:
+                    h["Authorization"] = f"Bearer {tok}"
+                data = read(urllib.request.urlopen(urllib.request.Request(api, headers=h), timeout=40))
+                self._upd_src = (owner, tok)
+                return data
             except Exception as e:
                 last = e
-        raise last
+            if not tok and owner == core.OLD_GITHUB_USER:
+                for base in core.UPDATE_BASES:
+                    try:
+                        data = read(urllib.request.urlopen(f"{base}{name}?t={int(time.time())}", timeout=40))
+                        self._upd_src = (owner, tok)
+                        return data
+                    except Exception as e:
+                        last = e
+        raise last or RuntimeError("no update source")
 
     def _update_worker(self, manual=False):
         with self._upd_lock:                 # do update ek saath na chalein
@@ -2317,6 +2361,7 @@ class App(ctk.CTk):
             self._upd_text = "Checking for updates..."
             try:
                 info = json.loads(self._fetch("version.json").decode("utf-8"))
+                src = getattr(self, "_upd_src", None)
             except Exception as e:
                 if manual:
                     self.log(f"   ✗ Could not reach GitHub update ({e}). Are the files uploaded to "
@@ -2343,7 +2388,7 @@ class App(ctk.CTk):
                     got[0] += n
                     self._upd_prog(remote, min(got[0], total), total)
                 for fn in files:
-                    data = self._fetch(fn, on_bytes)
+                    data = self._fetch(fn, on_bytes, src)
                     if fn.endswith(".py"):
                         compile(data, fn, "exec")   # refuse a broken file
                     new[fn] = data

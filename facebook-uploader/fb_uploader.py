@@ -108,13 +108,103 @@ def _dk_code_boot():
 
 
 _dk_code_boot()
-# Apni GitHub repo (update isi se aayega)
-GITHUB_OWNER = "kashif55505"
+# Update ab nayi PRIVATE repo se aata hai (GitHub token zaroori).
+# Token na ho ya nayi repo na mile to purani public repo se (jab tak wahan release ho).
+GITHUB_OWNER = "daaniim073"
 GITHUB_REPO = "my-apps"
+OLD_GITHUB_OWNER = "kashif55505"
 _SUBDIR = "facebook-uploader"
-VERSION_URL = f"https://raw.githubusercontent.com/{GITHUB_OWNER}/{GITHUB_REPO}/main/{_SUBDIR}/version.txt"
-RELEASES_API = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"
-RAW_PY_URL = f"https://raw.githubusercontent.com/{GITHUB_OWNER}/{GITHUB_REPO}/main/{_SUBDIR}/fb_uploader.py"
+UPDATE_TOKEN_NAME = "update_token.txt"
+
+
+def _update_token():
+    """GitHub token: pehle Settings mein dala hua (update_token.txt), phir exe ke andar wala."""
+    dirs = []
+    try:
+        dirs.append(DATA_DIR)
+    except NameError:
+        pass
+    try:
+        dirs.append(os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)))
+    except Exception:
+        pass
+    for d in dirs:
+        try:
+            t = open(os.path.join(d, UPDATE_TOKEN_NAME), encoding="utf-8").read().strip()
+            if t:
+                return t
+        except Exception:
+            pass
+    try:
+        import _dk_token                 # private repo ki build mein CI daalta hai
+        if str(getattr(_dk_token, "TOKEN", "")).strip():
+            return str(_dk_token.TOKEN).strip()
+    except Exception:
+        pass
+    return os.environ.get("DK_UPDATE_TOKEN", "").strip()
+
+
+def _gh_sources():
+    """[(owner, token)] — nayi private repo pehle (sirf token ho to), phir purani public."""
+    t = _update_token()
+    src = [(GITHUB_OWNER, t)] if t else []
+    src.append((OLD_GITHUB_OWNER, ""))
+    return src
+
+
+def _gh_open(url, token="", headers=None, timeout=20):
+    """GitHub request; token ho to saath. Doosre host par redirect (asset download) par token nahi bhejte."""
+    import urllib.request
+    from urllib.parse import urlparse
+
+    class _Redir(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+            new = super().redirect_request(req, fp, code, msg, hdrs, newurl)
+            if new is not None and urlparse(newurl).hostname != urlparse(req.full_url).hostname:
+                new.remove_header("Authorization")
+            return new
+    h = {"User-Agent": "fbuploader"}
+    h.update(headers or {})
+    if token:
+        h["Authorization"] = f"Bearer {token}"
+    return urllib.request.build_opener(_Redir).open(urllib.request.Request(url, headers=h), timeout=timeout)
+
+
+def _gh_raw(owner, token, path):
+    return f"https://raw.githubusercontent.com/{owner}/{GITHUB_REPO}/main/{_SUBDIR}/{path}"
+
+
+def _gh_releases():
+    """Dono repos ki releases; har asset par _dl (download link) aur _token lag jata hai."""
+    out = []
+    for owner, tok in _gh_sources():
+        try:
+            r = _gh_open(f"https://api.github.com/repos/{owner}/{GITHUB_REPO}/releases?per_page=50", tok)
+            rels = json.loads(r.read().decode())
+        except Exception:
+            continue
+        for rel in rels if isinstance(rels, list) else []:
+            if rel.get("draft"):
+                continue
+            for a in rel.get("assets", []):
+                a["_token"] = tok
+                a["_dl"] = a.get("url") if tok else a.get("browser_download_url")
+            out.append(rel)
+    return out
+
+
+def _gh_version_txt():
+    """version.txt (API had khatam ho to) — dono repos mein se sab se bara."""
+    best = ""
+    for owner, tok in _gh_sources():
+        try:
+            v = _gh_open(_gh_raw(owner, tok, "version.txt") + f"?t={int(time.time())}", tok,
+                         timeout=15).read().decode().strip().split()[0]
+            if not best or _ver_tuple(v) > _ver_tuple(best):
+                best = v
+        except Exception:
+            pass
+    return best
 
 
 def _ver_tuple(v):
@@ -126,11 +216,8 @@ def _ver_tuple(v):
 
 def _latest_release_version():
     """Releases me se Facebook Uploader ka newest tag (fbu-v...) ka version."""
-    import urllib.request
-    listing = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases"
     try:
-        req = urllib.request.Request(listing, headers={"User-Agent": "fbuploader"})
-        rels = json.loads(urllib.request.urlopen(req, timeout=20).read().decode())
+        rels = _gh_releases()
         # GitHub ki tarteeb par bharosa nahi — sab fbu tags mein se sab se bara version
         vers = [rel.get("tag_name", "")[len("fbu-v"):] for rel in rels
                 if rel.get("tag_name", "").startswith("fbu-v") and not rel.get("draft")]
@@ -147,27 +234,27 @@ def check_update():
         latest = _latest_release_version()
         if not latest:
             # fallback: version.txt
-            import urllib.request
-            req = urllib.request.Request(VERSION_URL + f"?t={int(time.time())}", headers={"User-Agent": "fbuploader"})
-            latest = urllib.request.urlopen(req, timeout=15).read().decode().strip().split()[0]
+            latest = _gh_version_txt()
+            if not latest:
+                raise RuntimeError("GitHub not reachable (update token?)")
         has = _ver_tuple(latest) > _ver_tuple(APP_VERSION)
         return has, latest, ""
     except Exception as e:
         return False, "", str(e)
 
 
-def _download_resume(url, dest, log=print, tries=8):
+def _download_resume(url, dest, log=print, tries=8, token=""):
     """Bari file download — internet toote to wahin se resume (Range)."""
-    import urllib.request
     total = None
     for attempt in range(1, tries + 1):
         have = os.path.getsize(dest) if os.path.exists(dest) else 0
         headers = {"User-Agent": "dkfbu"}
+        if token or "api.github.com/" in url:
+            headers["Accept"] = "application/octet-stream"     # private repo: API se asset
         if have:
             headers["Range"] = f"bytes={have}-"
         try:
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with _gh_open(url, token, headers, timeout=60) as r:
                 if have and r.status != 206:      # server ne resume nahi kiya
                     have = 0
                     mode = "wb"
@@ -228,18 +315,14 @@ def _do_update(log=print):
     try:
         if getattr(sys, "frozen", False):
             # .exe mode -> releases me se Facebook Uploader ka .exe dhoondo
-            listing = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases"
-            try:
-                req = urllib.request.Request(listing, headers={"User-Agent": "fbuploader"})
-                rels = json.loads(urllib.request.urlopen(req, timeout=20).read().decode())
-            except Exception:
-                rels = []
+            rels = _gh_releases()
             if not rels:
-                # API band (had poori) -> version.txt + seedha download link
+                # API band (had poori) -> purani public repo ka version.txt + seedha download link
                 try:
-                    req = urllib.request.Request(VERSION_URL + f"?t={int(time.time())}", headers={"User-Agent": "fbuploader"})
+                    req = urllib.request.Request(_gh_raw(OLD_GITHUB_OWNER, "", "version.txt") + f"?t={int(time.time())}",
+                                                 headers={"User-Agent": "fbuploader"})
                     v_ = urllib.request.urlopen(req, timeout=15).read().decode().strip().split()[0]
-                    u_ = (f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/download/fbu-v{v_}/"
+                    u_ = (f"https://github.com/{OLD_GITHUB_OWNER}/{GITHUB_REPO}/releases/download/fbu-v{v_}/"
                           f"Facebook_Uploader-v{v_}.exe")
                     sz = 0
                     try:
@@ -247,7 +330,8 @@ def _do_update(log=print):
                         sz = int(urllib.request.urlopen(hr, timeout=30).headers.get("Content-Length") or 0)
                     except Exception:
                         pass
-                    rels = [{"assets": [{"name": f"Facebook_Uploader-v{v_}.exe", "browser_download_url": u_, "size": sz}]}]
+                    rels = [{"assets": [{"name": f"Facebook_Uploader-v{v_}.exe", "browser_download_url": u_,
+                                         "_dl": u_, "_token": "", "size": sz}]}]
                 except Exception:
                     rels = []
             # --- chhota update (sirf code, ~0.5 MB) agar exe ka core wahi hai ---
@@ -273,7 +357,8 @@ def _do_update(log=print):
                             part = os.path.join(cd, "fb_uploader.py.download")
                             if os.path.exists(part):
                                 os.remove(part)
-                            _download_resume(a["browser_download_url"], part, log)
+                            _download_resume(a.get("_dl") or a["browser_download_url"], part, log,
+                                             token=a.get("_token", ""))
                             src = open(part, encoding="utf-8").read()
                             compile(src, "fb_uploader.py", "exec")          # kharab file kabhi nahi lagegi
                             if f'APP_VERSION = "{topv}"' not in src:
@@ -303,13 +388,15 @@ def _do_update(log=print):
             except Exception as e:
                 log(f"Update: chhota update nahi chala ({e}) — poora update...")
             url = None
+            url_tok = ""
             want_size = 0
             for rel in rels:   # newest first
                 for a in rel.get("assets", []):
                     nm = a.get("name", "").lower()
                     if nm.endswith(".exe") and "setup" not in nm and \
                        ("facebook" in nm or "fb_uploader" in nm or "fbu" in nm):
-                        url = a["browser_download_url"]; want_size = int(a.get("size") or 0); break
+                        url = a.get("_dl") or a["browser_download_url"]; url_tok = a.get("_token", "")
+                        want_size = int(a.get("size") or 0); break
                 if url:
                     break
             if not url:
@@ -324,7 +411,7 @@ def _do_update(log=print):
                     os.remove(part)
             except Exception:
                 pass
-            _download_resume(url, part, log)
+            _download_resume(url, part, log, token=url_tok)
             # poori aur sahi file? (size + exe header) — warna install mat karo
             got = os.path.getsize(part) if os.path.exists(part) else 0
             with open(part, "rb") as _f:
@@ -365,8 +452,13 @@ def _do_update(log=print):
         else:
             # source mode -> naya fb_uploader.py
             here = os.path.abspath(__file__)
-            req = urllib.request.Request(RAW_PY_URL, headers={"User-Agent": "fbuploader"})
-            code = urllib.request.urlopen(req, timeout=20).read()
+            code = b""
+            for owner, tok in _gh_sources():
+                try:
+                    code = _gh_open(_gh_raw(owner, tok, "fb_uploader.py"), tok).read()
+                    break
+                except Exception:
+                    continue
             if b"APP_VERSION" not in code:
                 log("Update: file theek nahi mili.")
                 return False
@@ -22330,6 +22422,8 @@ downloads and replaces itself, then restarts. No manual download needed.
         ttk.Checkbutton(ur, text=T("Auto-update", "Auto-update"),
                         variable=self.set_auto_upd,
                         command=lambda: save_settings({"auto_update": bool(self.set_auto_upd.get())})).pack(side="left", padx=12)
+        ttk.Button(ur, text=T("Update token...", "Update token..."),
+                   command=self._set_update_token).pack(side="left", padx=4)
         ttk.Label(upd, text=T("One click checks GitHub and updates — no need to re-download.",
                               "Aik click GitHub se check kar ke update kar deta hai — dobara download nahi."),
                   foreground="#8ea0bd").pack(anchor="w", padx=10, pady=(0, 6))
@@ -22840,6 +22934,45 @@ downloads and replaces itself, then restarts. No manual download needed.
         p = filedialog.askopenfilename(title="ldconsole.exe", filetypes=[("ldconsole", "ldconsole.exe"), ("Programs", "*.exe"), ("All", "*.*")])
         if p:
             self.set_ld_path.set(p)
+
+    def _set_update_token(self):
+        """Private repo ka GitHub token (sirf read). Har PC par aik dafa."""
+        from tkinter import simpledialog
+        has = bool(_update_token())
+        t = simpledialog.askstring(
+            T("Update token", "Update token"),
+            T("Paste the GitHub token for updates (private repo).\n"
+              + ("A token is already set. Leave empty to remove it." if has else "No token set yet."),
+              "Update ke liye GitHub token paste karein (private repo).\n"
+              + ("Token pehle se laga hai. Khaali chhoren to hat jayega." if has else "Abhi koi token nahi laga.")),
+            show="*", parent=self)
+        if t is None:
+            return
+        t = t.strip()
+        fp = os.path.join(DATA_DIR, UPDATE_TOKEN_NAME)
+        try:
+            os.makedirs(DATA_DIR, exist_ok=True)
+            if t:
+                with open(fp, "w", encoding="utf-8") as f:
+                    f.write(t)
+            elif os.path.exists(fp):
+                os.remove(fp)
+        except Exception as e:
+            messagebox.showerror("Update token", str(e)); return
+        if not t:
+            self.update_lbl.config(text=T("Token removed.", "Token hata diya."))
+            return
+        self.update_lbl.config(text=T("Testing token...", "Token check ho raha..."))
+
+        def test():
+            try:
+                _gh_open(f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}", t, timeout=15).read()
+                msg = T("Token OK — updates now come from the private repo.",
+                        "Token theek hai — update ab private repo se aayega.")
+            except Exception as e:
+                msg = T(f"Token not working: {str(e)[:50]}", f"Token kaam nahi kar raha: {str(e)[:50]}")
+            self.after(0, lambda: self.update_lbl.config(text=msg))
+        threading.Thread(target=test, daemon=True).start()
 
     def _check_update_click(self):
         self.update_lbl.config(text=T("Checking...", "Check ho raha..."))
