@@ -2874,8 +2874,9 @@ def _now_str():
 # ============================================================
 LIC_N = int("23865847406916263419611540106437989866924156495821584680249183874285501448269043955563420687110555944714907474639275490018179532216331020459998737893362850467263349748894376167727566575465505139937693164376448891836031126700850106402320369894294254743875140102179023762571758946399923157544232251435063575188716620452289053160152925418619627195280136537747202619582541205148866147974037044104671227314820883778912596218830637055091416954478342377550898632660484191460876810133026582382692986622842677916970364468474883891069781537105864157956727632285337385114605455818382743466460444022248926201114937855738122253861")
 LIC_E = 65537
+# Cancel list ab nayi PRIVATE repo mein (Update token se padhi jati hai); purani public repo sirf fallback.
 LIC_REVOKE_URL = "https://raw.githubusercontent.com/kashif55505/my-apps/main/facebook-uploader/licenses_revoked.json"
-LIC_REVOKE_API = "repos/kashif55505/my-apps/contents/facebook-uploader/licenses_revoked.json"
+LIC_REVOKE_API = "repos/daaniim073/my-apps/contents/facebook-uploader/licenses_revoked.json"
 _LIC = {"ok": None, "owner": False, "info": {}, "why": ""}
 
 
@@ -2970,9 +2971,19 @@ def lic_revoked_list(force=False):
         c = {"t": 0, "ids": []}
     if force or time.time() - c.get("t", 0) > 3 * 3600:
         try:
-            import urllib.request
-            r = urllib.request.urlopen(LIC_REVOKE_URL + f"?t={int(time.time())}", timeout=15)
-            j = json.loads(r.read().decode())
+            j = None
+            t = _update_token()
+            if t:                                   # pehle nayi private repo
+                try:
+                    r = _gh_open("https://api.github.com/" + LIC_REVOKE_API + f"?ref=main&t={int(time.time())}", t,
+                                 headers={"Accept": "application/vnd.github.raw"}, timeout=15)
+                    j = json.loads(r.read().decode())
+                except Exception:
+                    j = None
+            if j is None:                           # phir purani public repo (jab tak maujood hai)
+                import urllib.request
+                r = urllib.request.urlopen(LIC_REVOKE_URL + f"?t={int(time.time())}", timeout=15)
+                j = json.loads(r.read().decode())
             c = {"t": time.time(), "ids": list(j.get("revoked", []))}
             json.dump(c, open(cache, "w", encoding="utf-8"))
         except Exception:
@@ -12088,6 +12099,31 @@ class Automation:
                 return True
         self.log(T(f"    switch FAILED: target={name} ids={','.join(sorted(ids)) or '?'} now={aname or 'personal'} (id {aid or '-'})",
                    f"    switch NAKAAM: target={name} ids={','.join(sorted(ids)) or '?'} abhi={aname or 'personal'} (id {aid or '-'})"))
+        # Danish 23-Dec: wajah bhi batao (har baar sirf 'Page switch failed' kaafi nahi)
+        try:
+            bt = self._body_snip(4000).lower()
+            why = ""
+            for keys, msg in (
+                (("secure your account", "confirm it's you", "confirm your identity", "checkpoint", "we suspended",
+                  "your account has been locked", "enter the code"), "ID par Facebook security check (aap khud kholein)"),
+                (("re-enter your password", "enter your password", "please re-enter"), "Facebook password maang raha hai"),
+                (("you don't have access", "you no longer have access", "content isn't available", "this page isn't available"),
+                 "is ID ke paas ab is page ka access nahi"),
+                (("log in", "create new account", "forgot password"), "ID logout ho gayi"),
+            ):
+                if any(k in bt for k in keys):
+                    why = msg; break
+            try:
+                ddir = os.path.join(DATA_DIR, "ld_dumps"); os.makedirs(ddir, exist_ok=True)
+                safe = "".join(c if c.isalnum() else "_" for c in name)[:40]
+                self.page.screenshot(path=os.path.join(ddir, f"{time.strftime('%Y%m%d_%H%M%S')}_switchfail_{safe}.png"))
+            except Exception:
+                pass
+            if why:
+                self.last_switch_reason = why
+                self.log(T(f"    reason: {why}", f"    wajah: {why}"))
+        except Exception:
+            pass
         return False
 
     # ---------- Navigation ----------
@@ -12161,6 +12197,9 @@ class Automation:
                     if getattr(self, "last_switch_reason", "") == "deactivated":
                         self.last_error = T("Page is DEACTIVATED on Facebook — NOT posted (reactivate it in facebook.com/pages)",
                                             "Page Facebook par DEACTIVATED hai — post NAHI ki (facebook.com/pages se activate karein)")
+                    elif getattr(self, "last_switch_reason", ""):
+                        self.last_error = T(f"Could not switch to the page ({self.last_switch_reason}) — NOT posted",
+                                            f"Page par switch nahi ho saka ({self.last_switch_reason}) — post NAHI ki")
                     else:
                         self.last_error = T("Could not switch to the page — NOT posted (would have gone to the wrong page/profile)",
                                             "Page par switch nahi ho saka — post NAHI ki (warna ghalat page/profile par jati)")
@@ -12186,8 +12225,13 @@ class Automation:
             self._wait_after_upload(5)
             filled = self._fill_caption(caption)
             if not self._click_through_publish(caption if not filled else ""):
-                self.last_error = T("Publish button not found", "Publish button nahi mila")
-                self.last_post_state = "failed"
+                if getattr(self, "last_reject", ""):
+                    self.last_error = T(f"Facebook rejected this video ({self.last_reject}) — skipped, next video",
+                                        f"Facebook ne yeh video qabool nahi ki ({self.last_reject}) — chhor kar agli video")
+                    self.last_post_state = "rejected"
+                else:
+                    self.last_error = T("Publish button not found", "Publish button nahi mila")
+                    self.last_post_state = "failed"
                 return False
             st = self._verify_posted(timeout=45)
             self.last_post_state = st
@@ -12341,18 +12385,44 @@ class Automation:
             except Exception:
                 continue
 
+    def _upload_rejected(self):
+        """Facebook ne video hi qabool nahi ki ('Your file can't be uploaded') — to sahi wajah wapas."""
+        try:
+            txt = self._page_text().lower()
+        except Exception:
+            return ""
+        for w in ("file can't be uploaded", "file can\u2019t be uploaded", "file cannot be uploaded",
+                  "video can't be uploaded", "video can\u2019t be uploaded", "couldn't upload your video",
+                  "this file type isn't supported", "video is too short", "video is too long"):
+            if w in txt:
+                return w
+        return ""
+
     def _click_through_publish(self, caption=""):
-        for _ in range(7):
+        """Next... phir Publish/Post. Danish 23-Dec: Post button grey (video abhi upload/process ho rahi)
+        ho to foran 'Publish button not found' NAHI — 2 minute tak intezaar, aur FB reject kare to pehchano."""
+        self.last_reject = ""
+        t0 = time.time(); nexts = 0; waited_log = False
+        while time.time() - t0 < 120:
             if caption and self._fill_caption(caption):
                 caption = ""
+            rej = self._upload_rejected()
+            if rej:
+                self.last_reject = rej
+                return False
             self._ensure_publish_now()
             if self._click_exact(["Publish", "Share", "Post", "Share now", "Publish now", "Post now"]):
                 return True
-            if not self._click_exact(["Next"]):
-                break
-            time.sleep(2.5)
-        self._ensure_publish_now()
-        return self._click_exact(["Publish", "Share", "Post", "Share now", "Publish now"])
+            if nexts < 7 and self._click_exact(["Next"]):
+                nexts += 1
+                time.sleep(2.5)
+                continue
+            if not waited_log:
+                waited_log = True
+                self.log(T("Post button not ready yet (video still uploading) — waiting...",
+                           "Post button abhi tayyar nahi (video upload ho rahi) — intezaar..."))
+            time.sleep(3)
+        return False
 
     def _verify_posted(self, timeout=150):
         """Publish ke baad pakka karo: 'ok' / 'scheduled' / 'failed' / 'unconfirmed'."""
@@ -23398,8 +23468,8 @@ downloads and replaces itself, then restarts. No manual download needed.
                         _ov = (load_settings().get("page_videos", {}) or {}).get(page)
                         if _ov is not None:
                             _pp = _ov                          # is page ki apni ginti (Page List se)
-                    if _pp and len(todo) >= _pp:
-                        break                                  # har page par sirf itni videos
+                    if _pp and len(todo) >= _pp + 6:
+                        break                                  # har page par itni + 6 extra (fail ho to agli)
                     if len(todo) >= remaining_daily:
                         log(T(f"[{account['name']}] page daily limit reached.", f"[{account['name']}] page daily limit poori."))
                         break
@@ -23411,17 +23481,24 @@ downloads and replaces itself, then restarts. No manual download needed.
                     self._page_check_after(bot, tgt, page, account, log)
                     continue
 
+                # Danish 23-Dec: page ka target (3) poora — koi video fail/reject ho to us ki jagah agli
+                want_pg = min(len(todo), _pp) if _pp else len(todo)
                 rotation = max(1, cfg.get("rotation", 1))
                 imn, imx = cfg.get("interval", (40, 90))
                 for lp in range(1, rotation + 1):
                     if self.stop_flag.is_set():
                         break
                     n_ok_pg = 0
+                    n_fail_pg = 0
                     for i, (path, h) in enumerate(todo, 1):
-                        if self.stop_flag.is_set():
+                        if self.stop_flag.is_set() or n_ok_pg >= want_pg:
+                            break
+                        if n_fail_pg >= 4:
+                            log(T(f"[{account['name']}] {page}: 4 videos failed — leaving this page",
+                                  f"[{account['name']}] {page}: 4 videos fail — yeh page chhor rahe hain"))
                             break
                         t_post = time.time()
-                        log(T(f"[{account['name']}] {i}/{len(todo)}: {os.path.basename(path)}", f"[{account['name']}] {i}/{len(todo)}: {os.path.basename(path)}"))
+                        log(T(f"[{account['name']}] {n_ok_pg + 1}/{want_pg}: {os.path.basename(path)}", f"[{account['name']}] {n_ok_pg + 1}/{want_pg}: {os.path.basename(path)}"))
                         try:
                             sc = sidecar_caption(path)
                             # video ka apna caption (TikTok) — jaisa hai waisa (hashtags na hon to nahi); warna page hashtags
@@ -23439,7 +23516,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                         if not ok and getattr(bot, "last_post_state", "") == "noswitch":
                             # video bilkul theek hai — sirf page switch nahi hua: file wahin rahe, is page ko chhoro
                             add_page_history(page, path, "fail", bot.last_error or "")
-                            post_log_add(page, False, f"{n_ok_pg}|{len(todo)}", count_unposted(page, pf), bot.last_error or "", account["id"], "Browser", activity=cfg.get("activity", ""))
+                            post_log_add(page, False, f"{n_ok_pg}|{want_pg}", count_unposted(page, pf), bot.last_error or "", account["id"], "Browser", activity=cfg.get("activity", ""))
                             break
                         if ok:
                             if not allow_dup:
@@ -23447,7 +23524,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                             inc_page_posted(page)
                             add_page_history(page, path, "success", "")
                             n_ok_pg += 1
-                            post_log_add(page, True, f"{n_ok_pg}|{len(todo)}", count_unposted(page, pf), "", account["id"], "Browser", activity=cfg.get("activity", ""))
+                            post_log_add(page, True, f"{n_ok_pg}|{want_pg}", count_unposted(page, pf), "", account["id"], "Browser", activity=cfg.get("activity", ""))
                             if kind == "reel" and cfg.get("story_after") and not self.stop_flag.is_set():
                                 try:
                                     bot.post_story_file(path)
@@ -23463,10 +23540,11 @@ downloads and replaces itself, then restarts. No manual download needed.
                                 except Exception as e:
                                     log(T(f"delete failed: {e}", f"delete fail: {e}"))
                         else:
+                            n_fail_pg += 1
                             add_page_history(page, path, "fail", bot.last_error or T("post did not happen", "post nahi hui"))
                             if lv_short_err(bot.last_error) in PAGE_ISSUE_LABELS:
                                 page_stats_set(page, status=lv_short_err(bot.last_error))
-                            post_log_add(page, False, f"{n_ok_pg}|{len(todo)}",
+                            post_log_add(page, False, f"{n_ok_pg}|{want_pg}",
                                          count_unposted(page, pf), bot.last_error or "", account["id"], "Browser",
                                          activity=cfg.get("activity", ""))
                             # fail -> delete NAHI, page folder ke andar 'Failed' folder mein
@@ -23475,8 +23553,10 @@ downloads and replaces itself, then restarts. No manual download needed.
                                 mark_uploaded(page, h)
                             if tgt is targets[-1] and os.path.exists(path):
                                 try:
+                                    _st = getattr(bot, "last_post_state", "")
                                     fdir = os.path.join(os.path.dirname(path),
-                                                        "Unconfirmed" if getattr(bot, "last_post_state", "") == "unconfirmed" else "Failed")
+                                                        "Unconfirmed" if _st == "unconfirmed" else
+                                                        "Rejected by FB" if _st == "rejected" else "Failed")
                                     os.makedirs(fdir, exist_ok=True)
                                     shutil.move(path, os.path.join(fdir, os.path.basename(path)))
                                     side = os.path.splitext(path)[0] + ".txt"
@@ -23489,7 +23569,7 @@ downloads and replaces itself, then restarts. No manual download needed.
                                           f"[{account['name']}] 'Failed' folder mein rakh di (delete nahi): {os.path.basename(path)}"))
                                 except Exception as e:
                                     log(f"move to Failed: {e}")
-                        if i < len(todo) and not self.stop_flag.is_set():
+                        if i < len(todo) and n_ok_pg < want_pg and not self.stop_flag.is_set():
                             # waqfa = ek post SHURU hone se agli post shuru hone tak (jo likha hai wahi).
                             # upload mein jitna waqt laga woh isi mein se katega.
                             gap = random.randint(min(imn, imx), max(imn, imx)) if (imn or imx) else random.randint(40, 90)
