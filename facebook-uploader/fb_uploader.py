@@ -818,7 +818,32 @@ def _port_open(port, timeout=1.0):
         return False
 
 
-def wg_ensure(name, log=print):
+def _wg_pin_endpoint(name, conf, log=print, fresh=False):
+    """Danish 28-Dec: IDs baar baar logout — Surfshark ka host (us-mia.prod.surfshark.com) har dafa
+    ALAG server/IP deta tha, Facebook ko har run naya IP dikhta tha. Ab har tunnel ka server IP pehli dafa
+    resolve kar ke yaad (settings 'wg_pins') — har dafa WAHI server, wahi IP."""
+    import re as _re, socket as _sk
+    m = _re.search(r"^(\s*Endpoint\s*=\s*)([^\s:]+):(\d+)\s*$", conf, _re.M | _re.I)
+    if not m:
+        return conf
+    host, port = m.group(2), m.group(3)
+    if _re.fullmatch(r"[\d.]+", host):
+        return conf                                   # pehle se IP
+    pins = dict(load_settings().get("wg_pins") or {})
+    ip = "" if fresh else pins.get(name, "")
+    if not ip:
+        try:
+            ip = _sk.gethostbyname(host)
+        except Exception:
+            return conf
+        pins[name] = ip
+        save_settings({"wg_pins": pins})
+        log(T(f"VPN tunnel '{name}': server fixed to {ip} (same IP every run).",
+              f"VPN tunnel '{name}': server {ip} pakka kar diya (har run wahi IP)."))
+    return conf[:m.start()] + f"{m.group(1)}{ip}:{port}" + conf[m.end():]
+
+
+def wg_ensure(name, log=print, _fresh=False):
     """Tunnel chalao (agar band hai). Return local port."""
     t = next((x for x in wg_list() if x["name"] == name), None)
     if not t:
@@ -836,6 +861,7 @@ def wg_ensure(name, log=print):
         cfg = os.path.join(TUNNEL_DIR, f"{name}.conf")
         conf = "\n".join(l for l in t["conf"].splitlines()
                          if not l.strip().lower().startswith(("postup", "postdown", "predown", "preup", "table", "saveconfig")))
+        conf = _wg_pin_endpoint(name, conf, log, fresh=_fresh)
         body = conf.strip() + f"\n\n[Socks5]\nBindAddress = 127.0.0.1:{t['port']}\n"
         try:
             with open(cfg, "w", encoding="utf-8") as f:
@@ -850,6 +876,18 @@ def wg_ensure(name, log=print):
             log(T(f"VPN tunnel '{name}' up (127.0.0.1:{t['port']}).", f"VPN tunnel '{name}' chal gaya."))
             return t["port"]
         time.sleep(0.5)
+    if not _fresh and (load_settings().get("wg_pins") or {}).get(name):
+        # pakka kiya server band ho gaya ho — naya server pakka kar ke ek dafa dobara
+        log(T(f"VPN tunnel '{name}': saved server not answering — picking a new one.",
+              f"VPN tunnel '{name}': purana server jawab nahi de raha — naya chun rahe hain."))
+        with _WG_LOCK:
+            pr = _WG_PROCS.pop(name, None)
+            if pr:
+                try:
+                    pr.terminate()
+                except Exception:
+                    pass
+        return wg_ensure(name, log, _fresh=True)
     raise RuntimeError(f"tunnel '{name}' did not start (check the .conf file)")
 
 
