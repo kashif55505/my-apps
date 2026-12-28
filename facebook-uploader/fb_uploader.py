@@ -5924,8 +5924,27 @@ def ld_update_acc(idx, **kw):
         ld_save_accounts(d)
 
 
-def ld_pages():
-    return _load(LD_PAGE_FILE, []) or []
+def ld_page_is_profile(p, accs=None):
+    """Danish 28-Dec: Bob Prime ID (profile) ko bhi 'page' samajhta tha. Jis row ka UID ya naam
+    usi LD ki ID (account) jaisa ho, woh page nahi — ID hai."""
+    try:
+        a = (accs if accs is not None else ld_accounts()).get(str(p.get("ld"))) or {}
+        uid, nm = str(p.get("uid") or "").strip(), str(p.get("name") or "").strip().lower()
+        auid, anm = str(a.get("uid") or "").strip(), str(a.get("name") or "").strip().lower()
+        return bool((uid and auid and uid == auid) or (nm and anm and nm == anm))
+    except Exception:
+        return False
+
+
+def ld_pages(include_ids=None):
+    """Page Manager / posting ki list. IDs (profiles) shamil NAHI — jab tak 'IDs ko bhi page maano' ON na ho."""
+    lst = _load(LD_PAGE_FILE, []) or []
+    if include_ids is None:
+        include_ids = bool(ld_cfg().get("pages_include_ids", False))
+    if include_ids:
+        return lst
+    accs = ld_accounts()
+    return [p for p in lst if not ld_page_is_profile(p, accs)]
 
 
 def ld_save_pages(lst):
@@ -6601,7 +6620,10 @@ class LDRunner:
                     ld_report_add({"ld": idx, "account": p_.get("name"), "ip": iploc,
                                    "activity": {"dashboard": "Check Dashboard", "delete_posts": "Delete Posts",
                                                 "join_group": "Join Group"}[kind],
-                                   "status": "OK" if ok else "-", "error": "" if ok else msg, "posted": msg if ok else ""})
+                                   "status": "OK" if ok else "-", "error": "" if ok else msg,
+                                   # Danish 28-Dec: dashboard check mein 'Posted' khaali — Monetize/Reach/Followers/
+                                   # Engage/Page Status apne khaanon mein (page_stats se) aate hain
+                                   "posted": "" if kind == "dashboard" else (msg if ok else "")})
                     try:
                         self.app.after(0, self.app._ldp_pm_refresh)
                     except Exception:
@@ -21570,6 +21592,18 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         en = tk.Entry(top, textvariable=self._ldp_pm_q, bg=B["panel2"], fg=B["text"], insertbackground="white", relief="flat", width=22)
         en.pack(side="left", padx=6, ipady=3); en.bind("<KeyRelease>", lambda e: self._ldp_pm_refresh())
         btn(top, "⟳ Refresh", self._ldp_pm_refresh).pack(side="left", padx=6)
+        btn(top, "✓ Select all", lambda: (self._ldp_pm.checked.update(r[0] for r in self._ldp_pm.rows if r[2] != "sep"),
+                                          self._ldp_pm._draw())).pack(side="left", padx=4)
+        btn(top, "✗ None", lambda: (self._ldp_pm.checked.clear(), self._ldp_pm.selected.clear(),
+                                    self._ldp_pm._draw())).pack(side="left", padx=4)
+        self._ldp_pm_ids = tk.IntVar(value=1 if ld_cfg().get("pages_include_ids") else 0)
+
+        def _ids_toggle():
+            ld_save_cfg(pages_include_ids=bool(self._ldp_pm_ids.get()))
+            self._ldp_pm_refresh()
+        tk.Checkbutton(top, text=T("Treat IDs as pages too", "IDs ko bhi page maano"), variable=self._ldp_pm_ids,
+                       command=_ids_toggle, bg=B["panel"], fg=B["text"], selectcolor=B["panel2"],
+                       activebackground=B["panel"], activeforeground=B["text"]).pack(side="left", padx=8)
         self._ldp_pm_foot = lab(top, "", fg=B["muted"]); self._ldp_pm_foot.pack(side="right")
         cols = [("no", "No."), ("ld", "LD"), ("pg", "Page Name"), ("uid", "ID"), ("fol", "Followers"), ("mon", "Monetization"),
                 ("rch", "Reach"), ("eng", "Engage"), ("pc", "Posts"), ("st", "Status"), ("upd", "Last Update"), ("grp", "Group")]
@@ -21628,6 +21662,8 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
         m.add_separator()
         m.add_command(label="✔  Select", command=lambda: (tbl.checked.update(ids), tbl._draw()))
         m.add_command(label="☐  Unselect", command=lambda: ([tbl.checked.discard(x) for x in ids], tbl._draw()))
+        m.add_command(label="✔✔  Select all", command=lambda: (tbl.checked.update(r[0] for r in tbl.rows if r[2] != "sep"), tbl._draw()))
+        m.add_command(label="☐☐  Unselect all", command=lambda: (tbl.checked.clear(), tbl.selected.clear(), tbl._draw()))
         def select_to():
             keys = [r[0] for r in tbl.rows] if hasattr(tbl, "rows") else []
             if k in keys and tbl.checked:
@@ -21635,8 +21671,20 @@ class App(EditMenuMixin, SourcesMixin, ProUIMixin, ApiPagesMixin, tk.Tk):
                 tbl.checked.update(keys[min(idxs):max(idxs) + 1]); tbl._draw()
         m.add_command(label="⇣  Select to here", command=select_to)
         mg = tk.Menu(m, tearoff=0)
-        for g in sorted({p.get("group") for p in ld_pages() if p.get("group")}):
+        # Danish 28-Dec: pages ka apna group + LDPlayer groups (Bob ke device groups) — khaali menu nahi
+        _pg = sorted({p.get("group") for p in ld_pages() if p.get("group")})
+        for g in _pg:
             mg.add_command(label=g, command=lambda g=g: (tbl.checked.update(p["id"] for p in ld_pages() if p.get("group") == g), tbl._draw()))
+        for g in ld_cfg().get("groups", []) or []:
+            gn, gids = g.get("name", ""), {int(x) for x in (g.get("ids") or []) if str(x).lstrip("-").isdigit()}
+            if gn and gids and gn not in _pg:
+                mg.add_command(label=f"LD group: {gn}",
+                               command=lambda gids=gids: (tbl.checked.update(p["id"] for p in ld_pages()
+                                                                             if str(p.get("ld", "")).isdigit() and int(p["ld"]) in gids),
+                                                          tbl._draw()))
+        if not mg.index("end") and mg.index("end") != 0:
+            mg.add_command(label=T("(no groups yet — use 'Add to group…')", "(abhi koi group nahi — 'Add to group…' se banayein)"),
+                           state="disabled")
         m.add_cascade(label="☑  Multiple select ▸ By group", menu=mg)
         m.add_command(label="➕  Add to group…", command=lambda: self._ldp_pm_group(ids))
         me = tk.Menu(m, tearoff=0)
