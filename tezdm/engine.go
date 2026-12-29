@@ -82,6 +82,10 @@ func looksLikeErrorPage(resp *http.Response, filename string) bool {
 	if !strings.HasPrefix(ct, "text/html") {
 		return false
 	}
+	// the server itself says "save this as a file": a real download, even if labelled HTML
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Disposition"))), "attachment") {
+		return false
+	}
 	ext := strings.ToLower(filepath.Ext(filename))
 	return ext != ".html" && ext != ".htm" && ext != ".php" && ext != ".asp" && ext != ".aspx" && ext != ""
 }
@@ -403,7 +407,7 @@ var httpClient = &http.Client{Transport: &http.Transport{
 	IdleConnTimeout:       60 * time.Second,
 	DisableCompression:    true,
 	TLSHandshakeTimeout:   20 * time.Second,
-	ResponseHeaderTimeout: 30 * time.Second,
+	ResponseHeaderTimeout: 90 * time.Second, // some sites build the file (PDF, report) before answering
 	ForceAttemptHTTP2:     false,
 	TLSNextProto:          map[string]func(string, *tls.Conn) http.RoundTripper{},
 }}
@@ -478,16 +482,37 @@ func (t *Task) probe(ctx context.Context) error {
 	return t.probeURL(ctx, t.URL, true)
 }
 
+// Servers that fail when asked for a part (Range) of a generated file
+func rangeRefused(code int) bool {
+	switch code {
+	case 400, 403, 405, 406, 409, 412, 416, 500, 501, 502, 503:
+		return true
+	}
+	return false
+}
+
 func (t *Task) probeURL(ctx context.Context, u string, followDrive bool) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	get := func(withRange bool) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+		if err != nil {
+			return nil, err
+		}
+		t.reqHeaders(req)
+		if withRange {
+			req.Header.Set("Range", "bytes=0-")
+		}
+		return clientFor(u).Do(req)
+	}
+	resp, err := get(true)
 	if err != nil {
 		return err
 	}
-	t.reqHeaders(req)
-	req.Header.Set("Range", "bytes=0-")
-	resp, err := clientFor(u).Do(req)
-	if err != nil {
-		return err
+	if rangeRefused(resp.StatusCode) {
+		// ask once more like a browser does, without Range: then it is one connection, no resume
+		if r2, err2 := get(false); err2 == nil {
+			resp.Body.Close()
+			resp = r2
+		}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
@@ -1078,6 +1103,7 @@ type Pending struct {
 	Format   string `json:"format"`
 	Dir      string `json:"dir"`
 	OrigURL  string `json:"origUrl"` // the link before redirects (from Chrome)
+	Check    bool   `json:"check"`   // Chrome's download waits: answer whether TezDM can take it
 }
 
 func (p *Pending) headers() map[string]string {
@@ -1394,4 +1420,16 @@ func nameFromURL(raw string) string {
 		}
 	}
 	return raw
+}
+
+// CheckLink: can TezDM download this link itself? Asked by the extension while Chrome's
+// own download waits, so a link TezDM cannot get (sign-in, one-time, web page) stays with Chrome.
+func CheckLink(p *Pending, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	t := &Task{URL: p.URL, Headers: p.headers(), Filename: p.Filename, Dir: os.TempDir()}
+	if t.Filename == "" {
+		t.Filename = "download"
+	}
+	return t.probe(ctx)
 }

@@ -146,6 +146,13 @@ func (s *Server) routes() http.Handler {
 		if p.Kind == "" {
 			p.Kind = "file"
 		}
+		if p.Check && p.Kind == "file" && p.Format == "" {
+			if err := CheckLink(&p, 25*time.Second); err != nil {
+				// TezDM cannot get it: Chrome goes on with its own download
+				writeJSON(w, 200, map[string]interface{}{"ok": true, "take": false, "error": err.Error()})
+				return
+			}
+		}
 		if p.Format != "" {
 			// quality was already chosen on the video button: start right away
 			s.addPending(&p, "", "", true)
@@ -154,7 +161,7 @@ func (s *Server) routes() http.Handler {
 		} else {
 			s.addPending(&p, "", "", true)
 		}
-		writeJSON(w, 200, map[string]bool{"ok": true})
+		writeJSON(w, 200, map[string]bool{"ok": true, "take": true})
 	})
 
 	// The extension reports the newest version it found on the release page

@@ -44,14 +44,15 @@ async function cookieHeader(url) {
   } catch (e) { return ""; }
 }
 
-async function requestBody({ url, filename, referer, kind = "file", format = "", origUrl = "" }) {
+async function requestBody({ url, filename, referer, kind = "file", format = "", origUrl = "", check = false }) {
   return {
     url, origUrl, filename: filename || "", referer: referer || "",
     cookies: await cookieHeader(url),
-    userAgent: navigator.userAgent, kind, format
+    userAgent: navigator.userAgent, kind, format, check
   };
 }
 
+// Returns false when TezDM says it cannot download the link itself (check: true)
 async function sendToApp(opts) {
   const r = await fetch(APP + "/add", {
     method: "POST",
@@ -59,7 +60,8 @@ async function sendToApp(opts) {
     body: JSON.stringify(await requestBody(opts))
   });
   if (!r.ok) throw new Error("The app rejected the request");
-  return true;
+  const j = await r.json().catch(() => ({}));
+  return j.take !== false;
 }
 
 // Chrome stops an idle service worker after ~30 s; keep it awake during long lookups
@@ -92,14 +94,27 @@ chrome.downloads.onCreated.addListener(async (item) => {
   if (s.minSizeKB > 0 && item.fileSize > 0 && item.fileSize < s.minSizeKB * 1024) return;
   if (!(await appAlive())) return;                // app closed -> normal Chrome download
 
-  try { await chrome.downloads.cancel(item.id); } catch (e) {}
-  try { await chrome.downloads.erase({ id: item.id }); } catch (e) {}
-
+  // Chrome's download waits while TezDM checks the link. If TezDM can't get the file
+  // (sign-in only, one-time link, the site sends a web page...), Chrome simply goes on.
+  let paused = false;
+  try { await chrome.downloads.pause(item.id); paused = true; } catch (e) {}
+  let take = false;
   try {
-    await sendToApp({ url, origUrl: item.url, filename: baseName(item.filename), referer: item.referrer, kind: "file" });
-  } catch (e) {
+    take = await keepAwake(sendToApp({ url, origUrl: item.url, filename: baseName(item.filename), referer: item.referrer, kind: "file", check: true }));
+  } catch (e) { take = false; }
+  if (take) {
+    try { await chrome.downloads.cancel(item.id); } catch (e) {}
+    try { await chrome.downloads.erase({ id: item.id }); } catch (e) {}
+    return;
+  }
+  if (paused) {
+    try { await chrome.downloads.resume(item.id); return; } catch (e) {}
+  }
+  // could not wait or continue Chrome's own download: start it again in Chrome
+  const [now] = await chrome.downloads.search({ id: item.id }).catch(() => []);
+  if (!now || now.state === "interrupted") {
     skipOnce.add(url);
-    chrome.downloads.download({ url });
+    chrome.downloads.download({ url: item.url });
   }
 });
 
