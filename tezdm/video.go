@@ -209,7 +209,19 @@ func ytBaseArgs() []string {
 
 // yt-dlp.exe starts a child process: kill the whole tree, and never wait forever for its output
 func ytCommand(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, ytdlpPath(), append(ytBaseArgs(), args...)...)
+	base := ytBaseArgs()
+	// the same proxy as Windows/Chrome (also a setup script's choice for this site)
+	for _, a := range args {
+		if strings.HasPrefix(a, "http://") || strings.HasPrefix(a, "https://") {
+			if req, err := http.NewRequest("GET", a, nil); err == nil {
+				if pu, _ := proxyFor(req); pu != nil {
+					base = append(base, "--proxy", pu.String())
+				}
+			}
+			break
+		}
+	}
+	cmd := exec.CommandContext(ctx, ytdlpPath(), append(base, args...)...)
 	hideWindow(cmd)
 	cmd.Cancel = func() error { return killTree(cmd) }
 	cmd.WaitDelay = 5 * time.Second

@@ -283,6 +283,78 @@ def t_all_types(group):
     return run
 
 
+def t_system_proxy():
+    """Windows' proxy setting (manual, then a setup script) is used like Chrome and IDM do"""
+    import socket, select, threading, winreg
+    seen = []
+
+    def tunnel(c):
+        try:
+            head = b""
+            while b"\r\n\r\n" not in head:
+                d = c.recv(4096)
+                if not d:
+                    return
+                head += d
+            line = head.split(b"\r\n")[0].decode()
+            method, target = line.split()[:2]
+            seen.append(target)
+            if method != "CONNECT":
+                c.sendall(b"HTTP/1.1 405 x\r\n\r\n"); return
+            host, port = target.rsplit(":", 1)
+            u = socket.create_connection((host, int(port)), timeout=30)
+            c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            socks = [c, u]
+            while True:
+                r, _, _ = select.select(socks, [], [], 60)
+                if not r:
+                    break
+                for s_ in r:
+                    d = s_.recv(65536)
+                    if not d:
+                        return
+                    (u if s_ is c else c).sendall(d)
+        except Exception:
+            pass
+        finally:
+            c.close()
+
+    ls = socket.socket(); ls.bind(("127.0.0.1", 0)); ls.listen(50)
+    pport = ls.getsockname()[1]
+    threading.Thread(target=lambda: [threading.Thread(target=tunnel, args=(ls.accept()[0],), daemon=True).start() for _ in iter(int, 1)], daemon=True).start()
+    put("proxy.pac", ('function FindProxyForURL(url, host) { if (shExpMatch(host, "*githubusercontent.com") || host == "github.com") return "PROXY 127.0.0.1:%d"; return "DIRECT"; }' % pport).encode())
+    key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Internet Settings", 0, winreg.KEY_ALL_ACCESS)
+    def setv(name, typ, val):
+        if val is None:
+            try: winreg.DeleteValue(key, name)
+            except OSError: pass
+        else:
+            winreg.SetValueEx(key, name, 0, typ, val)
+    out = []
+    try:
+        for mode in ("manual", "setup script"):
+            seen.clear()
+            if mode == "manual":
+                setv("ProxyEnable", winreg.REG_DWORD, 1); setv("ProxyServer", winreg.REG_SZ, "127.0.0.1:%d" % pport)
+                setv("ProxyOverride", winreg.REG_SZ, "<local>")
+            else:
+                setv("ProxyEnable", winreg.REG_DWORD, 0); setv("AutoConfigURL", winreg.REG_SZ, BASE + "proxy.pac")
+            time.sleep(11)  # TezDM reads the setting again every 10 s
+            name = "proxy-%s.json" % mode.replace(" ", "-")
+            url = "https://github.com/kashif55505/tezdm/raw/main/version.json?" + name
+            add(url, name)
+            t = wait_task(name, 90)
+            assert any("github" in x for x in seen), "%s proxy not used (proxy saw %s)" % (mode, seen)
+            body = json.load(open(os.path.join(t["dir"], t["name"]), encoding="utf-8"))
+            assert body.get("version"), "bad file through the proxy"
+            out.append("%s: %s" % (mode, ", ".join(sorted(set(seen)))))
+    finally:
+        setv("ProxyEnable", winreg.REG_DWORD, 0); setv("ProxyServer", winreg.REG_SZ, None); setv("AutoConfigURL", winreg.REG_SZ, None)
+        winreg.CloseKey(key)
+        time.sleep(11)
+    return "; ".join(out)
+
+
 def procs(pattern):
     """Running processes whose name matches: [(pid, command line)]"""
     import subprocess
@@ -366,6 +438,7 @@ check("Open on a deleted file gives a clear message", t_missing_open)
 check("Open folder", t_folder_actions)
 check("Folder browser (drives, new folder)", t_folder_browser)
 check("Update check from the public repository", t_update_check)
+check("Windows proxy setting is used (manual and setup script)", t_system_proxy)
 check("Video download (yt-dlp) and Open", t_video)
 check("Update button: installs silently and restarts by itself", t_self_update)  # last: restarts TezDM
 

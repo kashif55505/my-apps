@@ -402,7 +402,7 @@ func (t *Task) reqHeaders(req *http.Request) {
 // TCP connection (streams), so servers that limit speed per connection would give
 // no more speed than a single connection. Like IDM, every part gets its own connection.
 var httpClient = &http.Client{Transport: &http.Transport{
-	Proxy:                 http.ProxyFromEnvironment,
+	Proxy:                 proxyFor,
 	MaxIdleConnsPerHost:   64,
 	IdleConnTimeout:       60 * time.Second,
 	DisableCompression:    true,
@@ -416,7 +416,7 @@ var httpClient = &http.Client{Transport: &http.Transport{
 // HTTP/2 streams over one connection, like Chrome does: many separate connections from
 // one home connection get throttled there. Everything else: one connection per part.
 var httpClientH2 = &http.Client{Transport: &http.Transport{
-	Proxy:                 http.ProxyFromEnvironment,
+	Proxy:                 proxyFor,
 	MaxIdleConnsPerHost:   64,
 	IdleConnTimeout:       60 * time.Second,
 	DisableCompression:    true,
