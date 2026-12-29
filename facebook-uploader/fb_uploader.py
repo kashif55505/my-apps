@@ -1047,6 +1047,97 @@ def make_fingerprint(acc_id):
             "noise": rnd.randint(1, 10 ** 6)}
 
 
+# ============================================================
+# PRO CHROME (fingerprint-chromium) — AdsPower/ProfilePower jaisa anti-detect engine.
+# Fingerprint browser ke ANDAR (C++) badalta hai: workers/iframes samet, koi JS inject nahi,
+# is liye CreepJS/BrowserScan par "lies/headless" nahi aata. Sirf tab jab Settings > Engine = pro_chrome.
+# ============================================================
+_FPC_REPO = "adryfish/fingerprint-chromium"
+
+
+def _fpc_dir():
+    return os.path.join(DATA_DIR, "bin", "fingerprint-chromium")
+
+
+def _fpc_find():
+    """Pehle se maujood chrome.exe (apna download, ya PC par ProfilePower ka)."""
+    roots = [_fpc_dir()]
+    home = os.path.expanduser("~")
+    roots.append(os.path.join(home, "Documents", "ProfilePower", "engines", "fingerprint-chromium"))
+    best = None
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for dp, dn, fn in os.walk(root):
+            if ("chrome.exe" if os.name == "nt" else "chrome") in fn:
+                cand = os.path.join(dp, "chrome.exe" if os.name == "nt" else "chrome")
+                if best is None or cand > best:
+                    best = cand
+        if best:
+            return best
+    return None
+
+
+def _fpc_exe(log=print):
+    """fingerprint-chromium ka chrome.exe; na ho to GitHub se 1 dafa download (~220 MB)."""
+    found = _fpc_find()
+    if found:
+        return found
+    import zipfile as _zf
+    log(T("Downloading Pro Chrome anti-detect engine (one time, ~220 MB)...",
+          "Pro Chrome anti-detect engine download ho raha hai (sirf 1 dafa, ~220 MB)..."))
+    req = urllib.request.Request(f"https://api.github.com/repos/{_FPC_REPO}/releases/latest",
+                                 headers={"User-Agent": "dkfbu"})
+    rel = json.load(urllib.request.urlopen(req, timeout=60))
+    asset = None
+    for pat in ("windows_x64.zip", "windows-x64.zip", "win64.zip"):
+        asset = next((a for a in rel.get("assets", []) if pat in a["name"].lower()
+                      and "installer" not in a["name"].lower()), None)
+        if asset:
+            break
+    if not asset:
+        raise RuntimeError("Pro Chrome build not found on GitHub")
+    dest = os.path.join(_fpc_dir(), rel.get("tag_name", "latest"))
+    os.makedirs(dest, exist_ok=True)
+    tmp = os.path.join(_fpc_dir(), "_download.zip")
+    with urllib.request.urlopen(urllib.request.Request(asset["browser_download_url"],
+                                                       headers={"User-Agent": "dkfbu"}), timeout=900) as r, \
+            open(tmp, "wb") as out:
+        total, done, last = asset.get("size") or 1, 0, -10
+        while True:
+            ch = r.read(1 << 20)
+            if not ch:
+                break
+            out.write(ch)
+            done += len(ch)
+            pct = int(done * 100 / total)
+            if pct >= last + 10:
+                log(f"  Pro Chrome {pct}%")
+                last = pct
+    with _zf.ZipFile(tmp) as z:
+        z.extractall(dest)
+    try:
+        os.remove(tmp)
+    except Exception:
+        pass
+    found = _fpc_find()
+    if not found:
+        raise RuntimeError("Pro Chrome downloaded but chrome.exe not found")
+    log(T("Pro Chrome ready.", "Pro Chrome tayyar."))
+    return found
+
+
+def _fpc_args(fp, lang, tz):
+    """Har ID ka pakka fingerprint (seed hamesha same) + IP ke mutabiq timezone/zaban."""
+    seed = int(fp.get("noise") or 1) % 2147483647 or 1
+    a = [f"--fingerprint={seed}", "--fingerprint-platform=windows", "--fingerprint-brand=Chrome",
+         f"--fingerprint-hardware-concurrency={int(fp.get('cpu') or 8)}",
+         f"--accept-lang={lang},{lang.split('-')[0]}", "--disable-non-proxied-udp"]
+    if tz:
+        a.append(f"--timezone={tz}")
+    return a
+
+
 def _geo_for_proxy(proxy):
     """Proxy ke IP se timezone / language / location. Na mile to None."""
     import urllib.request
@@ -1517,7 +1608,18 @@ def fb_browser_launch(pw, account, cfg, headless=False, log=print):
         else:
             kw["proxy"] = proxy
     eng = cfg.get("fbb_engine", "chrome")      # asli Chrome = zyada natural
-    if eng == "chrome":
+    pro = eng == "pro_chrome"
+    if pro:
+        try:
+            kw["executable_path"] = _fpc_exe(log)
+            args.extend(_fpc_args(fp, lang, tz))
+            kw.pop("timezone_id", None)       # engine khud --timezone se lagata hai (workers samet)
+        except Exception as e:
+            pro = False
+            log(T(f"[{acc['name']}] Pro Chrome unavailable ({e}) — using Chrome.",
+                  f"[{acc['name']}] Pro Chrome nahi mila ({e}) — Chrome use ho raha hai."))
+            kw["channel"] = "chrome"
+    elif eng == "chrome":
         kw["channel"] = "chrome"
     elif eng == "msedge":
         kw["channel"] = "msedge"
@@ -1539,7 +1641,8 @@ def fb_browser_launch(pw, account, cfg, headless=False, log=print):
     except Exception:
         _grid_free(slot)
         raise
-    ctx.add_init_script(_stealth_js(fp, lang))
+    if not pro:                                   # Pro Chrome mein JS nahi (warna CreepJS "lies" pakadta hai)
+        ctx.add_init_script(_stealth_js(fp, lang))
     for i_, _pg in enumerate(list(ctx.pages)):     # sirf ek khaali tab rakho (purane tabs band)
         try:
             if i_ == 0:
@@ -22646,11 +22749,16 @@ downloads and replaces itself, then restarts. No manual download needed.
         fr = ttk.Frame(box); fr.pack(fill="x", padx=12, pady=6)
         L(fr, T("Engine:", "Engine:")).pack(side="left")
         self.set_fbb_engine = tk.StringVar(value=s.get("fbb_engine", "chrome"))
-        ttk.Combobox(fr, textvariable=self.set_fbb_engine, values=("chrome", "chromium", "msedge"),
-                     width=9, state="readonly", font=SF).pack(side="left", padx=6)
+        ttk.Combobox(fr, textvariable=self.set_fbb_engine, values=("chrome", "pro_chrome", "chromium", "msedge"),
+                     width=11, state="readonly", font=SF).pack(side="left", padx=6)
         L(fr, T("Per row:", "Ek line mein:")).pack(side="left", padx=(14, 0))
         self.set_fbb_row = tk.StringVar(value=str(s.get("fbb_per_row", 4)))
         tk.Spinbox(fr, from_=1, to=10, textvariable=self.set_fbb_row, width=3, font=SF).pack(side="left", padx=6)
+        L(box, T("pro_chrome = anti-detect engine (fingerprint inside the browser, like AdsPower; downloads ~220 MB once). "
+                 "Use it for NEW IDs — switching an already logged-in ID changes its device and Facebook may ask to verify.",
+                 "pro_chrome = anti-detect engine (fingerprint browser ke andar, AdsPower jaisa; 1 dafa ~220 MB download). "
+                 "NAYI IDs ke liye use karo — pehle se login ID ka engine badla to device badal jayega aur Facebook verify maang sakta hai."),
+          wraplength=760, justify="left").pack(anchor="w", padx=12, pady=(0, 4))
         fr2 = ttk.Frame(box); fr2.pack(fill="x", padx=12, pady=6)
         self.set_fbb_tile = tk.IntVar(value=1 if s.get("fbb_auto_tile", True) else 0)
         C(fr2, T("Auto-fit all browsers on screen", "Sab browsers screen par khud fit"), self.set_fbb_tile).pack(side="left")
