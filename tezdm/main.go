@@ -113,7 +113,11 @@ func main() {
 			srv.setupExtension()
 		}
 		if updated {
-			srv.openUpdated()
+			// The TezDM window from before the update reconnects by itself (and shows
+			// "updated"): open a new one only when none is open
+			if !srv.uiOpenWithin(3 * time.Second) {
+				srv.openUpdated()
+			}
 		} else if !minimized {
 			srv.openMain()
 		}

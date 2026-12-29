@@ -539,3 +539,18 @@ func userPlaces() []place {
 	}
 	return append(out, place{"Home", home})
 }
+
+// uiOpenWithin: a TezDM main window asks for updates within this time (it polls every 0.7 s)
+func (s *Server) uiOpenWithin(d time.Duration) bool {
+	end := time.Now().Add(d)
+	for time.Now().Before(end) {
+		s.mu.Lock()
+		seen := !s.lastUIPoll.IsZero()
+		s.mu.Unlock()
+		if seen {
+			return true
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return false
+}

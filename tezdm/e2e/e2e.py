@@ -374,6 +374,21 @@ def ping_ok():
         return False
 
 
+def main_windows():
+    """Visible TezDM main windows (Chrome app windows)"""
+    import ctypes, ctypes.wintypes as W
+    u32, n = ctypes.windll.user32, []
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, W.HWND, W.LPARAM)
+    def cb(h, _):
+        if u32.IsWindowVisible(h):
+            b = ctypes.create_unicode_buffer(256); u32.GetWindowTextW(h, b, 256)
+            if b.value.startswith("TezDM - Fast Download Manager"):
+                n.append(b.value)
+        return True
+    u32.EnumWindows(cb, 0)
+    return n
+
+
 def t_self_update():
     """The real Update button flow: download, verify, install silently, restart. No setup screens."""
     import subprocess
@@ -391,6 +406,11 @@ def t_self_update():
     end = time.time() + 30
     while not ping_ok():
         assert time.time() < end, "TezDM did not start again"
+        time.sleep(0.5)
+    call("/show", ext=True)  # the TezDM window is open while updating, like for a user
+    end = time.time() + 20
+    while not main_windows():
+        assert time.time() < end, "main window did not open"
         time.sleep(0.5)
     old_pids = {p for p, _ in procs("TezDM.exe")}
     # the installer keeps the files' build times, so remove one installed file: the update must put it back
@@ -416,6 +436,11 @@ def t_self_update():
         raise AssertionError("TezDM did not come back after the update; seen: %s; setup processes: %s"
                              % (sorted(seen), procs("TezDM_Setup*")))
     assert "--updated" in new[0][1], "new TezDM not started by the update: %s" % new[0][1]
+    time.sleep(6)
+    running = procs("TezDM.exe")
+    assert len(running) == 1, "%d copies of TezDM running after the update: %s" % (len(running), running)
+    wins = main_windows()
+    assert len(wins) == 1, "%d TezDM windows after the update (want the one that was open): %s" % (len(wins), wins)
     assert os.path.exists(icon), "the update did not install the files"
     assert not listed, "the update was listed as a normal download"
     time.sleep(3)
