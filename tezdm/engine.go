@@ -117,6 +117,7 @@ type Task struct {
 	Format    string            `json:"format,omitempty"`     // video quality: "", "1080", "audio"...
 	Validator string            `json:"validator,omitempty"`  // ETag / Last-Modified: detects a file that changed on the server
 	Encoding  string            `json:"encoding,omitempty"`   // gzip etc. when the server compresses the download
+	Route     string            `json:"route,omitempty"`      // "direct" / "proxy" when Windows has a proxy (VPN) on
 	Update    bool              `json:"update,omitempty"`     // TezDM's own update: run the installer when done
 	UpdateSHA string            `json:"update_sha,omitempty"` // expected SHA-256 of the update installer
 	LastTry   int64             `json:"last_try,omitempty"`
@@ -229,6 +230,7 @@ type TaskView struct {
 	Format   string  `json:"format"`
 	Progress float64 `json:"progress"`
 	Approx   bool    `json:"approx"` // size is an estimate (video still downloading)
+	Route    string  `json:"route,omitempty"`
 }
 
 type SegView struct {
@@ -285,7 +287,7 @@ func (t *Task) View() TaskView {
 	v := TaskView{ID: t.ID, URL: t.URL, Name: t.Filename, Dir: t.Dir, Kind: t.Kind, Status: t.Status,
 		Error: t.Error, Size: t.Size, Done: t.downloadedLocked(), Speed: t.speed, Conns: t.active,
 		Running: t.running, Added: t.Added, LastTry: t.LastTry, Format: t.Format,
-		Approx: t.Kind == "video" && t.Status != "completed" && t.Size > 0 && t.exactSize == 0}
+		Approx: t.Kind == "video" && t.Status != "completed" && t.Size > 0 && t.exactSize == 0, Route: t.Route}
 	if v.Name == "" {
 		v.Name = t.Title
 	}
@@ -478,8 +480,82 @@ func refusalStatus(code int) bool {
 	return code == 403 || code == 429 || code == 503 || code == 509 || code == 421
 }
 
+// probe: with a proxy (VPN) on in Windows, the link is also tried over the normal
+// internet at the same time. When that gives the same file, the download goes direct
+// (full speed); otherwise it goes through the proxy, so VPN-only sites still work.
 func (t *Task) probe(ctx context.Context) error {
-	return t.probeURL(ctx, t.URL, true)
+	t.mu.Lock()
+	t.Route = ""
+	t.mu.Unlock()
+	if !proxyApplies(t.URL) {
+		return t.probeURL(ctx, t.URL, true)
+	}
+	direct := make(chan directAnswer, 1)
+	go func() { direct <- t.directCheck(ctx) }()
+	err := t.probeURL(ctx, t.URL, true)
+	d := <-direct
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch {
+	case err == nil && d.ok && d.size == t.Size && t.Size > 0:
+		t.Route = "direct"
+	case err == nil:
+		t.Route = "proxy"
+	case d.ok: // the proxy itself fails, the normal internet works
+		t.Route = "direct"
+		t.mu.Unlock()
+		err = t.probeURL(ctx, t.URL, true)
+		t.mu.Lock()
+	}
+	return err
+}
+
+type directAnswer struct {
+	ok   bool
+	size int64
+}
+
+// directCheck: does the normal internet (no proxy) give this file? Quick: 6 s at most.
+func (t *Task) directCheck(ctx context.Context) directAnswer {
+	ctx, cancel := context.WithTimeout(withRoute(ctx, "direct"), 6*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", t.URL, nil)
+	if err != nil {
+		return directAnswer{}
+	}
+	t.reqHeaders(req)
+	req.Header.Set("Range", "bytes=0-")
+	resp, err := clientFor(t.URL).Do(req)
+	if err != nil {
+		return directAnswer{}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return directAnswer{}
+	}
+	t.mu.Lock()
+	name := t.Filename
+	t.mu.Unlock()
+	if name == "" {
+		name = filenameFrom(resp)
+	}
+	if looksLikeErrorPage(resp, name) || (strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") && filepath.Ext(name) != ".html") {
+		return directAnswer{} // e.g. a "this site is blocked" page
+	}
+	size := resp.ContentLength
+	if resp.StatusCode == 206 {
+		if _, _, total, ok := parseContentRange(resp.Header.Get("Content-Range")); ok {
+			size = total
+		}
+	}
+	return directAnswer{ok: true, size: size}
+}
+
+func (t *Task) routeCtx(ctx context.Context) context.Context {
+	t.mu.Lock()
+	r := t.Route
+	t.mu.Unlock()
+	return withRoute(ctx, r)
 }
 
 // Servers that fail when asked for a part (Range) of a generated file
@@ -492,6 +568,7 @@ func rangeRefused(code int) bool {
 }
 
 func (t *Task) probeURL(ctx context.Context, u string, followDrive bool) error {
+	ctx = t.routeCtx(ctx)
 	get := func(withRange bool) (*http.Response, error) {
 		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 		if err != nil {
@@ -654,7 +731,7 @@ func (t *Task) single(ctx context.Context, part string) error {
 	t.active = 1
 	seg := t.Segs[0]
 	t.mu.Unlock()
-	req, _ := http.NewRequestWithContext(ctx, "GET", t.FinalURL, nil)
+	req, _ := http.NewRequestWithContext(t.routeCtx(ctx), "GET", t.FinalURL, nil)
 	t.reqHeaders(req)
 	resp, err := clientFor(t.FinalURL).Do(req)
 	if err != nil {
@@ -945,7 +1022,7 @@ func (t *Task) fetchSeg(ctx context.Context, f *os.File, seg *Seg) error {
 			return nil
 		}
 		err := func() error {
-			req, _ := http.NewRequestWithContext(ctx, "GET", t.FinalURL, nil)
+			req, _ := http.NewRequestWithContext(t.routeCtx(ctx), "GET", t.FinalURL, nil)
 			t.reqHeaders(req)
 			req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
 			t.mu.Lock()

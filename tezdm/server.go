@@ -502,7 +502,7 @@ func (s *Server) askUser(p *Pending) {
 }
 
 func (s *Server) openProgress(id string) {
-	openSized(baseURL()+"/progress.html?id="+id, 440, 285)
+	openSized(baseURL()+"/progress.html?id="+id, 440, 300)
 }
 
 func (s *Server) addPending(p *Pending, filename, dir string, start bool) *Task {

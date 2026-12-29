@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/url"
@@ -38,12 +39,44 @@ func currentSystemProxy() sysProxy {
 	return spCache
 }
 
+var proxyLoopbackForTests = false
+
+type routeKey struct{}
+
+// withRoute marks requests: "direct" skips Windows' proxy for this download
+func withRoute(ctx context.Context, route string) context.Context {
+	if route == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, routeKey{}, route)
+}
+
+// proxyApplies: Windows' proxy would be used for this address
+func proxyApplies(u string) bool {
+	req, err := http.NewRequest("GET", u, nil)
+	if err != nil {
+		return false
+	}
+	if pu, _ := envProxy(req); pu != nil {
+		return false // a proxy set on purpose (HTTPS_PROXY): always used
+	}
+	pu, _ := systemProxyFor(req)
+	return pu != nil
+}
+
 func proxyFor(req *http.Request) (*url.URL, error) {
 	if u, err := envProxy(req); u != nil || err != nil {
 		return u, err
 	}
+	if r, _ := req.Context().Value(routeKey{}).(string); r == "direct" {
+		return nil, nil
+	}
+	return systemProxyFor(req)
+}
+
+func systemProxyFor(req *http.Request) (*url.URL, error) {
 	host := req.URL.Hostname()
-	if isLoopbackHost(host) {
+	if isLoopbackHost(host) && !proxyLoopbackForTests {
 		return nil, nil
 	}
 	sp := currentSystemProxy()

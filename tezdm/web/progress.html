@@ -23,6 +23,7 @@
         <div>Transfer rate</div><div id="rate">-</div>
         <div>Time left</div><div id="left">-</div>
         <div>Resume capability</div><div id="resume">-</div>
+        <div class="route hidden">Connection</div><div class="route hidden" id="route"></div>
       </div>
       <div class="bar big" id="bigbar"><i id="bigfill" style="width:0"></i></div>
     </div>
@@ -73,7 +74,7 @@
   const id = new URLSearchParams(location.search).get("id");
   let t = null, detailsOn = false, doneShown = false, sawRunning = false;
   // Small like IDM's windows. Chrome may remember an older (bigger) size, so set it here too.
-  const SIZE = { run: [440, 285], details: [440, 440], done: [520, 262] };
+  const SIZE = { run: [440, 300], details: [440, 455], done: [520, 262] };
   function fit(w, h, center) {
     try {
       window.resizeTo(w, h);
@@ -100,6 +101,9 @@
   }
 
   function render() {
+    const routes = { direct: "Normal internet (VPN not needed, full speed)", proxy: "Through the proxy / VPN (the site needs it)" };
+    document.querySelectorAll(".route").forEach(e => e.classList.toggle("hidden", !routes[t.route]));
+    if (routes[t.route]) $("#route").textContent = routes[t.route];
     if (t.status !== "completed") sawRunning = true;
     const pct = t.progress;
     document.title = t.status === "completed" ? "Download complete" : pct.toFixed(0) + "% " + t.name;

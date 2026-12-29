@@ -345,6 +345,8 @@ def t_system_proxy():
             add(url, name)
             t = wait_task(name, 90)
             assert any("github" in x for x in seen), "%s proxy not used (proxy saw %s)" % (mode, seen)
+            # the normal internet works here, so the download itself goes direct (full speed)
+            assert t.get("route") == "direct", "route %r, want direct" % t.get("route")
             body = json.load(open(os.path.join(t["dir"], t["name"]), encoding="utf-8"))
             assert body.get("version"), "bad file through the proxy"
             out.append("%s: %s" % (mode, ", ".join(sorted(set(seen)))))
@@ -438,7 +440,7 @@ check("Open on a deleted file gives a clear message", t_missing_open)
 check("Open folder", t_folder_actions)
 check("Folder browser (drives, new folder)", t_folder_browser)
 check("Update check from the public repository", t_update_check)
-check("Windows proxy setting is used (manual and setup script)", t_system_proxy)
+check("Windows proxy (VPN) is used, and skipped when not needed", t_system_proxy)
 check("Video download (yt-dlp) and Open", t_video)
 check("Update button: installs silently and restarts by itself", t_self_update)  # last: restarts TezDM
 
